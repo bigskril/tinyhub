@@ -13,7 +13,9 @@ import { fillForm, followSteps, repeatClicks, pageGone, pressList, listedYet } f
 import { SITES, sitePicks } from './lib/forms.js';
 import { normalize } from './lib/match.js';
 import { DELIST, LIST, OFFER, SHARE, FOLLOW, editPage } from './lib/recipes.js';
-import { toBase64, addFile, getPhoto, getThumb, deletePhoto, copiesOf } from './lib/photos.js';
+import { toBase64, addFile, getPhoto, hasPhoto, allPhotoIds, getThumb, deletePhoto, copiesOf } from './lib/photos.js';
+import * as cloud from './lib/cloud.js';
+import { deviceSync, photosOf } from './lib/device-sync.js';
 import * as subs from './lib/subscriptions.js';
 import * as social from './lib/social.js';
 import * as finder from './lib/finder.js';
@@ -285,7 +287,7 @@ async function copyPhotos() {
       catch (e) { got.whole = false; why = e.message; await chrome.storage.session.set({ photoWait: Date.now() + (/slow down/.test(e.message) ? 10 : 2) * 60000 }); return; }
       got.ids = (await inBatches(links, async (l) => {
         const id = `n-${i.nifty.id.slice(0, 13)}-${l.id}`;
-        try { if (!await getPhoto(id)) await addFile(await nifty.getImage(l.url), id); return id; } catch (e) { got.whole = false; why = e.message; return null; }
+        try { if (!await hasPhoto(id)) await addFile(await nifty.getImage(l.url), id); return id; } catch (e) { got.whole = false; why = e.message; return null; }
       }, 4)).filter(Boolean);
       if (got.ids.length) await getThumb(got.ids[0]);
       if (batch.length >= 5) await flush();
@@ -894,7 +896,7 @@ async function startUp() {
 }
 chrome.runtime.onInstalled.addListener(({ reason }) => { startUp(); if (reason === 'install') openApp(); });
 chrome.runtime.onStartup.addListener(startUp);
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {})); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {})); });
 
 async function openApp() {
   const [tab] = await chrome.tabs.query({ url: `${APP}*` });
@@ -940,6 +942,35 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   const { fills = {} } = await chrome.storage.session.get('fills');
   if (fills[tabId]) { delete fills[tabId]; await chrome.storage.session.set({ fills }); }
 });
+
+// ---------- Phone and PC sync ----------
+
+async function forgetPhotos(ids) {
+  const { bulk } = await chrome.storage.local.get('bulk'), kept = new Set([...(bulk?.rows || []).flatMap((r) => r.photos), ...photosOf(await load())]);
+  for (const id of ids) if (!kept.has(id)) await Promise.all([id, ...copiesOf(id)].map(deletePhoto)).catch(() => {}); // and its smaller copies
+}
+const PHONE = !!globalThis.PHONE;
+const devices = deviceSync({
+  load, change, phone: PHONE, photos: { ids: allPhotoIds, get: getPhoto, drop: forgetPhotos },
+  store: { get: async (k) => (await chrome.storage.local.get(k))[k], set: (v) => chrome.storage.local.set(v), remove: (k) => chrome.storage.local.remove(k) },
+});
+const syncDevices = async () => { const cfg = await cloud.config(); return cfg && devices.run(cfg); };
+async function joinSync({ code, url, key }) {
+  const to = code ? cloud.readCode(code) : { url: cloud.cleanUrl(url), key };
+  const { top } = await cloud.readRows(await cloud.keysFor(to.url, to.key), 0);
+  if (code && !top) throw new Error('There is nothing on the sync server yet. Turn sync on on your PC first and let it finish.');
+  await devices.inLine(async () => { await devices.forget(); await ebay.secrets.set({ syncUrl: to.url, syncKey: to.key }); });
+  return syncDevices();
+}
+// A phone has no background timer, so it syncs while TinyHub is open and as you leave it.
+if (PHONE) {
+  let timer;
+  chrome.storage.onChanged.addListener((c) => { if (c.state) { clearTimeout(timer); timer = setTimeout(syncDevices, 3000); } });
+  addEventListener('online', syncDevices);
+  document.addEventListener('visibilitychange', syncDevices);
+  setInterval(() => { if (!document.hidden) syncDevices(); }, 60000);
+  syncDevices();
+}
 
 // ---------- Requests from the app page ----------
 
@@ -1003,6 +1034,11 @@ const EDITS = {
 };
 
 const TASKS = {
+  syncOn: (m) => joinSync(m),
+  syncNow: () => syncDevices(),
+  syncOff: () => devices.inLine(async () => { await ebay.secrets.set({ syncUrl: '' }); await devices.forget(); }),
+  syncAllow: async () => { await chrome.storage.local.set({ syncAllow: true }); return syncDevices(); },
+  syncBring: async () => { await devices.inLine(devices.forget); return syncDevices(); },
   checkNow: async () => { await chrome.storage.session.remove(['niftyWait', 'mailWait']); watch().catch(() => {}); watchMail().catch(() => {}); (async () => { for (let i = 0; readingPost && i < 60; i++) await sleep(2000); await tick({ sales: true, rules: false }); })(); },
   niftyConnect: async () => {
     await nifty.connect();
@@ -1021,9 +1057,8 @@ const TASKS = {
   mailTry: () => tryPastMails(),
   mailDisconnect: async () => { await gmail.disconnect(); await change((s) => Object.assign(s.mail, { on: false, status: '', detail: '', since: 0 })); },
   deleteItems: async (m) => {
-    const { n, photos } = await change((s) => cat.deleteItems(s, m.ids)), { bulk } = await chrome.storage.local.get('bulk');
-    const kept = new Set([...(bulk?.rows || []).flatMap((r) => r.photos), ...finder.listPhotos(await load())]);
-    for (const id of photos) if (!kept.has(id)) await Promise.all([id, ...copiesOf(id)].map(deletePhoto)).catch(() => {}); // and its smaller copies
+    const { n, photos } = await change((s) => cat.deleteItems(s, m.ids));
+    await forgetPhotos(photos);
     return n;
   },
   runNow: async () => { tick({ rules: false }); },

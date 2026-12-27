@@ -16,6 +16,7 @@ import { finderPage } from './finder.js';
 import { valuePage } from './value.js';
 import { STEPS, CARRIERS, toShip, onTheWay, trackUrl } from './lib/shipping.js';
 import { listPhotos, estimate, COUNTS } from './lib/finder.js';
+import { cleanUrl, keysFor, makeCode, newKey } from './lib/cloud.js';
 import { USES, monthOf, readLog, startLog } from './lib/usage.js';
 import { siteForms } from './sites.js';
 import { MODES, SCHEMES, LAYOUTS, applyLook, watchPc } from './lib/look.js';
@@ -105,6 +106,7 @@ function attention() {
     c.todo > 0 && [`${plural(c.todo, 'listing job')} ${c.todo === 1 ? 'needs' : 'need'} you`, 'Open listings', 'todo'],
     c.social > 0 && [`${plural(c.social, 'social post')} ${c.social === 1 ? 'needs' : 'need'} you`, 'Open social', 'social'],
     ...[['Nifty', state.nifty, 'nifty'], ['Gmail', state.mail, 'gmail']].map(([n, x, id]) => x.on && x.status !== 'ok' && x.detail && [`${n}: ${x.detail}`, 'Open settings', 'settings', id]),
+    synced.error && !synced.offline && [`Phone and PC sync: ${synced.error}`, 'Open settings', 'settings', 'sync'],
     s.paused && ['Automations are paused', 'Open automations', 'auto'],
     !PHONE && !s.paused && !s.auto && !fastWatch() && ['Nothing is watching for sales', 'Turn on', 'settings', 'checks'],
   ].filter(Boolean);
@@ -1030,7 +1032,7 @@ function viewAssistant() {
 
 // ---------- Settings ----------
 
-let keys = {}, acct = null;
+let keys = {}, acct = null, synced = {};
 const openGroups = new Map([['checks', true]]); // which dropdowns you left open
 const setting = (id, title, status, ...body) => el('details', { class: 'panel setting', id: `set-${id}`, open: !!openGroups.get(id), ontoggle: (e) => openGroups.set(id, e.target.open) }, el('summary', {}, el('h3', {}, title), status, icon('m9 6 6 6-6 6')), el('div', {}, ...body));
 const light = (tone, text) => el('span', { class: `state ${tone}` }, text);
@@ -1065,6 +1067,37 @@ function developer() {
       el('p', { class: 'muted' }, `${past ? `For ${AIS[id].name}, going by your last ${past === 1 ? 'search' : `${past} searches`}.` : `A wide guess for ${AIS[id].name} until your first search.`} Each web search costs 1 cent, plus what the AI reads and writes.`)),
     log.recent.length > 0 && el('details', {}, el('summary', {}, `Recent prompts (${log.recent.length})`), table(['When', 'Section', 'AI', 'Tokens read', 'Tokens written', 'Web searches', 'Cost'], log.recent.map((e) => el('tr', {}, [ago(e.at), USES[e.use] || 'Other', AIS[e.ai]?.name, e.in?.toLocaleString() ?? '–', e.out?.toLocaleString() ?? '–', String(e.searches || 0), cost(e.cost)].map((v) => el('td', {}, v)))))),
   ].filter(Boolean);
+}
+
+// ---------- Phone and PC sync ----------
+
+const syncOn = () => !!(keys.syncUrl && keys.syncKey);
+const showSync = () => $('sync')?.replaceChildren(...syncBody().filter(Boolean));
+async function copyText(text, done) { try { await navigator.clipboard.writeText(text); toast(done); } catch { toast('Copying was blocked. Click the page and try again.', true); } }
+async function syncTask(type, m = {}) { const info = await send(type, m); keys = await secrets.get(); synced = info || {}; await refresh(); render(); if (info?.error) throw new Error(info.error); }
+async function serverFile() {
+  if (!keys.syncKey) { await secrets.set({ syncKey: newKey() }); keys = await secrets.get(); }
+  const { token } = await keysFor('', keys.syncKey);
+  await copyText((await (await fetch(chrome.runtime.getURL('sync-server.js'))).text()).replace('__TOKEN__', token), 'Server file copied. Paste it in Cloudflare.');
+}
+function syncBody() {
+  if (!syncOn()) {
+    const start = (busyText, read) => async (e) => { e.preventDefault(); const b = e.target.querySelector('button.primary'); b.disabled = true; b.textContent = busyText; try { await syncTask('syncOn', read(e.target.elements)); toast('Sync is on.'); } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = 'Turn on sync'; } };
+    const intro = el('p', { class: 'muted' }, 'Keeps items, sales, expenses, goals and sourcing lists the same on your phone and PC, through your own free Cloudflare account. Everything is locked with a key only your devices have.');
+    if (PHONE) return [intro, el('form', { onsubmit: start('Connecting…', (x) => ({ code: x.code.value })) }, field('Sync code', el('input', { name: 'code', type: 'password', autocomplete: 'off', required: true }), 'On your PC: Settings > Phone and PC sync > Copy sync code.'), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Turn on sync')))];
+    return [intro, el('p', { class: 'muted' }, 'Save a backup first. The README has the Cloudflare steps.'), el('div', { class: 'foot' }, slow('Copy server file', 'Copying…', serverFile)),
+      el('form', { onsubmit: start('Connecting…', (x) => { cleanUrl(x.url.value); if (!keys.syncKey) throw new Error('Copy the server file into Cloudflare first.'); return { url: x.url.value, key: keys.syncKey }; }) }, field('Server address', el('input', { name: 'url', type: 'text', inputmode: 'url', placeholder: 'https://tinyhub-sync.your-name.workers.dev', required: true })), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Turn on sync')))];
+  }
+  const s = synced;
+  return [
+    el('p', { class: s.error && !s.offline ? 'error' : 'muted' }, s.error ? `${s.error}${s.offline ? ' Changes are kept here and sent later.' : ''}` : s.at ? `Last synced ${ago(s.at)}.${s.left ? ` ${plural(s.left, 'photo')} still to send.` : ''}` : 'First sync is running…'),
+    s.noPhotos && el('p', { class: 'error' }, 'Photos aren’t syncing: the server has no photo storage. Add the PHOTOS binding in Cloudflare.'),
+    s.ask && el('div', { class: 'foot' }, slow('Bring them back', 'Working…', () => syncTask('syncBring'), 'primary'), slow('Delete them everywhere', 'Working…', () => syncTask('syncAllow'))),
+    el('div', { class: 'foot' }, slow('Sync now', 'Syncing…', () => syncTask('syncNow'), 'primary'),
+      !PHONE && slow('Copy sync code', 'Copying…', () => copyText(makeCode(keys.syncUrl, keys.syncKey), 'Sync code copied. Anyone who has it can read your data, so clear it from wherever you paste it.')),
+      !PHONE && slow('Copy server file', 'Copying…', serverFile),
+      slow('Turn off', 'Turning off…', async () => { await syncTask('syncOff'); toast('Sync is off. Your data stays on this device and on your server.'); })),
+  ];
 }
 
 function openSetting(id) { openGroups.set(id, true); go('settings'); $(`set-${id}`)?.scrollIntoView({ block: 'start' }); }
@@ -1112,6 +1145,7 @@ function viewSettings() {
         state.nifty.on && slow('Sync now', 'Syncing…', async () => { toast(syncText(await send('niftySync'))); await refresh(); render(); }, 'primary'),
         state.nifty.skip?.length > 0 && button(`Bring back ${plural(state.nifty.skip.length, 'deleted item')}`, async () => { if (await act('niftyBringBack', {}, 'They come back with the next sync.')) { await refresh(); render(); } }, 'plain'),
         state.nifty.on && button('Disconnect', async () => { if (await act('niftyDisconnect', {}, 'Nifty disconnected. Your items stay in TinyHub.')) { await refresh(); render(); } }))),
+    setting('sync', 'Phone and PC sync', light(!syncOn() ? 'off' : synced.error && !synced.offline ? 'bad' : 'good', !syncOn() ? 'Off' : synced.error && !synced.offline ? 'Needs you' : 'On'), el('div', { id: 'sync' }, syncBody())),
     setting('look', 'Appearance', el('span', { class: 'muted', id: 'look-now' }, lookText()), ...appearance()),
     setting('backup', 'Backup', null, el('p', { class: 'muted' }, 'Everything lives in this browser. Removing the extension deletes it. Backups include items, photos, sales, goals, bank statement checks, subscriptions, sourcing lists, saved finds, settings and posted social posts, but not the videos and photos of social posts, scheduled posts or your keys.'), restore,
       el('div', { class: 'foot' }, slow('Save backup', 'Saving…', async () => {
@@ -1126,7 +1160,7 @@ function viewSettings() {
       }))),
     el('h2', {}, 'API keys and IDs'),
     setting('ebay', 'eBay', light(keys.ebayRefresh ? 'good' : 'off', keys.ebayRefresh ? 'Connected' : 'Not connected'), el('p', { class: keys.ebayRefresh ? 'good' : 'muted' }, keys.ebayRefresh ? 'Connected.' : 'Not connected. The README explains how to get free eBay developer keys.'),
-      el('p', { class: 'muted' }, 'When eBay asks for an accepted address, use ', el('code', {}, chrome.identity.getRedirectURL())),
+      el('p', { class: 'muted' }, 'When eBay asks for an accepted address, use ', el('code', {}, chrome.identity.getRedirectURL()), ' ', button('Copy', async () => { try { await navigator.clipboard.writeText(chrome.identity.getRedirectURL()); toast('Copied.'); } catch { toast('Select the address and press Ctrl+C.', true); } }, 'plain')),
       el('form', { onsubmit: store('eBay keys saved.') }, el('div', { class: 'grid' }, secret('ebayId', 'App ID (Client ID)', keys.ebayId), secret('ebaySecret', 'Cert ID (Client Secret)', keys.ebaySecret), secret('ebayRuName', 'RuName', keys.ebayRuName)),
         el('div', { class: 'foot' }, el('button', {}, 'Save keys'), slow(keys.ebayRefresh ? 'Connect again' : 'Connect eBay', 'Waiting for eBay…', async () => { await send('ebayConnect'); keys = await secrets.get(); await loadAcct(); }, 'primary'),
           keys.ebayRefresh && slow('Import my eBay listings', 'Importing…', async () => { const r = await send('ebayImport'); toast(`${r.added} added, ${r.updated} matched, ${r.known} already linked.`); }), keys.ebayRefresh && slow('Load my policies', 'Loading…', loadAcct), keys.ebayRefresh && button('Disconnect', async () => { await act('ebayDisconnect'); keys = await secrets.get(); render(); }))),
@@ -1184,6 +1218,7 @@ function go(id) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } tab = i
 async function refresh() {
   state = upgradePosts(cat.upgrade((await chrome.storage.local.get('state')).state));
   aiLog = await readLog();
+  synced = (await chrome.storage.local.get('syncInfo')).syncInfo || {};
   applyLook(state.settings.look);
   const s = await chrome.storage.session.get(['busy', 'niftyBusy']);
   busy = !!s.busy && Date.now() - s.busy < 15 * 60000;
@@ -1200,6 +1235,7 @@ async function changed() {
   if (tab === 'inventory' && typing) { renderNav(); refreshTable(); } else if (typing || (tab === 'finder' && document.querySelector('#finder select:focus')) || ['auto', 'settings', 'assistant', 'bulk'].includes(tab)) renderNav(); else render();
 }
 chrome.storage.onChanged.addListener((c) => { if (c.state || c.busy || c.niftyBusy) changed();
+  if (c.syncInfo) { synced = c.syncInfo.newValue || {}; showSync(); }
   if (c.aiLog) { aiLog = c.aiLog.newValue || null; $('dev')?.replaceChildren(...developer()); } });
 
 watchPc();

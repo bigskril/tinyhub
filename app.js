@@ -1227,7 +1227,8 @@ async function refresh() {
   aiLog = await readLog();
   synced = (await chrome.storage.local.get('syncInfo')).syncInfo || {};
   applyLook(state.settings.look);
-  const s = await chrome.storage.session.get(['busy', 'niftyBusy']);
+  const s = await chrome.storage.session.get(['busy', 'niftyBusy', 'updateReady']);
+  if (!PHONE) $('update').hidden = !s.updateReady;
   busy = !!s.busy && Date.now() - s.busy < 15 * 60000;
   niftyBusy = !!s.niftyBusy && Date.now() - s.niftyBusy < 5 * 60000;
 }
@@ -1242,10 +1243,12 @@ async function changed() {
   if (tab === 'inventory' && typing) { renderNav(); refreshTable(); } else if (typing || (tab === 'finder' && document.querySelector('#finder select:focus')) || ['auto', 'settings', 'assistant', 'bulk'].includes(tab)) renderNav(); else render();
 }
 chrome.storage.onChanged.addListener((c) => { if (c.state || c.busy || c.niftyBusy) changed();
+  if (c.updateReady && !PHONE) $('update').hidden = false;
   if (c.syncInfo) { synced = c.syncInfo.newValue || {}; showSync(); }
   if (c.aiLog) { aiLog = c.aiLog.newValue || null; $('dev')?.replaceChildren(...developer()); } });
 
 watchPc();
+if (!PHONE) $('update').onclick = () => { if (confirm('Update TinyHub now? This page closes and opens again, so save what you are typing first.')) act('updateNow'); };
 await refresh();
 await startLog(state.finds); aiLog = await readLog();
 keys = await secrets.get();

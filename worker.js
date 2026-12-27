@@ -846,6 +846,32 @@ async function watchPosts() {
   } finally { clearInterval(awake); working = readingPost = false; }
 }
 
+// ---------- Updating itself ----------
+
+// The files on this PC can be newer than the copy the browser is running. Reloading picks them up, but it also closes
+// TinyHub's own pages and forgets half-filled forms, so it waits until nothing is going on.
+let asks = 0; // requests from the app page still being worked on
+async function canReload() {
+  if (asks || working || posting || syncing || detailing || copying || watching || mailing || readingPost || reading.size) return false;
+  const { fills = {}, helpWin } = await chrome.storage.session.get(['fills', 'helpWin']);
+  if (Object.keys(fills).length) return false;
+  return !helpWin || (await chrome.tabs.query({ windowId: helpWin })).every((t) => t.url === HELPER);
+}
+async function reloadNow(version, reopen) {
+  await queue; // let the last save finish
+  await chrome.storage.local.set({ update: { version, reopen } });
+  chrome.runtime.reload();
+}
+async function selfUpdate() {
+  const { version } = await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json();
+  if (version === chrome.runtime.getManifest().version) return;
+  const { updateReady } = await chrome.storage.session.get('updateReady');
+  if (updateReady !== version) await chrome.storage.session.set({ updateReady: version }); // the app page shows a button
+  const { update } = await chrome.storage.local.get('update');
+  if (update?.version === version) return; // tried once already: never reload in circles
+  if (!(await chrome.tabs.query({ url: `${APP}*` })).length && await canReload()) await reloadNow(version, false);
+}
+
 // ---------- The clock ----------
 
 let working = false;
@@ -894,9 +920,13 @@ async function startUp() {
   await planPosts();
   await chrome.alarms.create('tick', { delayInMinutes: 1, periodInMinutes: 1 });
 }
-chrome.runtime.onInstalled.addListener(({ reason }) => { startUp(); if (reason === 'install') openApp(); });
+chrome.runtime.onInstalled.addListener(({ reason }) => { startUp(); if (reason === 'install') openApp(); else reopen().catch(() => {}); });
+async function reopen() {
+  const { update } = await chrome.storage.local.get('update');
+  if (update?.reopen) { await chrome.storage.local.set({ update: { ...update, reopen: false } }); await openApp(); }
+}
 chrome.runtime.onStartup.addListener(startUp);
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {})); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {}).then(selfUpdate).catch(() => {})); });
 
 async function openApp() {
   const [tab] = await chrome.tabs.query({ url: `${APP}*` });
@@ -1034,6 +1064,11 @@ const EDITS = {
 };
 
 const TASKS = {
+  updateNow: async () => {
+    if (!await canReload()) throw new Error('TinyHub is in the middle of something, or a form is still open. Try again when it is done.');
+    const { updateReady } = await chrome.storage.session.get('updateReady');
+    await reloadNow(updateReady, true);
+  },
   syncOn: (m) => joinSync(m),
   syncNow: () => syncDevices(),
   syncOff: () => devices.inLine(async () => { await ebay.secrets.set({ syncUrl: '' }); await devices.forget(); }),
@@ -1141,6 +1176,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(APP)) return;
   const run = Object.hasOwn(TASKS, msg.type) ? TASKS[msg.type](msg)
     : Object.hasOwn(EDITS, msg.type) ? change((s) => EDITS[msg.type](s, msg)) : Promise.reject(new Error('Unknown request.'));
-  run.then((data) => reply({ ok: true, data }), (e) => reply({ ok: false, error: e.message }));
+  asks++; // counted after it starts, so updateNow doesn't wait for itself
+  run.then((data) => reply({ ok: true, data }), (e) => reply({ ok: false, error: e.message })).finally(() => { asks--; });
   return true;
 });

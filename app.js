@@ -14,9 +14,10 @@ import { bulkPage, bulkPhotos } from './bulk.js';
 import { subsPage } from './subs.js';
 import { finderPage } from './finder.js';
 import { valuePage, pricer } from './value.js';
-import { STEPS, CARRIERS, toShip, onTheWay, trackUrl } from './lib/shipping.js';
+import { STEPS, CARRIERS, toShip, onTheWay, trackUrl, untracked, orderPage } from './lib/shipping.js';
 import { listPhotos, estimate, COUNTS } from './lib/finder.js';
 import { cleanUrl, keysFor, makeCode, newKey } from './lib/cloud.js';
+import { STATES, TELLS, byPlace } from './lib/places.js';
 import { USES, monthOf, readLog, startLog } from './lib/usage.js';
 import { siteForms } from './sites.js';
 import { MODES, SCHEMES, LAYOUTS, applyLook, watchPc } from './lib/look.js';
@@ -25,6 +26,7 @@ import { send, el, button, link, field, select, check, usd, ago, photo, download
 
 const $ = (id) => document.getElementById(id);
 const ICONS = {
+  account: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c0-4 3.500-6 8-6s8 2 8 6',
   finder: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM16 16l5 5',
   sales: 'M3 12V4h8l10 10-8 8ZM7.500 8h.01', inventory: 'm3 7 9-4 9 4v10l-9 4-9-4ZM3 7l9 4 9-4M12 11v10', todo: 'm12 3 9 5-9 5-9-5ZM3 12.500l9 5 9-5M3 17l9 5 9-5',
   home: 'm3 11 9-8 9 8v9a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z', insights: 'M5 20v-9M12 20V4M19 20v-6',
@@ -317,7 +319,7 @@ function parcel(s, sent) {
       no && el('span', { class: 'muted' }, ` ${no}`)),
     el('div', { class: 'row' }, !sent && button('Already shipped', () => shipIt([s.id], { st: 'shipped' }, 'Marked as shipped.'), 'primary'), PHONE && !sent && button(no ? 'Change tracking' : 'Add tracking', () => trackForm(s)), url && el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Track'),
       dropdown(`ship-${s.id}`, 'More', [(!PHONE || sent) && [no ? 'Change tracking number' : 'Add tracking number', () => trackForm(s)], sent && st !== 'delivered' && ['Mark as delivered', () => shipIt([s.id], { st: 'delivered' }, 'Marked as delivered.')], sent && ['Not shipped yet', () => shipIt([s.id], { st: '' }, 'Back under To ship.')],
-        ['Open the order', () => open(s.orderUrl || state.settings.markets[s.mp].soldUrl, '_blank', 'noopener')]].filter(Boolean))));
+        ['Open the order', () => open(orderPage(s) || s.orderUrl || state.settings.markets[s.mp].soldUrl, '_blank', 'noopener')]].filter(Boolean))));
 }
 function viewShip() {
   const todo = toShip(state), way = onTheWay(state);
@@ -325,6 +327,8 @@ function viewShip() {
     el('div', { class: 'row' }, el('h2', { class: 'grow' }, `To ship (${todo.length})`), todo.length > 1 && button('All already shipped', () => { if (confirm(`Mark all ${todo.length} as shipped?`)) shipIt(todo.map((x) => x.id), { st: 'shipped' }, `${plural(todo.length, 'order')} marked as shipped.`); }, 'plain')),
     todo.length ? el('div', { class: 'sales parcels' }, todo.map((s) => parcel(s))) : el('div', { class: 'panel empty' }, 'Nothing to ship. New sales appear here by themselves.'),
     way.length > 0 && [el('h2', {}, `Shipped (${way.length})`), el('div', { class: 'sales parcels' }, way.map((s) => parcel(s, true)))],
+    !PHONE && untracked(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(untracked(state).length, 'order')} without a tracking number. TinyHub can read it from the order page on each site, out of sight.`),
+      slow('Get tracking numbers', 'Reading order pages…', async () => { const { found, left, why } = await send('findTracking'); await refresh(); render(); toast(`${found ? `Found ${plural(found, 'tracking number')}.` : 'No new tracking numbers.'}${why ? ` ${why}` : left ? ` ${plural(left, 'order')} ${left === 1 ? 'doesn’t' : 'don’t'} show one yet.` : ''}`, !!why && !found); })),
     el('p', { class: 'muted' }, 'Updated with every sales check, from your sold pages and from marketplace emails when Gmail is connected. If a site doesn’t say an order was shipped, choose Already shipped. Add the tracking number for a direct link to the carrier. Sales in person don’t show here.'),
   ].flat();
 }
@@ -805,6 +809,29 @@ function daysPicker() {
   return range;
 }
 
+let place = ''; // the state picked on the map
+function shippedMap() {
+  const p = byPlace(state, days ? Date.now() - days * 86400000 : 0, Date.now() + 86400000), most = Math.max(1, ...p.states.map((x) => x.revenue)), at = p.states.find((x) => x.st === place);
+  if (!p.total) return [];
+  const pick = (st) => { place = st === place ? '' : st; const y = scrollY; render(); scrollTo(0, y); document.querySelector(`.usmap [data-st="${st}"]`)?.focus({ preventScroll: true }); };
+  const sums = (x) => `${usd(x.revenue)} · ${x.sales} sold`;
+  const tile = ([st, [full, col, row]]) => {
+    const x = p.states.find((y) => y.st === st), spot = `grid-area:${row} / ${col}`;
+    if (!x) return el('span', { style: spot, title: full }, st);
+    const share = Math.round(45 + (x.revenue / most) * 55); // even the smallest stands out from a state with none
+    const b = el('button', { type: 'button', 'aria-pressed': String(st === place), 'aria-label': `${full}: ${x.sales} sold, ${usd(x.revenue)}`, title: `${full}: ${sums(x)}`, style: `${spot};--share:${share}%`, onclick: () => pick(st) }, st, el('b', {}, x.sales));
+    b.dataset.st = st; return b;
+  };
+  const missing = p.total - p.known;
+  return [el('h2', {}, 'Where your sales shipped'), el('section', { class: 'panel' },
+    p.known > 0 && [el('p', { class: 'muted' }, 'Each number is items sold. A stronger color means more money. Pick a state to see its cities.'),
+      el('div', { class: 'shipped' }, el('div', { class: 'usmap', role: 'group', 'aria-label': 'Sales by state' }, Object.entries(STATES).map(tile)),
+        el('div', { class: 'spots' }, el('div', { class: 'row' }, el('h3', { class: 'grow' }, at ? at.name : 'All states'), at && button('All states', () => pick(at.st), 'plain')), at && el('p', { class: 'muted' }, sums(at)),
+          bars((at ? at.cities : p.states).map((x) => [x.name, x.revenue, sums(x)]))))],
+    missing > 0 && el('div', { class: 'row', style: p.known ? 'margin-top:14px' : '' }, el('span', { class: 'muted grow' }, `${p.known ? `${p.known} of ${p.total} sales are on the map.` : 'No locations yet.'} Cities and states come from ${TELLS.map(name).join(' and ')} sale emails. Other marketplaces leave them out.`),
+      !PHONE && state.mail.on && slow('Find past locations', 'Reading emails…', async () => { const n = await send('findPlaces'); toast(n ? `Found where ${plural(n, 'sale')} went.` : 'No new locations found in your emails.'); await refresh(); render(); })))];
+}
+
 function viewInsights() {
   const r = moneyReport(), sold = cat.soldPatterns(state, days ? Date.now() - days * 86400000 : 0, Date.now() + 86400000);
   const markets = Object.entries(r.byMarket).sort((a, b) => b[1].revenue - a[1].revenue), months = Object.entries(r.byMonth).sort().slice(-24);
@@ -822,6 +849,7 @@ function viewInsights() {
       sold.brands.length > 0 && chart('Best-selling brands', '', bars(sold.brands.map((x) => [x.name, x.sales, `${x.sales} sold · ${usd(x.revenue)}`]))),
       sold.prices.some((x) => x.n) && chart('What people pay', 'Items sold in each price range.', columnChart(sold.prices.map((x) => ({ label: x.label.replace(' to ', '–'), full: x.label, values: [x.n] })), [one], { title: 'Items sold by price', show: many, short: many })),
       chart('Busiest days', 'Items sold on each day of the week.', columnChart(sold.days.map((n, d) => ({ label: NAMES[d].slice(0, 3), full: NAMES[d], values: [n] })), [one], { title: 'Items sold by day of the week', show: many, short: many }))),
+    ...shippedMap(),
   ].flat();
 }
 const PARTS = { cost: ['Cost of items sold', '#d9822b'], fees: ['Marketplace fees', '#3b8fe0'], shipping: ['Postage', '#178a66'], expenses: ['Expenses', '#d6568f'], profit: ['Profit you kept', '#8b5cf6'] };
@@ -1041,10 +1069,49 @@ function viewAssistant() {
     }, 'primary')), out];
 }
 
+// ---------- My account ----------
+
+// Each copy of TinyHub holds one person's data, so your account is this copy. There is no TinyHub server with everyone's accounts.
+const PHONE_APP = 'https://bigskril.github.io/tinyhub/phone.html';
+const SHARE = `TinyHub helps you run your reselling business. Your copy starts empty and is only yours.
+
+On a PC (Chrome, Brave, Edge or Opera):
+1. Open https://github.com/bigskril/tinyhub, choose Code, then Download ZIP.
+2. Unzip it into a folder you will keep, like Documents.
+3. Open your browser’s extensions page and turn on Developer mode.
+4. Choose Load unpacked and pick the unzipped folder that has manifest.json in it.
+5. Open TinyHub, then My Account to add your name, and Settings > Marketplaces to sign in to your own shops.
+
+On a phone: open ${PHONE_APP} and add it to your home screen.`;
+async function squarePhoto(file) {
+  const m = await createImageBitmap(file), n = Math.min(m.width, m.height), c = Object.assign(document.createElement('canvas'), { width: 192, height: 192 });
+  c.getContext('2d').drawImage(m, (m.width - n) / 2, (m.height - n) / 2, n, n, 0, 0, 192, 192);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+function viewAccount() {
+  const { me } = state.settings, sold = state.sales.filter((x) => cat.isBooked(x)), selling = state.items.filter((i) => i.status === 'active').length;
+  const setMe = async (change, done) => { if (await act('saveSettings', { settings: { me: change } }, done)) { await refresh(); render(); } };
+  const pick = el('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async (e) => { try { await setMe({ photo: await squarePhoto(e.target.files[0]) }, 'Photo saved.'); } catch { toast('That picture could not be opened. Try a JPG or PNG.', true); } } });
+  return [
+    el('div', { class: 'top' }, el('h1', {}, 'My Account')),
+    el('section', { class: 'panel account' }, pick,
+      el('div', { class: 'idcard' }, me.photo ? el('img', { class: 'avatar', src: me.photo, alt: 'Your photo' }) : el('span', { class: 'avatar', 'aria-hidden': 'true' }, (me.name || me.shop || 'T')[0].toUpperCase()),
+        el('div', { class: 'grow' }, el('h2', {}, me.name || 'Your name'), el('p', { class: 'muted' }, me.shop || 'Your shop')),
+        button(me.photo ? 'Change photo' : 'Add photo', () => pick.click()), me.photo && button('Remove photo', () => setMe({ photo: '' }, 'Photo removed.'), 'plain')),
+      el('form', { onsubmit: (e) => { e.preventDefault(); setMe({ name: e.target.elements.who.value, shop: e.target.elements.shop.value }, 'Account saved.'); } },
+        el('div', { class: 'grid' }, field('Name', el('input', { name: 'who', value: me.name, maxLength: 60, autocomplete: 'off' })), field('Shop name', el('input', { name: 'shop', value: me.shop, maxLength: 60, autocomplete: 'off' }))),
+        el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save')))),
+    tiles([['For sale', selling], ['Sold', sold.length], ['Total sales', whole(sold.reduce((n, x) => n + (x.price || 0), 0))]]),
+    el('section', { class: 'panel' }, el('h2', {}, 'Share TinyHub'),
+      el('p', { class: 'muted' }, 'Anyone you share it with gets their own empty copy. Their items, photos, sign-ins and keys stay in their browser, and neither of you can see the other’s. Don’t send them your sync code or a backup: those hold your data.'),
+      el('div', { class: 'foot' }, button('Copy the steps to send', () => copyText(SHARE, 'Steps copied. Paste them in a message.'), 'primary'), button('Copy phone link', () => copyText(PHONE_APP, 'Phone link copied.')))),
+  ];
+}
+
 // ---------- Settings ----------
 
 let keys = {}, acct = null, synced = {};
-const openGroups = new Map([['checks', true]]); // which dropdowns you left open
+const openGroups = new Map(); // which dropdowns you left open
 const setting = (id, title, status, ...body) => el('details', { class: 'panel setting', id: `set-${id}`, open: !!openGroups.get(id), ontoggle: (e) => openGroups.set(id, e.target.open) }, el('summary', {}, el('h3', {}, title), status, icon('m9 6 6 6-6 6')), el('div', {}, ...body));
 const light = (tone, text) => el('span', { class: `state ${tone}` }, text);
 // Shows the change at once, then saves it.
@@ -1123,18 +1190,23 @@ function viewSettings() {
   };
   const save = (read) => (e) => { e.preventDefault(); act('saveSettings', { settings: read(e.target.elements) }, 'Settings saved.'); };
   const perMarket = (read) => Object.fromEntries(MARKET_IDS.map((m) => [m, read(m)]));
-  const saleChecks = el('form', { onsubmit: save((x) => ({ auto: x.auto.checked, pages: x.pages.checked, interval: x.interval.value, markets: perMarket((m) => ({ on: x[`on.${m}`].checked, soldUrl: x[`sold.${m}`].value })) })) },
+  const saleChecks = el('form', { onsubmit: save((x) => ({ auto: x.auto.checked, pages: x.pages.checked, interval: x.interval.value, markets: perMarket((m) => ({ on: x[`on.${m}`].checked })) })) },
     el('div', { class: 'row' }, check('auto', 'Check for sales automatically, every', s.auto), el('input', { name: 'interval', type: 'number', min: 5, max: 720, value: s.interval, style: 'width:80px', 'aria-label': 'Minutes' }), 'minutes'),
-    el('p', { class: 'muted' }, 'Connected Nifty, Gmail and eBay are asked every minute in the background, without opening anything. Nifty covers eBay, Poshmark, Mercari and Depop. Vinted and Facebook need Gmail.'),
+    el('p', { class: 'muted' }, 'Connected Nifty, Gmail and eBay are asked every 30 seconds in the background, without opening anything. Nifty covers eBay, Poshmark, Mercari and Depop. Vinted and Facebook need Gmail.'),
     check('pages', 'Also open each site’s sold page on this timer (this uses a tab)', s.pages),
     el('p', { class: 'muted' }, 'Only a backup for when Nifty and Gmail aren’t connected. The shortest is 5 minutes, and under 15 makes a human check or account limit more likely.'),
     el('fieldset', { style: 'margin:16px 0' }, el('legend', {}, 'Sites to check'), el('p', { class: 'muted' }, 'Turn off any site whose rules you’re unsure about.'), el('div', { class: 'grid' }, MARKET_IDS.map((m) => check(`on.${m}`, name(m), s.markets[m].on)))),
-    el('details', {}, el('summary', {}, 'Sold page addresses'), el('div', { class: 'grid', style: 'margin-top:10px' }, MARKET_IDS.map((m) => field(name(m), el('input', { name: `sold.${m}`, type: 'url', value: s.markets[m].soldUrl }))))),
     el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save sale checks')));
-  const pricing = el('form', { onsubmit: save((x) => ({ markets: perMarket((m) => ({ listUrl: x[`list.${m}`].value })), pricing: perMarket((m) => ({ percent: x[`pct.${m}`].value, end99: x[`end.${m}`].checked })) })) },
-    MARKET_IDS.map((m) => el('details', {}, el('summary', {}, name(m)), el('div', { class: 'grid', style: 'margin:10px 0 16px' }, field('Price difference (%)', el('input', { name: `pct.${m}`, type: 'number', value: s.pricing[m].percent })), check(`end.${m}`, 'End prices in .99', s.pricing[m].end99),
-      field(m === 'poshmark' ? 'My closet page (add your username)' : 'My listings page', el('input', { name: `list.${m}`, type: 'url', value: s.markets[m].listUrl }))))),
-    el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save prices and pages')));
+  const pricing = el('form', { onsubmit: save((x) => ({ pricing: perMarket((m) => ({ percent: x[`pct.${m}`].value, end99: x[`end.${m}`].checked })) })) },
+    MARKET_IDS.map((m) => el('details', {}, el('summary', {}, name(m)), el('div', { class: 'grid', style: 'margin:10px 0 16px' }, field('Price difference (%)', el('input', { name: `pct.${m}`, type: 'number', value: s.pricing[m].percent })), check(`end.${m}`, 'End prices in .99', s.pricing[m].end99)))),
+    el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save prices')));
+  const signedIn = (m) => { const c = state.checks[m]?.status; return c === 'signin' ? ['bad', 'Sign in again'] : s.markets[m].signedIn || ['ok', 'none'].includes(c) ? ['good', 'Signed in'] : ['off', 'Not checked yet']; };
+  const sites = [el('p', { class: 'muted' }, 'Sign in on each site’s own page, in a small window that closes by itself. Your browser keeps you signed in, and TinyHub uses that. It never sees your password.'),
+    el('div', { class: 'signins' }, MARKET_IDS.map((m) => { const [tone, words] = signedIn(m), closet = m === 'poshmark' && s.markets[m].listUrl.match(/\/closet\/([\w.-]+)/)?.[1];
+      return el('div', { class: 'row' }, el('b', { class: 'grow' }, name(m), closet && el('span', { class: 'muted' }, ` ${closet}`)), light(tone, words), slow(tone === 'good' ? 'Check sign-in' : 'Sign in', 'Waiting for you…', async () => { await send('signIn', { mp: m }); toast(`Signed in to ${name(m)}.`); await refresh(); render(); }, tone === 'good' ? '' : 'primary')); })),
+    el('details', {}, el('summary', {}, 'Page addresses, if a site moves its pages'), el('form', { onsubmit: save((x) => ({ markets: perMarket((m) => ({ soldUrl: x[`sold.${m}`].value, listUrl: x[`list.${m}`].value })) })) },
+      el('div', { class: 'grid', style: 'margin-top:10px' }, MARKET_IDS.flatMap((m) => [field(`${name(m)} sold page`, el('input', { name: `sold.${m}`, type: 'url', value: s.markets[m].soldUrl })), field(`${name(m)} listings page`, el('input', { name: `list.${m}`, type: 'url', value: s.markets[m].listUrl }))])),
+      el('div', { class: 'foot' }, el('button', {}, 'Save addresses'))))];
   const e = s.ebay || {};
   const defaults = acct && el('form', { onsubmit: (ev) => { ev.preventDefault(); act('saveSettings', { settings: { ebay: Object.fromEntries(new FormData(defaults)) } }, 'eBay defaults saved.'); } },
     el('div', { class: 'grid' }, [['ship', 'Shipping policy'], ['pay', 'Payment policy'], ['ret', 'Return policy'], ['loc', 'Ships from']].map(([k, l]) => field(l, select(k, [['', 'Choose…'], ...acct[k].map((o) => [o.id, o.name])], e[k] || '')))), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save defaults')));
@@ -1150,16 +1222,26 @@ function viewSettings() {
   } });
   return [
     el('div', { class: 'top' }, el('h1', {}, 'Settings')),
+    setting('look', 'Appearance', el('span', { class: 'muted', id: 'look-now' }, lookText()), ...appearance()),
+    setting('prices', 'Prices', null, pricing),
+    !PHONE && el('h2', {}, 'Marketplaces and sales'),
+    setting('sites', 'Marketplaces', light(MARKET_IDS.some((m) => signedIn(m)[0] === 'bad') ? 'bad' : MARKET_IDS.some((m) => signedIn(m)[0] === 'good') ? 'good' : 'off', `${MARKET_IDS.filter((m) => signedIn(m)[0] === 'good').length} of ${MARKET_IDS.length} signed in`), ...sites),
     setting('checks', 'Sale checks', light(s.paused || (!slowWatch() && !fastWatch()) ? 'off' : 'good', watchText()), saleChecks),
-    setting('prices', 'Prices and listing pages', null, pricing),
     setting('nifty', 'Nifty', light(!state.nifty.on ? 'off' : state.nifty.status === 'ok' ? 'good' : 'bad', !state.nifty.on ? 'Not connected' : state.nifty.status === 'ok' ? 'Connected' : 'Needs you'), state.nifty.on ? el('p', { class: state.nifty.status === 'ok' ? 'good' : 'error' }, niftyLine()) : el('p', { class: 'muted' }, 'Not connected.'),
-      el('p', { class: 'muted' }, 'Keeps TinyHub matched to Nifty while you use both. It copies your whole Nifty inventory three times a day, and asks for new sales every minute. TinyHub only reads from Nifty and never changes anything there.'),
+      el('p', { class: 'muted' }, 'Keeps TinyHub matched to Nifty while you use both. It copies your whole Nifty inventory three times a day, and asks for new sales every 30 seconds. TinyHub only reads from Nifty and never changes anything there.'),
       el('div', { class: 'foot' }, slow(state.nifty.on ? 'Connect again' : 'Connect Nifty', 'Waiting for Nifty…', async () => { const r = await send('niftyConnect'); toast(syncText(r)); await refresh(); render(); }, state.nifty.on ? '' : 'primary'),
         state.nifty.on && slow('Sync now', 'Syncing…', async () => { toast(syncText(await send('niftySync'))); await refresh(); render(); }, 'primary'),
         state.nifty.skip?.length > 0 && button(`Bring back ${plural(state.nifty.skip.length, 'deleted item')}`, async () => { if (await act('niftyBringBack', {}, 'They come back with the next sync.')) { await refresh(); render(); } }, 'plain'),
         state.nifty.on && button('Disconnect', async () => { if (await act('niftyDisconnect', {}, 'Nifty disconnected. Your items stay in TinyHub.')) { await refresh(); render(); } }))),
+    setting('gmail', 'Gmail sale emails', light(!state.mail.on ? 'off' : state.mail.status === 'ok' ? 'good' : 'bad', !state.mail.on ? 'Not connected' : state.mail.status === 'ok' ? 'Connected' : 'Needs you'), el('p', { class: !state.mail.on ? 'muted' : state.mail.status === 'ok' ? 'good' : 'error' }, !state.mail.on ? 'Not connected. The README has the one-time Google setup.' : state.mail.status === 'ok' ? 'Watching for new sale emails every 30 seconds.' : state.mail.detail),
+      el('p', { class: 'muted' }, 'Catches sales on any marketplace that emails you, without Nifty. TinyHub asks only for emails from eBay, Poshmark, Mercari, Depop, Vinted and Facebook, and opens the ones that look like a sale or news about a parcel. It can’t send or delete email, and email text stays on this PC.'),
+      el('p', { class: 'muted' }, 'When Google asks for an authorized redirect URI, use ', el('code', {}, MAIL_ADDRESS), ' ', button('Copy', async () => { try { await navigator.clipboard.writeText(MAIL_ADDRESS); toast('Copied.'); } catch { toast('Select the address and press Ctrl+C.', true); } }, 'plain')),
+      el('form', { onsubmit: store('Google keys saved.') }, el('div', { class: 'grid' }, secret('gmailId', 'Client ID', keys.gmailId), secret('gmailSecret', 'Client secret', keys.gmailSecret)),
+        el('div', { class: 'foot' }, el('button', {}, 'Save keys'), slow(state.mail.on ? 'Connect again' : 'Connect Gmail', 'Waiting for Google…', async () => { await send('mailConnect'); toast('Gmail connected.'); await refresh(); keys = await secrets.get(); render(); }, state.mail.on ? '' : 'primary'),
+          state.mail.on && slow('Test on past emails', 'Reading…', async () => mailResults(await send('mailTry')), 'primary'),
+          state.mail.on && button('Disconnect', async () => { if (await act('mailDisconnect', {}, 'Gmail disconnected.')) { await refresh(); keys = await secrets.get(); render(); } })))),
+    el('h2', {}, 'Sync, backup and API keys'),
     setting('sync', 'Phone and PC sync', light(!syncOn() ? 'off' : synced.error && !synced.offline ? 'bad' : 'good', !syncOn() ? 'Off' : synced.error && !synced.offline ? 'Needs you' : 'On'), el('div', { id: 'sync' }, syncBody())),
-    setting('look', 'Appearance', el('span', { class: 'muted', id: 'look-now' }, lookText()), ...appearance()),
     setting('backup', 'Backup', null, el('p', { class: 'muted' }, 'Everything lives in this browser. Removing the extension deletes it. Backups include items, photos, sales, goals, bank statement checks, subscriptions, sourcing lists, saved finds, settings and posted social posts, but not the videos and photos of social posts, scheduled posts or your keys.'), restore,
       el('div', { class: 'foot' }, slow('Save backup', 'Saving…', async () => {
         download(`tinyhub-backup-${new Date().toLocaleDateString('en-CA')}.json`, await makeBackup({ ...state, posts: posted(state).map((x) => x.post).filter((p, n, all) => finished(p) && all.indexOf(p) === n) }));
@@ -1171,30 +1253,22 @@ function viewSettings() {
         for (const id of await allPhotoIds()) if (!used.has(fullId(id))) { await deletePhoto(id); if (id === fullId(id)) n++; }
         toast(`${n} unused photo${n === 1 ? '' : 's'} cleared.`);
       }))),
-    el('h2', {}, 'API keys and IDs'),
-    setting('ebay', 'eBay', light(keys.ebayRefresh ? 'good' : 'off', keys.ebayRefresh ? 'Connected' : 'Not connected'), el('p', { class: keys.ebayRefresh ? 'good' : 'muted' }, keys.ebayRefresh ? 'Connected.' : 'Not connected. The README explains how to get free eBay developer keys.'),
+    setting('ai', 'AI (Claude or ChatGPT)', light(chosenAi(keys).key ? 'good' : 'off', chosenAi(keys).key ? `Using ${AIS[chosenAi(keys).id].name}` : 'No key yet'), el('form', { onsubmit: store('AI settings saved.') },
+      el('div', { class: 'row', role: 'radiogroup', 'aria-label': 'Which AI to use', style: 'margin:10px 0' }, 'Write with', Object.entries(AIS).map(([id, a]) => el('label', { class: 'check' }, el('input', { type: 'radio', name: 'ai', value: id, checked: chosenAi(keys).id === id, style: 'padding:0' }), a.name))),
+      el('p', { class: 'muted' }, 'You only need a key for the one you use. Create it at platform.claude.com or platform.openai.com. Usage is billed to that account, and a ChatGPT Plus plan doesn’t cover it. Photos, listing text and bank statements are sent only when you use an AI button. Keys are stored unencrypted in this browser profile, so don’t use this on a shared PC.'), el('div', { class: 'grid' }, secret('claude', 'Claude API key', keys.claude), secret('openai', 'OpenAI API key (for ChatGPT)', keys.openai)), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save')))),
+    setting('ebay', 'eBay official connection', light(keys.ebayRefresh ? 'good' : 'off', keys.ebayRefresh ? 'Connected' : 'Not connected'), el('p', { class: keys.ebayRefresh ? 'good' : 'muted' }, keys.ebayRefresh ? 'Connected.' : 'Not connected. The README explains how to get free eBay developer keys.'),
       el('p', { class: 'muted' }, 'When eBay asks for an accepted address, use ', el('code', {}, chrome.identity.getRedirectURL()), ' ', button('Copy', async () => { try { await navigator.clipboard.writeText(chrome.identity.getRedirectURL()); toast('Copied.'); } catch { toast('Select the address and press Ctrl+C.', true); } }, 'plain')),
       el('form', { onsubmit: store('eBay keys saved.') }, el('div', { class: 'grid' }, secret('ebayId', 'App ID (Client ID)', keys.ebayId), secret('ebaySecret', 'Cert ID (Client Secret)', keys.ebaySecret), secret('ebayRuName', 'RuName', keys.ebayRuName)),
         el('div', { class: 'foot' }, el('button', {}, 'Save keys'), slow(keys.ebayRefresh ? 'Connect again' : 'Connect eBay', 'Waiting for eBay…', async () => { await send('ebayConnect'); keys = await secrets.get(); await loadAcct(); }, 'primary'),
           keys.ebayRefresh && slow('Import my eBay listings', 'Importing…', async () => { const r = await send('ebayImport'); toast(`${r.added} added, ${r.updated} matched, ${r.known} already linked.`); }), keys.ebayRefresh && slow('Load my policies', 'Loading…', loadAcct), keys.ebayRefresh && button('Disconnect', async () => { await act('ebayDisconnect'); keys = await secrets.get(); render(); }))),
       acct && !acct.loc.length && el('div', { class: 'row' }, 'Add where you ship from: ', zip, slow('Add', 'Adding…', async () => { await send('ebayLocation', { zip: zip.value }); await loadAcct(); })), defaults),
-    setting('gmail', 'Gmail sale emails', light(!state.mail.on ? 'off' : state.mail.status === 'ok' ? 'good' : 'bad', !state.mail.on ? 'Not connected' : state.mail.status === 'ok' ? 'Connected' : 'Needs you'), el('p', { class: !state.mail.on ? 'muted' : state.mail.status === 'ok' ? 'good' : 'error' }, !state.mail.on ? 'Not connected. The README has the one-time Google setup.' : state.mail.status === 'ok' ? 'Watching for new sale emails every minute.' : state.mail.detail),
-      el('p', { class: 'muted' }, 'Catches sales on any marketplace that emails you, without Nifty. TinyHub asks only for emails from eBay, Poshmark, Mercari, Depop, Vinted and Facebook, and opens the ones that look like a sale or news about a parcel. It can’t send or delete email, and email text stays on this PC.'),
-      el('p', { class: 'muted' }, 'When Google asks for an authorized redirect URI, use ', el('code', {}, MAIL_ADDRESS), ' ', button('Copy', async () => { try { await navigator.clipboard.writeText(MAIL_ADDRESS); toast('Copied.'); } catch { toast('Select the address and press Ctrl+C.', true); } }, 'plain')),
-      el('form', { onsubmit: store('Google keys saved.') }, el('div', { class: 'grid' }, secret('gmailId', 'Client ID', keys.gmailId), secret('gmailSecret', 'Client secret', keys.gmailSecret)),
-        el('div', { class: 'foot' }, el('button', {}, 'Save keys'), slow(state.mail.on ? 'Connect again' : 'Connect Gmail', 'Waiting for Google…', async () => { await send('mailConnect'); toast('Gmail connected.'); await refresh(); keys = await secrets.get(); render(); }, state.mail.on ? '' : 'primary'),
-          state.mail.on && slow('Test on past emails', 'Reading…', async () => mailResults(await send('mailTry')), 'primary'),
-          state.mail.on && button('Disconnect', async () => { if (await act('mailDisconnect', {}, 'Gmail disconnected.')) { await refresh(); keys = await secrets.get(); render(); } })))),
-    setting('ai', 'AI (Claude or ChatGPT)', light(chosenAi(keys).key ? 'good' : 'off', chosenAi(keys).key ? `Using ${AIS[chosenAi(keys).id].name}` : 'No key yet'), el('form', { onsubmit: store('AI settings saved.') },
-      el('div', { class: 'row', role: 'radiogroup', 'aria-label': 'Which AI to use', style: 'margin:10px 0' }, 'Write with', Object.entries(AIS).map(([id, a]) => el('label', { class: 'check' }, el('input', { type: 'radio', name: 'ai', value: id, checked: chosenAi(keys).id === id, style: 'padding:0' }), a.name))),
-      el('p', { class: 'muted' }, 'You only need a key for the one you use. Create it at platform.claude.com or platform.openai.com. Usage is billed to that account, and a ChatGPT Plus plan doesn’t cover it. Photos, listing text and bank statements are sent only when you use an AI button. Keys are stored unencrypted in this browser profile, so don’t use this on a shared PC.'), el('div', { class: 'grid' }, secret('claude', 'Claude API key', keys.claude), secret('openai', 'OpenAI API key (for ChatGPT)', keys.openai)), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save')))),
     setting('dev', 'Developer', el('span', { class: 'muted' }, 'AI costs'), el('div', { id: 'dev' }, developer())),
-  ].filter((x) => !PHONE || !['set-checks', 'set-nifty', 'set-ebay', 'set-gmail'].includes(x.id)); // those connections live on the PC
+  ].filter((x) => x && (!PHONE || !['set-sites', 'set-checks', 'set-nifty', 'set-ebay', 'set-gmail'].includes(x.id))); // those connections live on the PC
 }
 
 // ---------- Page ----------
 
-const VIEWS = { home: ['Dashboard', viewHome], sales: ['Sales', viewSales], todo: ['Listings', viewTodo], bulk: ['Bulk Listing', bulk.view], inventory: ['Inventory', viewInventory], finder: ['Inventory Finder', viewFinder], money: ['Finances', viewMoney], subs: ['Subscriptions', subs.view], social: ['Social Media', social.view], insights: ['Analytics', viewInsights], auto: ['Automations', viewAuto], assistant: ['Assistant', viewAssistant], settings: ['Settings', viewSettings] };
+const VIEWS = { home: ['Dashboard', viewHome], sales: ['Sales', viewSales], todo: ['Listings', viewTodo], bulk: ['Bulk Listing', bulk.view], inventory: ['Inventory', viewInventory], finder: ['Inventory Finder', viewFinder], money: ['Finances', viewMoney], subs: ['Subscriptions', subs.view], social: ['Social Media', social.view], insights: ['Analytics', viewInsights], auto: ['Automations', viewAuto], assistant: ['Assistant', viewAssistant], account: ['My Account', viewAccount], settings: ['Settings', viewSettings] };
 
 if (PHONE) { for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k]; VIEWS.write = ['Generate Listing', phone.write]; VIEWS.quick = ['Quick Listing', quick.view]; }
 
@@ -1205,7 +1279,7 @@ function watchText() {
   const s = state.settings, fast = fastWatch();
   if (PHONE) return 'Your PC watches for sales';
   if (s.paused) return 'Automations paused';
-  return fast ? 'Watching sales every minute' : slowWatch() ? `Checking sales every ${s.interval} min` : 'Automatic checks off';
+  return fast ? 'Watching sales every 30 seconds' : slowWatch() ? `Checking sales every ${s.interval} min` : 'Automatic checks off';
 }
 const needs = () => ({ sales: openCount(state), social: postsNeedingYou(state), todo: state.jobs.filter((j) => ['needs you', 'failed'].includes(j.status)).length });
 // Pages tucked under another one in the side menu. One drop-down is open at a time, and it follows the page you are on.
@@ -1219,7 +1293,7 @@ function renderNav() {
   const tabButton = (id, cls) => el('button', { type: 'button', class: cls, 'aria-current': tab === id ? 'page' : null, onclick: () => go(id) }, ICONS[id] && icon(ICONS[id]), VIEWS[id][0], id === 'sales' && ping && el('span', { class: 'ping' }, el('span', { class: 'hush' }, 'New sale')), counts[id] > 0 && el('span', { class: 'count' }, String(counts[id])));
   if (PHONE) phone.nav(tab, counts, ping); else $('tabs').replaceChildren(...Object.keys(VIEWS).filter((id) => !UNDER[id]).map((id) => {
     const inside = Object.keys(UNDER).filter((x) => UNDER[x] === id), open = unfolded === id;
-    if (!inside.length) return tabButton(id, id === 'settings' ? 'last' : '');
+    if (!inside.length) return tabButton(id, id === 'account' ? 'last' : '');
     const fold = el('button', { type: 'button', class: 'fold', 'aria-expanded': String(open), 'aria-label': `More under ${VIEWS[id][0]}`, onclick: () => { unfolded = open ? '' : id; renderNav(); $('tabs').querySelector(`[data-fold=${id}]`).focus(); } }, icon('m9 6 6 6-6 6'));
     fold.dataset.fold = id;
     return el('div', { class: `nest${inside.includes(tab) ? ' within' : ''}` }, tabButton(id, 'parent'), fold, open && inside.map((x) => tabButton(x, 'sub')));
@@ -1248,7 +1322,7 @@ async function changed() {
   if (document.hidden) { stale = true; renderNav(); return; }
   const typing = $('view').contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea, select');
   if (tab === 'social') { renderNav(); social.refresh(); return; } // the composer stays exactly as you left it
-  if (tab === 'inventory' && typing) { renderNav(); refreshTable(); } else if (typing || (tab === 'finder' && document.querySelector('#finder select:focus')) || ['auto', 'settings', 'assistant', 'bulk'].includes(tab)) renderNav(); else render();
+  if (tab === 'inventory' && typing) { renderNav(); refreshTable(); } else if (typing || (tab === 'finder' && document.querySelector('#finder select:focus')) || ['auto', 'settings', 'account', 'assistant', 'bulk'].includes(tab)) renderNav(); else render();
 }
 chrome.storage.onChanged.addListener((c) => { if (c.state || c.busy || c.niftyBusy) changed();
   if (c.updateReady && !PHONE) $('update').hidden = false;

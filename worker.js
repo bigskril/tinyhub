@@ -21,6 +21,7 @@ import * as social from './lib/social.js';
 import * as finder from './lib/finder.js';
 import * as value from './lib/value.js';
 import * as ship from './lib/shipping.js';
+import * as places from './lib/places.js';
 import { readCards, readPhotos } from './lib/finder-page.js';
 import { postLink, readPostPage, grabVideo, grabPhotos, videoPiece, OWN_PAGE, ownPosts } from './lib/post-stats.js';
 import { getVideo, putVideo, dropVideo, deleteVideo, allVideoKeys, base64 } from './lib/video.js';
@@ -180,7 +181,76 @@ async function checkSales(byHand) {
   await chrome.storage.local.set({ lastCheck: Date.now() });
 }
 
-// ---------- The fast watch: once a minute, no pages opened ----------
+// Waits its turn, so two things never open pages at once.
+async function alone(fn) {
+  for (let i = 0; working && i < 90; i++) await sleep(1000);
+  if (working) throw new Error('TinyHub is still busy with something else. Try again in a few minutes.');
+  working = true;
+  const awake = keepAwake();
+  await chrome.storage.session.set({ busy: Date.now() });
+  try { return await fn(); } finally { working = false; clearInterval(awake); await chrome.storage.session.remove('busy'); }
+}
+
+// ---------- Tracking numbers ----------
+
+// Marketplaces show the number only on the order's own page. Opened out of sight, and only when you ask.
+const findTracking = () => alone(async () => {
+  const lost = (s) => ship.untracked(s).filter((x) => !ship.orderPage(x)), stop = new Map();
+  let s = await load(), found = 0;
+  if (s.nifty.on && lost(s).some((x) => x.mp === 'depop')) try { const orders = await nifty.latestOrders(); await change((now) => sync.linkOrders(now, orders)); s = await load(); } catch { /* The sold page can still tell. */ }
+  for (const mp of new Set(lost(s).map((x) => x.mp))) if (s.settings.markets[mp].on && s.checks[mp]?.status !== 'blocked') await checkMarket(mp);
+  for (const x of ship.untracked(await load()).filter(ship.orderPage).slice(0, 15)) {
+    if (stop.has(x.mp)) continue;
+    const url = ship.orderPage(x);
+    try {
+      const page = await withTab(url, (id) => inPage(id, extractPage, 12000)), [status, why] = core.classify(page, url);
+      if (['signin', 'blocked'].includes(status)) { stop.set(x.mp, `${MARKETS[x.mp].name}: ${why}`); continue; }
+      const track = status === 'ok' && ship.trackingOn(page);
+      if (track) found += await change((now) => ship.addTracking(now, x.id, track));
+    } catch { /* The next order may still open. */ }
+  }
+  return { found, left: ship.untracked(await load()).length, why: [...stop.values()].join(' ') };
+});
+
+// ---------- Signing in to marketplaces ----------
+
+// You sign in on the site's own page. TinyHub only sees whether that page still asks for it, never what you type.
+// The browser keeps the sign-in, like any other site you use.
+function signInState() { // runs in the page
+  const closet = document.querySelector('header a[href*="/closet/"], nav a[href*="/closet/"]');
+  return { url: location.href, textLength: document.body?.innerText.length || 0, hasPassword: !!document.querySelector('input[type="password"]'), closet: closet?.pathname.match(/^\/closet\/([\w.-]+)/)?.[1] || '' };
+}
+let signing = null;
+async function signIn(mp) {
+  if (!MARKETS[mp]) throw new Error('Unknown marketplace.');
+  if (signing) { await chrome.windows.update(signing, { focused: true }).catch(() => {}); throw new Error('Finish the sign-in window that is already open first.'); }
+  const target = MARKETS[mp].soldUrl, awake = keepAwake(); // your sold page, because only you can open it
+  const good = (p) => core.classify(p, target)[0] === 'ok' && (mp !== 'poshmark' || !!p.closet);
+  let seen = null;
+  try {
+    const win = await chrome.windows.create({ url: target, type: 'popup', width: 560, height: 800, focused: true });
+    signing = win.id;
+    for (let i = 0, twice = 0; i < 300 && twice < 2; i++) { // ten minutes
+      await sleep(2000);
+      const [tab] = await chrome.tabs.query({ windowId: win.id });
+      if (!tab) break; // you closed it
+      const p = tab.status === 'complete' ? await inPage(tab.id, signInState).catch(() => null) : null;
+      twice = p && good(p) ? twice + 1 : 0;
+      if (twice) seen = p;
+    }
+    if (seen) await chrome.windows.remove(win.id).catch(() => {});
+  } finally { signing = null; clearInterval(awake); }
+  // Some sites land on their home page after signing in, so look once more before saying it failed.
+  if (!seen) { const p = await alone(() => withTab(target, async (id) => { await sleep(4000); return inPage(id, signInState); })); if (good(p)) seen = p; }
+  if (!seen) throw new Error(`${MARKETS[mp].name} still asks you to sign in.`);
+  await change((s) => {
+    Object.assign(s.settings.markets[mp], { signedIn: Date.now(), ...(seen.closet && { listUrl: `https://poshmark.com/closet/${seen.closet}` }) });
+    if (s.checks[mp]?.status === 'signin') Object.assign(s.checks[mp], { status: 'none', detail: '' });
+  });
+  return { closet: seen.closet };
+}
+
+// ---------- The fast watch: every 30 seconds, no pages opened ----------
 
 const keepAwake = () => setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
 
@@ -321,7 +391,7 @@ async function watch() {
   } finally { watching = false; }
 }
 
-// ---------- Sale emails: once a minute ----------
+// ---------- Sale emails: every 30 seconds ----------
 
 const inBatches = async (list, fn, size = 5) => { const out = []; for (let i = 0; i < list.length; i += size) out.push(...await Promise.all(list.slice(i, i + size).map(fn))); return out; };
 // Looks at sender, subject and preview. Only likely sales and shipping news are opened in full.
@@ -350,6 +420,7 @@ async function watchMail() {
       const created = await change((s) => {
         const made = mail.applyMails(s, mails);
         ship.applyMails(s, mails);
+        places.applyPlaces(s, mails);
         Object.assign(s.mail, { status: 'ok', detail: '', okAt: now });
         cat.queueDelists(s, made);
         return made;
@@ -374,6 +445,18 @@ async function tryPastMails() {
       for (const k of mail.knownSales(state, mp)) await take(k.from, 30, from, k.to);
     }
     return mail.tryMails(state, await readMails([...ids], state.items));
+  } finally { clearInterval(awake); }
+}
+
+// Reads the sale emails of sales whose city and state aren't known yet. Changes nothing else.
+async function findPlaces() {
+  const awake = keepAwake();
+  try {
+    const state = await load(), since = places.oldestUnknown(state);
+    if (!since) return 0;
+    const ids = await gmail.list(since - 86400000, 1500, places.TELLS.flatMap((mp) => mail.SENDERS[mp]), 0, 'subject:(sale OR sold OR label) -category:promotions');
+    const mails = await readMails(ids, state.items);
+    return await change((s) => places.applyPlaces(s, mails));
   } finally { clearInterval(awake); }
 }
 
@@ -585,12 +668,12 @@ async function runRules() {
 
 function followersPage(state) {
   const name = state.settings.markets.poshmark.listUrl.match(/\/closet\/([\w.-]+)/)?.[1];
-  if (!name) throw new Error('Set your Poshmark listings page to your own closet address in Settings.');
+  if (!name) throw new Error('Sign in to Poshmark under Settings > Marketplaces first, so TinyHub knows your closet.');
   return `https://poshmark.com/user/${name}/followers`;
 }
 
 async function repeat(mp, rule, url, recipe, max) {
-  if (rule === 'share' && !/\/closet\/[\w.-]+/.test(url)) throw new Error('Set your Poshmark listings page to your own closet address in Settings.');
+  if (rule === 'share' && !/\/closet\/[\w.-]+/.test(url)) throw new Error('Sign in to Poshmark under Settings > Marketplaces first, so TinyHub knows your closet.');
   const r = await withTab(url, (tab) => inPage(tab, repeatClicks, { ...recipe, max }));
   await change((s) => {
     cat.spend(s, mp, rule, r.n);
@@ -919,6 +1002,7 @@ async function startUp() {
   await sweepVideos().catch(() => {});
   await planPosts();
   await chrome.alarms.create('tick', { delayInMinutes: 1, periodInMinutes: 1 });
+  await chrome.alarms.create('between', { delayInMinutes: 1.5, periodInMinutes: 1 }); // sales are looked for twice a minute
 }
 chrome.runtime.onInstalled.addListener(({ reason }) => { startUp(); if (reason === 'install') openApp(); else reopen().catch(() => {}); });
 async function reopen() {
@@ -926,7 +1010,7 @@ async function reopen() {
   if (update?.reopen) { await chrome.storage.local.set({ update: { ...update, reopen: false } }); await openApp(); }
 }
 chrome.runtime.onStartup.addListener(startUp);
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {}).then(selfUpdate).catch(() => {})); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'between') return Promise.all([watch(), watchMail()]); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {}).then(selfUpdate).catch(() => {})); });
 
 async function openApp() {
   const [tab] = await chrome.tabs.query({ url: `${APP}*` });
@@ -1095,6 +1179,9 @@ const TASKS = {
     watchMail().catch(() => {});
   },
   mailTry: () => tryPastMails(),
+  findPlaces: () => findPlaces(),
+  findTracking: () => findTracking(),
+  signIn: (m) => signIn(m.mp),
   mailDisconnect: async () => { await gmail.disconnect(); await change((s) => Object.assign(s.mail, { on: false, status: '', detail: '', since: 0 })); },
   deleteItems: async (m) => {
     const { n, photos } = await change((s) => cat.deleteItems(s, m.ids));

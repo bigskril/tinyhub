@@ -13,7 +13,8 @@ const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const act2 = (d, label, onclick, cls) => el('button', { type: 'button', class: `ico ${cls || ''}`, onclick }, icon(d), label);
 
 export function finderPage({ act, toast, modal, closeModal, slow, getState, setGuard, show, redraw, openSetting }) {
-  const form = structuredClone(f.START);
+  const form = structuredClone(f.START), lastCount = Number(localStorage.findCount);
+  if (f.COUNTS.includes(lastCount)) form.count = lastCount;
   let open = '', page = 0, size = 10, running = null, said = '', list = '', noteGuard = null, filling = '', began = 0;
   // A new search shows up once its pictures and tags are in, all at once.
   const finds = () => getState().finds.filter((x) => !(running && x.at >= began)), current = () => finds().find((x) => x.id === open) || finds()[0];
@@ -59,7 +60,7 @@ export function finderPage({ act, toast, modal, closeModal, slow, getState, setG
   }
   const itemPic = (c) => ({ kind: 'item', url: c.img, from: c.url, label: [c.live ? 'For sale' : 'Sold', c.price, c.size].filter(Boolean).join(' · ') });
   function searchPanel() {
-    const pick = (key, options, label, number) => { const s = select(key, options.map((o) => (Array.isArray(o) ? o : [o, o])).map(([v, l]) => [String(v), l]), String(form[key])); s.onchange = () => { form[key] = number ? Number(s.value) : s.value; }; return field(label, s); };
+    const pick = (key, options, label, number) => { const s = select(key, options.map((o) => (Array.isArray(o) ? o : [o, o])).map(([v, l]) => [String(v), l]), String(form[key])); s.onchange = () => { form[key] = number ? Number(s.value) : s.value; if (key === 'count') localStorage.findCount = form.count; }; return field(label, s); };
     return el('form', { class: 'panel fsearch', onsubmit: (e) => { e.preventDefault(); run(); } },
       el('div', { class: 'fask' }, el('div', { class: 'wide' }, field('What are you looking for?', el('input', { type: 'search', value: form.q, maxLength: 300, placeholder: 'Leave empty for everything, or try: 90s outdoor jackets', oninput: (e) => { form.q = e.target.value; } }))), pick('count', f.COUNTS.map((n) => [n, `${n} brands`]), 'Result count', true),
         running ? button('Stop', () => running.abort(), 'fgo') : el('button', { class: 'primary ico fgo' }, icon(D.search), 'Find inventory')),

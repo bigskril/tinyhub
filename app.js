@@ -1,0 +1,1210 @@
+import { MARKETS, MARKET_IDS } from './lib/markets.js';
+import { openCount } from './lib/core.js';
+import * as cat from './lib/catalog.js';
+import { itemsFromCsv, itemsToCsv, BULK, rowsFromPaste } from './lib/csv.js';
+import { addFile, editPhoto, toBase64, deletePhoto, allPhotoIds, fullId } from './lib/photos.js';
+import { makeBackup, readBackup } from './lib/backup.js';
+import { needPhotos } from './lib/nifty-sync.js';
+import { AIS, chosenAi, writeListing, assist } from './lib/ai.js';
+import { secrets } from './lib/ebay.js';
+import { GROUPS, SPENDING, LEFT_OUT, readStatement, joinStatements, statementTotals, reviewStatements, planBooks, mustAsk } from './lib/statements.js';
+import { postsNeedingYou, upgradePosts, posted, finished } from './lib/social.js';
+import { socialPage } from './social.js';
+import { bulkPage, bulkPhotos } from './bulk.js';
+import { subsPage } from './subs.js';
+import { finderPage } from './finder.js';
+import { valuePage } from './value.js';
+import { STEPS, CARRIERS, toShip, onTheWay, trackUrl } from './lib/shipping.js';
+import { listPhotos, estimate, COUNTS } from './lib/finder.js';
+import { USES, monthOf, readLog, startLog } from './lib/usage.js';
+import { siteForms } from './sites.js';
+import { MODES, SCHEMES, LAYOUTS, applyLook, watchPc } from './lib/look.js';
+import { lineChart, columnChart, splitBar, bars } from './lib/chart.js';
+import { send, el, button, link, field, select, check, usd, ago, photo, download, icon, segments, toCheck } from './lib/ui.js';
+
+const $ = (id) => document.getElementById(id);
+const ICONS = {
+  finder: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM16 16l5 5',
+  sales: 'M3 12V4h8l10 10-8 8ZM7.500 8h.01', inventory: 'm3 7 9-4 9 4v10l-9 4-9-4ZM3 7l9 4 9-4M12 11v10', todo: 'm12 3 9 5-9 5-9-5ZM3 12.500l9 5 9-5M3 17l9 5 9-5',
+  home: 'm3 11 9-8 9 8v9a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z', insights: 'M5 20v-9M12 20V4M19 20v-6',
+  social: 'm22 2-7 20-4-9-9-4ZM22 2 11 13', auto: 'M13 2 4 14h7l-1 8 9-12h-7Z', money: 'M12 2v20M17 7c-.800-1.700-2.600-2.500-5-2.500-3 0-5 1.300-5 3.600 0 5.400 10 2.400 10 7.800 0 2.300-2 3.600-5 3.600-2.600 0-4.600-.900-5.400-2.700', assistant: 'm12 3 2 7 7 2-7 2-2 7-2-7-7-2 7-2Z', settings: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.500v5M8 14.500v5',
+};
+let state = cat.upgrade();
+let busy = false, niftyBusy = false;
+let tab = 'home';
+const name = (mp) => MARKETS[mp]?.name || 'In person';
+const social = socialPage({ act, toast, modal, closeModal: () => closeModal(), leaveModal: () => leaveModal(), setGuard: (f) => { guard = f; }, slow: (...a) => slow(...a), getState: () => state, go: (id) => go(id) });
+const bulk = bulkPage({ act, toast, modal, closeModal: () => closeModal(), slow: (...a) => slow(...a), getState: () => state, go: (id) => go(id), refresh: () => refresh(), openSetting: (id) => openSetting(id), spreadsheet: () => manyDialog(),
+  saved: (ids, sites) => { showDrafts(); if (sites) listDialog(ids, sites); } });
+
+const subs = subsPage({ act, toast, modal, closeModal: () => closeModal(), getState: () => state, statement: (mode) => statementDialog(mode), go: (id, stay) => { const y = scrollY; go(id); if (stay) scrollTo(0, y); } });
+
+const finder = finderPage({ act, toast, modal, closeModal: () => closeModal(), slow: (...a) => slow(...a), getState: () => state, setGuard: (f) => { guard = f; }, go: (id) => go(id), openSetting: (id) => openSetting(id),
+  redraw: async () => { await refresh(); if (['finder', 'lists'].includes(tab)) { const y = scrollY; render(); scrollTo(0, y); } } });
+
+const PHONE = !!globalThis.PHONE; // the web app on a phone, where nothing can open marketplace pages
+let finderTab = 'value';
+const value = valuePage({ act, toast, modal, closeModal: () => closeModal(), getState: () => state, openSetting: (id) => openSetting(id), addItem: (start) => editor(null, start),
+  redraw: async () => { await refresh(); if (tab === 'finder' && finderTab === 'value') { const y = scrollY; render(); scrollTo(0, y); } } });
+const viewFinder = () => [segments('Inventory Finder', [['value', 'Identify & Value'], ['brands', 'Trending Brands'], ['lists', 'Sourcing Lists']], finderTab, (k) => { if (k === 'lists') return go('lists'); finderTab = k; render(); }), ...(finderTab === 'value' ? value : finder).view()];
+
+let toastTimer;
+function toast(text, bad) {
+  $('toast').textContent = text; $('toast').className = bad ? 'bad' : ''; $('toast').hidden = false;
+  if ($('toast').matches(':popover-open')) $('toast').hidePopover();
+  $('toast').showPopover(); // in front of any open pop-up
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, bad ? 9000 : 4500);
+}
+async function act(type, data, done) {
+  try { const r = await send(type, data); if (done) toast(typeof done === 'function' ? done(r) : done); return r ?? true; }
+  catch (e) { toast(e.message, true); return null; }
+}
+// Runs slow work with the button showing progress.
+const slow = (label, during, fn, cls) => button(label, async (e) => {
+  const b = e.currentTarget; b.disabled = true; b.textContent = during;
+  try { await fn(); } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = label; }
+}, cls);
+
+let guard = null; // asks before typed work in a pop-up is thrown away
+function modal(title, ...body) {
+  const d = $('dialog'), head = el('h1', { tabIndex: -1 }, title);
+  guard = null; d.className = '';
+  d.replaceChildren(el('div', { class: 'modalhead' }, head, el('button', { type: 'button', 'aria-label': 'Close', title: 'Close', onclick: leaveModal }, icon('M6 6l12 12M18 6 6 18'))), ...body.flat(3).filter(Boolean));
+  d.scrollTop = 0;
+  if (d.open) return;
+  d.showModal();
+  // Start in the first box to fill in, not on the X.
+  ([...d.querySelectorAll('input, select, textarea')].find((x) => x.offsetParent) || head).focus({ preventScroll: true });
+}
+const closeModal = () => { guard = null; $('dialog').close(); };
+const leaveModal = () => { if (!guard || guard()) closeModal(); };
+$('dialog').addEventListener('cancel', (e) => { if (guard && !guard()) e.preventDefault(); });
+
+// ---------- Dashboard ----------
+
+let period = '30';
+const whole = (n) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: n % 1 ? 2 : 0 });
+const checkSales = () => !PHONE && el('button', { type: 'button', class: 'primary', disabled: busy, onclick: () => act('checkNow', {}, 'Checking your marketplaces. This can take a minute.') }, busy ? 'Checking…' : 'Check sales');
+const tiles = (list) => el('div', { class: 'stats' }, list.map(([label, value, now, before]) => {
+  const change = before > 0 && now != null ? Math.round(((now - before) / before) * 100) : null;
+  return el('div', {}, el('span', { class: 'muted' }, label), el('b', {}, String(value)), change != null && el('span', { class: `change ${change < 0 ? 'down' : change ? 'up' : ''}`, title: 'Compared with the same length of time before' }, `${change < 0 ? '↓' : change ? '↑' : ''} ${Math.abs(change)}%`));
+}));
+function revenueChart() {
+  const edges = cat.periodEdges(period), [, , size] = cat.PERIODS[period];
+  const label = (t) => new Date(t).toLocaleDateString('en-US', size ? { month: 'short', day: 'numeric' } : { month: 'short' });
+  return lineChart(cat.revenueByEdge(state, edges).map((value, i) => ({ label: label(edges[i]), full: size === 7 ? `Week from ${label(edges[i])}` : label(edges[i]), value })), { title: `Revenue ${size === 7 ? 'by week' : size ? 'by day' : 'by month'}`, show: usd, short: whole });
+}
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+function attention() {
+  const c = needs(), s = state.settings;
+  return [
+    c.sales > 0 && [`${plural(c.sales, 'sale')} to finish or confirm`, 'Open sales', 'sales'],
+    toShip(state).length > 0 && [`${plural(toShip(state).length, 'order')} to ship`, 'Open To ship', 'ship'],
+    c.todo > 0 && [`${plural(c.todo, 'listing job')} ${c.todo === 1 ? 'needs' : 'need'} you`, 'Open listings', 'todo'],
+    c.social > 0 && [`${plural(c.social, 'social post')} ${c.social === 1 ? 'needs' : 'need'} you`, 'Open social', 'social'],
+    ...[['Nifty', state.nifty, 'nifty'], ['Gmail', state.mail, 'gmail']].map(([n, x, id]) => x.on && x.status !== 'ok' && x.detail && [`${n}: ${x.detail}`, 'Open settings', 'settings', id]),
+    s.paused && ['Automations are paused', 'Open automations', 'auto'],
+    !PHONE && !s.paused && !s.auto && !fastWatch() && ['Nothing is watching for sales', 'Turn on', 'settings', 'checks'],
+  ].filter(Boolean);
+}
+
+const GOAL_ICONS = { profit: ICONS.money, sales: ICONS.sales, listings: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', sellThrough: 'm3 17 6-6 4 4 8-8M15 7h6v6' };
+const goalText = (kind, n) => (kind === 'profit' ? whole(n) : kind === 'sellThrough' ? `${n}%` : n.toLocaleString('en-US'));
+function goalsSection() {
+  const card = (g) => {
+    const p = cat.goalProgress(state, g), done = !p.left, days = plural(p.days, 'day');
+    const daily = p.left / p.days, pace = { profit: `About ${usd(daily)} a day gets you there.`, sales: `About ${Math.ceil(daily * 10) / 10} a day gets you there.`, listings: `About ${Math.ceil(daily * 10) / 10} a day gets you there.` }[g.kind];
+    const togo = g.kind === 'sellThrough' ? plural(p.left, 'point') : goalText(g.kind, p.left);
+    return el('div', { class: `goal${done ? ' done' : ''}` },
+      el('div', { class: 'row' }, el('span', { class: 'muted grow' }, `${cat.GOALS[g.kind][0]} this ${g.every}`), button('Edit', () => goalDialog(g), 'plain tight')),
+      el('div', {}, el('b', {}, goalText(g.kind, p.value)), el('span', { class: 'muted' }, ` of ${goalText(g.kind, g.target)}`)),
+      el('div', { class: 'meter', role: 'progressbar', 'aria-label': `${cat.GOALS[g.kind][0]} this ${g.every}`, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.floor(p.share * 100) }, el('i', { style: `width:${p.share * 100}%` })),
+      el('span', { class: done ? 'good' : 'muted' }, done ? 'Goal reached' : `${togo} to go, ${days} left. ${(p.days > 1 && pace) || ''}`),
+      p.unpriced > 0 && el('div', { class: 'muted' }, `${plural(p.unpriced, 'sale')} with no price ${p.unpriced === 1 ? 'isn’t' : 'aren’t'} counted.`));
+  };
+  return [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Goals'), state.goals.length > 0 && button('Add a goal', () => goalDialog(), 'plain')),
+    state.goals.length ? el('div', { class: 'goals' }, state.goals.map(card)) : el('div', { class: 'panel row' }, el('span', { class: 'muted grow' }, 'Pick a number to aim for, like $1,500 profit a month.'), button('Add a goal', () => goalDialog(), 'primary'))];
+}
+function goalDialog(g) {
+  const target = el('input', { name: 'target', type: 'number', required: true, value: g?.target ?? '', 'aria-label': 'Target' }), before = el('span', {}), after = el('span', {});
+  const show = () => {
+    const { kind, every } = Object.fromEntries(new FormData(f));
+    before.textContent = kind === 'profit' ? '$' : ''; before.hidden = kind !== 'profit';
+    after.textContent = `${{ profit: '', sales: 'items ', listings: 'listings ', sellThrough: '% ' }[kind]}a ${every}`;
+    Object.assign(target, kind === 'profit' ? { min: 0.01, step: 0.01, max: '' } : { min: 1, step: 1, max: kind === 'sellThrough' ? 100 : '' });
+  };
+  const f = el('form', { onchange: show, onsubmit: async (e) => {
+    e.preventDefault();
+    if (await act('saveGoal', { goal: { ...Object.fromEntries(new FormData(f)), id: g?.id } }, g ? 'Goal saved.' : 'Goal added.')) closeModal();
+  } },
+  el('fieldset', {}, el('legend', {}, 'What do you want to track?'), el('div', { class: 'choices' }, Object.entries(cat.GOALS).map(([k, [l, hint]]) => el('label', { class: 'choice' }, el('input', { type: 'radio', name: 'kind', value: k, checked: k === (g?.kind || 'profit') }), icon(GOAL_ICONS[k]), el('span', {}, el('b', {}, l), el('span', { class: 'muted' }, hint)))))),
+  el('fieldset', {}, el('legend', {}, 'How often?'), el('div', { class: 'spans' }, Object.entries(cat.GOAL_SPANS).map(([k, l]) => el('label', {}, el('input', { type: 'radio', name: 'every', value: k, checked: k === (g?.every || 'month') }), l)))),
+  el('fieldset', {}, el('legend', {}, 'Target'), el('div', { class: 'amount' }, before, target, after)),
+  el('div', { class: 'foot' }, el('button', { class: 'primary' }, g ? 'Save goal' : 'Add goal'), button('Cancel', closeModal), g && button('Delete', async () => { if (await act('deleteGoal', { id: g.id }, 'Goal deleted.')) closeModal(); }, 'danger push')));
+  modal(g ? 'Edit goal' : 'Add a goal', f);
+  show(); target.focus();
+}
+
+function viewHome() {
+  const edges = cat.periodEdges(period), from = edges[0], to = edges.at(-1);
+  const r = cat.report(state, from, to), was = cat.reportBefore(state, from, to);
+  const hour = new Date().getHours(), todo = attention();
+  const range = select('period', Object.entries(cat.PERIODS).map(([k, [l]]) => [k, l]), period);
+  range.setAttribute('aria-label', 'Period'); range.onchange = () => { period = range.value; render(); };
+  const recent = state.sales.filter((x) => ['open', 'review', 'done'].includes(x.state)).sort((a, b) => b.foundAt - a.foundAt).slice(0, 5);
+  return [
+    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, hour < 12 ? 'Good morning!' : hour < 18 ? 'Good afternoon!' : 'Good evening!'), el('p', { class: 'muted' }, 'Here’s how your business is doing.')), range, checkSales()),
+    subs.due(),
+    !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), el('p', { class: 'muted' }, 'Connect Nifty in Settings, or import a CSV in Inventory.'), el('div', { class: 'foot' }, button('Go to Settings', () => openSetting('nifty'), 'primary'), button('Go to Inventory', () => go('inventory')))),
+    tiles([['Total sales', usd(r.revenue), r.revenue, was?.revenue], ['Items sold', r.sales, r.sales, was?.sales], ['Profit', usd(r.profit), r.profit, was?.profit], ['Active items', state.items.filter((i) => i.status === 'active' && i.markets.length).length]]),
+    gapsRow(r),
+    ...goalsSection(),
+    el('div', { class: 'panel', style: 'margin-top:12px' }, el('h3', {}, 'Revenue'), r.revenue > 0 ? revenueChart() : el('p', { class: 'empty' }, 'No priced sales in this period.')),
+    el('h2', {}, 'Needs you'),
+    todo.length ? el('div', { class: 'sales' }, todo.map(([text, label, to, part]) => el('div', { class: 'need' }, el('span', { class: 'grow' }, text), button(label, () => { if (to === 'social') social.show('waiting'); if (part) openSetting(part); else go(to); })))) : el('div', { class: 'panel' }, el('span', { class: 'state good' }, 'Nothing needs you right now.')),
+    el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), recent.length > 0 && button('See all sales', () => go('sales'), 'plain')),
+    recent.length ? el('div', { class: 'sales' }, recent.map(saleRow)) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
+  ];
+}
+
+// ---------- Sales ----------
+
+const opened = new Map(); // which sales you have opened or closed yourself
+let showAll = false;
+
+function saleState(s) {
+  if (s.state === 'review') return ['warn', 'Confirm item'];
+  if (s.kind === 'double') return s.state === 'done' ? ['good', 'Handled'] : ['bad', 'Sold twice'];
+  if (s.state === 'done') return ['good', s.remaining?.length ? 'Removed' : 'Complete'];
+  const jobs = state.jobs.filter((j) => j.saleId === s.id && !s.removed.includes(j.mp));
+  if (jobs.some((j) => ['needs you', 'failed'].includes(j.status))) return ['bad', 'Needs you'];
+  return ['wait', jobs.some((j) => ['waiting', 'running'].includes(j.status)) ? 'Removing' : 'Pending'];
+}
+
+function saleRow(s) {
+  const item = cat.findItem(state, s.itemId), review = s.state === 'review', total = s.remaining?.length || 0;
+  const [tone, label] = saleState(s);
+  const urgent = review || (s.kind === 'double' && s.state === 'open');
+  return el('details', { class: 'sale', open: opened.get(s.id) ?? urgent, ontoggle: (e) => { if (e.target.open !== (opened.get(s.id) ?? urgent)) opened.set(s.id, e.target.open); } },
+    el('summary', {},
+      el('div', { class: 'thumb' }, item?.d.photos[0] ? photo(item.d.photos[0]) : icon(ICONS.inventory)),
+      el('div', { class: 'name' }, el('b', { title: s.title }, s.title), el('span', { class: 'muted' }, `${review ? 'Possible sale' : 'Sold'} ${s.mp ? `on ${name(s.mp)}` : 'in person'} · ${ago(s.foundAt)}`)),
+      el('span', { class: 'num' }, usd(s.price)),
+      el('span', { class: `state ${tone}` }, label),
+      el('span', { class: 'sync' }, el('span', {}, review ? 'Choose item' : total ? `${s.removed.length} of ${total} removed` : 'Details'), icon('m9 6 6 6-6 6'))),
+    saleBody(s, item));
+}
+
+function saleBody(s, item) {
+  const box = el('div', { class: 'body' });
+  const foot = el('div', { class: 'foot' });
+  const no = button('Not a sale', () => act('dismissSale', { saleId: s.id }), 'plain');
+  if (s.state === 'review') {
+    box.append(el('p', { class: 'muted' }, `Not certain: ${s.why}. ${s.pageText ? `The ${s.mail ? 'email' : 'page'} says: ${s.pageText}` : s.orderNo ? `Receipt number ${s.orderNo}.${state.nifty.on ? ' TinyHub looks this up in Nifty and fills in the item by itself.' : ''}` : 'Open the order to see which item it was.'}`));
+    if (!s.candidates.length) {
+      const options = state.items.filter((i) => i.status === 'active' || (i.soldOn === s.mp && Date.now() - i.soldAt < 14 * 86400000)).sort((a, b) => b.markets.includes(s.mp) - a.markets.includes(s.mp) || a.title.localeCompare(b.title));
+      const labels = new Map(options.map((i) => [`${i.title}${i.sku ? ` (${i.sku})` : ''}${i.status === 'sold' ? ' already marked sold' : ''}`, i.id]));
+      const input = el('input', { class: 'grow', list: `pick-${s.id}`, placeholder: 'Type a title or SKU', 'aria-label': 'Which item sold?' });
+      box.append(el('div', { class: 'row' }, input, el('datalist', { id: `pick-${s.id}` }, [...labels.keys()].map((v) => el('option', { value: v }))),
+        button('This one sold', () => (labels.has(input.value) ? act('confirmSale', { saleId: s.id, itemId: labels.get(input.value) }) : toast('Pick an item from the list.', true)), 'primary')));
+    }
+    for (const id of s.candidates) {
+      const c = cat.findItem(state, id);
+      if (c) box.append(el('div', { class: 'row' }, el('span', { class: 'grow' }, `${c.sku ? `${c.sku} · ` : ''}${c.title}`), button('This one sold', () => act('confirmSale', { saleId: s.id, itemId: id }), 'primary')));
+    }
+    foot.append(...[s.orderUrl && link('Open order', s.orderUrl), no].filter(Boolean)); box.append(foot); return box;
+  }
+  if (s.kind === 'double') box.append(el('p', { class: 'error' }, `Sold twice: on ${name(s.firstSoldOn)}, then on ${name(s.mp)}. You may need to cancel one order.`));
+  if (s.left > 0) box.append(el('p', { class: 'muted' }, `${s.left} left, so your other listings can stay up.`));
+  for (const mp of s.remaining || []) {
+    const job = state.jobs.find((j) => j.saleId === s.id && j.mp === mp);
+    const waiting = job && ['waiting', 'running'].includes(job.status);
+    box.append(el('div', { class: 'row' },
+      check('', `Removed from ${name(mp)}`, s.removed.includes(mp), (e) => act('toggleRemoved', { saleId: s.id, mp, on: e.target.checked })),
+      !s.removed.includes(mp) && el('span', { class: waiting ? 'muted' : 'error' }, waiting ? 'TinyHub is removing it' : job?.error || ''),
+      !s.removed.includes(mp) && link('Open listing', item?.links[mp]?.url || state.settings.markets[mp].listUrl)));
+  }
+  if (s.state === 'open') foot.append(button(s.kind === 'double' ? 'Handled' : 'All removed', async () => {
+    if (s.kind === 'double') return act('finishSale', { saleId: s.id });
+    for (const mp of s.remaining) if (!s.removed.includes(mp)) await act('toggleRemoved', { saleId: s.id, mp, on: true });
+  }, 'primary'));
+  if (s.kind === 'sale') foot.append(button(s.price == null ? 'Add price' : 'Edit amounts', () => moneyForm(s)));
+  foot.append(...[s.orderUrl && link('Open order', s.orderUrl), no].filter(Boolean)); box.append(foot);
+  return box;
+}
+function moneyForm(s) {
+  const f = el('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    if (await act('saveSaleMoney', { saleId: s.id, money: Object.fromEntries(new FormData(f)) }, 'Saved.')) closeModal();
+  } }, el('div', { class: 'grid' }, [['price', 'Sold for'], ['fee', 'Marketplace fees'], ['shipping', 'Postage you paid']].map(([k, l]) =>
+    field(l, el('input', { name: k, type: 'number', min: 0, step: 0.01, value: s[k] ?? '' })))),
+  el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', closeModal)));
+  modal('Sale amounts', el('p', { class: 'muted' }, s.title), f);
+}
+
+const CHECK = { ok: 'Working', none: 'No items recognized', signin: 'Sign in needed', blocked: 'Paused: human check', moved: 'Page moved', empty: 'Blank page', error: 'Check failed' };
+function checkDetails() {
+  const lines = MARKET_IDS.filter((mp) => state.checks[mp]?.seen).map((mp) => {
+    const { status, seen: v } = state.checks[mp];
+    return [`${name(mp)}: ${CHECK[status]}`, `  Asked for: ${state.settings.markets[mp].soldUrl}`, `  Landed on: ${v.landed}`,
+      `  Page text: ${v.textLength} characters, ${v.rows} blocks`, `  Blocks with a price: ${v.prices}, with a listing link: ${v.listings}`, `  Sales found: ${v.orders ?? 0}, not matched: ${v.unmatched ?? 0}, longest text beside a price: ${v.longest ?? 0}`, `  Links: ${v.links.join(', ') || 'none'}`].join('\n');
+  });
+  const box = el('textarea', { readOnly: true, value: lines.join('\n\n'), style: 'min-height:340px;font-family:ui-monospace,Consolas,monospace;font-size:13px', 'aria-label': 'Check details' });
+  modal('Check details', el('p', { class: 'muted' }, 'Counts and link shapes only. An address may include your own username, so read it before sharing.'), box,
+    el('div', { class: 'foot' }, button('Copy', async () => { try { await navigator.clipboard.writeText(box.value); toast('Copied.'); } catch { box.select(); toast('Press Ctrl+C to copy.'); } }, 'primary'), button('Close', closeModal)));
+}
+
+// ---------- Nifty ----------
+
+const syncText = (r) => `Nifty synced: ${r.added} added, ${r.updated} updated${r.sold ? `, ${r.sold} sold` : ''}.`;
+const niftySync = () => act('niftySync', {}, syncText);
+function niftyLine() {
+  const n = state.nifty;
+  if (n.status === 'signin' || n.status === 'error') return `Nifty: ${n.detail}`;
+  const photos = needPhotos(state).length, bad = state.items.filter((i) => i.nifty?.photoBad).length;
+  const links = state.items.filter((i) => i.nifty && i.status === 'active' && i.markets.length && i.nifty.got !== i.nifty.sig).length;
+  return [n.fullAt ? `Nifty synced ${ago(n.fullAt)} (${n.total} items). Syncs 3 times a day.` : 'Nifty is connected but not synced yet.', links > 0 && `Reading details for ${links} more.`, photos > 0 && (state.settings.paused ? `Photos for ${plural(photos, 'item')} are waiting because automations are paused.` : `Copying photos for ${photos} more.`), bad > 0 && `Some photos for ${plural(bad, 'item')} could not be copied. The next sync tries again.`, bad > 0 && n.photoNote && `Reason: ${n.photoNote}`, n.gone > 0 && `${n.gone} active here ${n.gone > 1 ? 'are' : 'is'} no longer in Nifty.`].filter(Boolean).join(' ');
+}
+
+// ---------- Gmail ----------
+
+const MAIL_ADDRESS = chrome.identity.getRedirectURL('gmail');
+function mailResults(list) {
+  const row = (m) => {
+    const caught = m.item && m.kind === 'sale' && m.trusted;
+    return el('p', {}, el('b', {}, m.item || 'No item recognised'), el('br'), el('span', { class: 'muted' }, `${m.subject} · ${new Date(m.at).toLocaleString()}`), el('br'),
+      el('span', { class: caught ? 'good' : 'error' }, caught ? 'Would be caught' : 'Would ask you'), m.minutes != null && ` · email came ${Math.abs(m.minutes) <= 1 ? 'within a minute of' : `${Math.abs(m.minutes)} min ${m.minutes < 0 ? 'before' : 'after'}`} Nifty’s sale time`);
+  };
+  modal('Your past sale emails', el('p', { class: 'muted' }, 'The newest 60 emails from each site, plus those around your last 8 sales there that Nifty knows about. Nothing was changed. Subjects can include names, so look before sharing.'),
+    MARKET_IDS.map((mp) => {
+      const r = list.find((x) => x.mp === mp), sales = r?.sales || [];
+      return el('details', { open: !!(sales.length || r?.missed.length) }, el('summary', {}, `${name(mp)}: ${sales.length} sale email${sales.length === 1 ? '' : 's'}`), r?.known > 0 && el('p', { class: r.missed.length ? 'error' : 'good' }, `${r.known - r.missed.length} of your last ${r.known} sales here had a matching email.`), sales.slice(0, 20).map(row),
+        r?.missed.length > 0 && el('details', { open: true }, el('summary', {}, 'Sales with no matching email'), r.missed.map((k) => el('p', {}, el('b', {}, k.title), el('br'), el('span', { class: 'muted' }, `Sold ${new Date(k.at).toLocaleString()}`), el('br'), k.near.length ? `Emails around then: ${k.near.join(' | ')}` : 'No emails from this site around then.'))),
+        !r && el('p', { class: 'muted' }, 'No emails found from this site.'),
+        r?.other.length > 0 && el('details', {}, el('summary', {}, 'Emails treated as not a sale'), r.other.map((o) => el('p', { class: 'muted' }, `${o.subject}${o.n > 1 ? ` (${o.n})` : ''}`))));
+    }), el('div', { class: 'foot' }, button('Close', closeModal, 'primary')));
+}
+
+// ---------- To ship ----------
+
+let saleTab = 'all';
+const shipIt = (ids, change, done) => act('setShip', { ids, ...change }, done);
+function trackForm(s) {
+  const f = el('form', { onsubmit: async (e) => { e.preventDefault(); if (await shipIt([s.id], Object.fromEntries(new FormData(f)), 'Tracking saved.')) closeModal(); } },
+    el('div', { class: 'grid' }, field('Tracking number', el('input', { name: 'no', value: s.ship?.no || '', maxLength: 60, autocomplete: 'off' }), 'It is under the barcode on the label.'), field('Carrier', select('carrier', [['', 'Work it out for me'], ...Object.entries(CARRIERS).map(([k, [l]]) => [k, l])], s.ship?.carrier || ''))),
+    el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', closeModal)));
+  modal('Tracking', el('p', { class: 'muted' }, s.title), f);
+}
+function parcel(s, sent) {
+  const item = cat.findItem(state, s.itemId), { st, by, no, carrier } = s.ship || {}, at = STEPS.findIndex(([k]) => k === st), url = trackUrl(s.ship), late = by && by - Date.now() < 86400000;
+  const day = (t) => new Date(t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  return el('div', { class: 'parcel' }, el('div', { class: 'thumb' }, item?.d.photos[0] ? photo(item.d.photos[0]) : icon(ICONS.inventory)),
+    el('div', { class: 'name' }, el('b', { title: s.title }, s.title), el('span', { class: 'muted' }, [name(s.mp), s.sku && `SKU ${s.sku}`, `sold ${ago(s.foundAt)}`].filter(Boolean).join(' · ')),
+      !sent && by && el('span', { class: late ? 'error' : 'muted' }, `Ship by ${day(by)}`),
+      (sent || no) && el('ol', { class: 'steps', 'aria-label': 'Where it is' }, STEPS.map(([k, l], n) => el('li', { class: n <= at ? 'on' : '', 'aria-current': n === at ? 'step' : null }, l))),
+      no && el('span', { class: 'muted' }, ` ${no}`)),
+    el('div', { class: 'row' }, !sent && button('Already shipped', () => shipIt([s.id], { st: 'shipped' }, 'Marked as shipped.'), 'primary'), url && el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Track'),
+      dropdown(`ship-${s.id}`, 'More', [[no ? 'Change tracking number' : 'Add tracking number', () => trackForm(s)], sent && st !== 'delivered' && ['Mark as delivered', () => shipIt([s.id], { st: 'delivered' }, 'Marked as delivered.')], sent && ['Not shipped yet', () => shipIt([s.id], { st: '' }, 'Back under To ship.')],
+        ['Open the order', () => open(s.orderUrl || state.settings.markets[s.mp].soldUrl, '_blank', 'noopener')]].filter(Boolean))));
+}
+function viewShip() {
+  const todo = toShip(state), way = onTheWay(state);
+  return [
+    el('div', { class: 'row' }, el('h2', { class: 'grow' }, `To ship (${todo.length})`), todo.length > 1 && button('All already shipped', () => { if (confirm(`Mark all ${todo.length} as shipped?`)) shipIt(todo.map((x) => x.id), { st: 'shipped' }, `${plural(todo.length, 'order')} marked as shipped.`); }, 'plain')),
+    todo.length ? el('div', { class: 'sales parcels' }, todo.map((s) => parcel(s))) : el('div', { class: 'panel empty' }, 'Nothing to ship. New sales appear here by themselves.'),
+    way.length > 0 && [el('h2', {}, `Shipped (${way.length})`), el('div', { class: 'sales parcels' }, way.map((s) => parcel(s, true)))],
+    el('p', { class: 'muted' }, 'Updated with every sales check, from your sold pages and from marketplace emails when Gmail is connected. If a site doesn’t say an order was shipped, choose Already shipped. Add the tracking number for a direct link to the carrier. Sales in person don’t show here.'),
+  ].flat();
+}
+
+function viewSales() {
+  const rank = { double: 0, review: 1, sale: 2 };
+  const open = state.sales.filter((s) => ['open', 'review'].includes(s.state)).sort((a, b) => rank[a.kind] - rank[b.kind] || b.foundAt - a.foundAt);
+  const done = state.sales.filter((s) => s.state === 'done');
+  const shown = done.slice(0, showAll ? 100 : 8);
+  const today = cat.report(state, new Date().setHours(0, 0, 0, 0), Date.now() + 1);
+  return [
+    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Sales'), el('p', { class: 'muted' }, 'Manage recently sold items')),
+      checkSales()),
+    !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), el('p', { class: 'muted' }, 'Import a CSV in Inventory, or connect eBay in Settings.'), button('Go to Inventory', () => go('inventory'))),
+    segments('Sales', [['all', 'Sold'], ['ship', 'To ship', toShip(state).length]], saleTab, (k) => { saleTab = k; render(); }),
+    ...(saleTab === 'ship' ? viewShip() : [
+    tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['Pending', open.length]]),
+    today.unpriced > 0 && el('p', { class: 'muted' }, `${today.unpriced} of today’s sales ${today.unpriced > 1 ? 'have' : 'has'} no price yet. Open a sale to add it.`),
+    el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), !state.settings.paused && (state.settings.auto || fastWatch()) ? el('span', { class: 'state good', title: watchText() }, 'Live sync') : [el('span', { class: 'state off' }, 'Sync off'), button('Turn on', () => openSetting('checks'))]),
+    open.length + done.length ? el('div', { class: 'sales' }, [...open, ...shown].map(saleRow), done.length > 8 && button(showAll ? 'Show fewer' : `Show ${Math.min(done.length, 100) - 8} more`, () => { showAll = !showAll; render(); }, 'more')) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
+    el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Marketplace checks'), Object.values(state.checks).some((c) => c.seen) && button('Show check details', checkDetails, 'plain')),
+    el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, state.nifty.on && el('tr', {}, el('td', {}, 'Nifty'), el('td', {}, el('span', { class: `state ${state.nifty.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.nifty.status] || CHECK.error)), el('td', { class: 'muted' }, state.nifty.status === 'ok' ? 'Asked every minute for new sales on eBay, Poshmark, Mercari and Depop.' : state.nifty.detail)), state.mail.on && el('tr', {}, el('td', {}, 'Sale emails'), el('td', {}, el('span', { class: `state ${state.mail.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.mail.status] || CHECK.error)), el('td', { class: 'muted' }, state.mail.status === 'ok' ? 'Gmail is asked every minute for new sale emails.' : state.mail.detail)), MARKET_IDS.map((mp) => {
+      const c = state.checks[mp], on = state.settings.markets[mp].on;
+      const tone = !c ? 'off' : c.status === 'ok' ? 'good' : c.status === 'none' ? 'off' : 'bad';
+      return el('tr', {}, el('td', {}, name(mp)), el('td', {}, el('span', { class: `state ${tone}` }, c ? CHECK[c.status] : on ? 'Not checked yet' : 'Off')), el('td', { class: 'muted' }, c ? `${ago(c.at)} · ${c.detail || ''}` : ''));
+    })))),
+    ].flat()),
+  ];
+}
+// ---------- Inventory ----------
+
+const picked = new Set();
+const filter = { q: '', status: 'listed', mp: '', label: '', sort: 'new' };
+const PAGE = 60;
+let drawn = PAGE; // how many rows are on screen: drawing a whole inventory on every key press is slow
+const listedSince = (i) => Math.min(...i.markets.map((mp) => i.listedAt[mp]).filter(Boolean), i.addedAt);
+const bySku = (a, b) => a.sku.localeCompare(b.sku, undefined, { numeric: true });
+const SORTS = {
+  new: ['Newest first', (a, b) => b.addedAt - a.addedAt || bySku(a, b)],
+  old: ['Listed longest', (a, b) => listedSince(a) - listedSince(b) || bySku(a, b)],
+  high: ['Highest price', (a, b) => (b.d.price ?? -1) - (a.d.price ?? -1) || bySku(a, b)],
+  low: ['Lowest price', (a, b) => (a.d.price ?? 1e9) - (b.d.price ?? 1e9) || bySku(a, b)],
+  sku: ['By SKU', bySku],
+};
+const stage = (i) => (i.status !== 'active' ? i.status : i.markets.length ? 'listed' : 'draft');
+const STAGES = { listed: 'For sale', draft: 'Not listed yet', sold: 'Sold', all: 'All' };
+function stageTabs() {
+  const n = { all: state.items.length };
+  for (const i of state.items) n[stage(i)] = (n[stage(i)] || 0) + 1;
+  return segments('Which items', Object.entries(STAGES).map(([k, l]) => [k, l, n[k]]), filter.status, (k) => {
+    filter.status = k; drawn = PAGE;
+    // The Not listed tab and the Not listed choice in the dropdown are the same thing, so they move together.
+    if (k === 'draft') filter.mp = '!all'; else if (filter.mp === '!all') filter.mp = '';
+    const s = $('view').querySelector('select[name=mp]'); if (s) s.value = filter.mp;
+    refreshTable(); $('stages').querySelector('[aria-pressed=true]').focus(); });
+}
+function shownItems() {
+  const q = filter.q.toLowerCase();
+  return state.items.filter((i) => {
+    if (filter.status !== 'all' && stage(i) !== filter.status) return false;
+    if (filter.mp && filter.mp !== '!all' && (filter.mp[0] === '!' ? i.markets.includes(filter.mp.slice(1)) : !i.markets.includes(filter.mp))) return false;
+    if (filter.label && !i.d.labels.includes(filter.label)) return false;
+    return !q || `${i.title} ${i.sku} ${i.d.brand} ${i.d.notes}`.toLowerCase().includes(q);
+  }).sort(SORTS[filter.sort][1]);
+}
+
+// The parts of one item, the same in every layout.
+const pickBox = (i) => el('input', { type: 'checkbox', 'aria-label': `Select ${i.title}`, checked: picked.has(i.id), onchange: (e) => { if (e.target.checked) picked.add(i.id); else picked.delete(i.id); refreshTable(); } });
+const nameOf = (i) => [el('button', { class: 'title', type: 'button', title: i.title, onclick: () => editor(i) }, i.title), el('div', { class: 'muted' }, [i.sku && `SKU ${i.sku}`, i.qty > 1 && `${i.qty} in stock`, ...i.d.labels].filter(Boolean).join(' · '))];
+const chipsOf = (i) => el('div', { class: 'chips' }, stage(i) === 'draft' && el('span', { class: 'chip unlisted' }, 'Not listed'), MARKET_IDS.map((mp) => { const st = cat.listingStatus(i, mp); return st !== 'none' && (i.links[mp] ? el('a', { class: `chip ${st}`, href: i.links[mp].url, target: '_blank', rel: 'noopener' }, name(mp)) : el('span', { class: `chip ${st}` }, name(mp))); }));
+const actsOf = (i) => el('div', { class: 'acts' }, i.status === 'active' ? button('Mark sold', () => soldDialog(i)) : button('Back to active', () => act('relistItem', { id: i.id })), el('button', { type: 'button', class: 'plain bin', 'aria-label': `Delete ${i.title}`, title: 'Delete', onclick: () => deleteDialog([i.id]) }, icon(BIN)));
+const itemCard = (i) => el('div', { class: `card${stage(i) === 'draft' ? ' unlisted' : ''}${picked.has(i.id) ? ' on' : ''}` },
+  el('button', { type: 'button', class: 'thumb', tabIndex: -1, 'aria-hidden': 'true', onclick: () => editor(i) }, i.d.photos[0] ? photo(i.d.photos[0], '', true) : icon(ICONS.inventory)), el('label', { class: 'check' }, pickBox(i)),
+  el('div', { class: 'about' }, el('div', {}, nameOf(i)), el('div', { class: 'price' }, usd(i.d.price)), chipsOf(i), actsOf(i)));
+
+function itemTable() {
+  const list = shownItems(), { layout } = state.settings.look;
+  const ids = new Set(list.map((i) => i.id));
+  for (const id of picked) if (!ids.has(id)) picked.delete(id);
+  const all = el('input', { type: 'checkbox', 'aria-label': 'Select all', checked: list.length > 0 && picked.size === list.length, onchange: (e) => { picked.clear(); if (e.target.checked) list.forEach((i) => picked.add(i.id)); refreshTable(); } });
+  return [
+    picked.size > 0 && el('div', { class: 'panel row' }, el('b', {}, `${picked.size} selected`), button('List on…', () => listDialog([...picked]), 'primary'), button('Remove from…', () => delistDialog([...picked])), button('Change price', priceDialog), button('Add label', labelDialog), button('Delete', () => deleteDialog([...picked]), 'danger push')),
+    list.length && layout === 'cards' ? [el('label', { class: 'check all' }, all, 'Select all'), el('div', { class: 'cards' }, list.slice(0, drawn).map(itemCard))]
+      : list.length ? el('div', { class: `tablewrap ${layout}` }, el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, all), ['', 'Item', 'Marketplaces'].map((h) => el('th', {}, h)), el('th', { class: 'num' }, 'Price'), el('th', {}, ''))),
+        el('tbody', {}, list.slice(0, drawn).map((i) => el('tr', { class: stage(i) === 'draft' && 'unlisted' }, el('td', {}, pickBox(i)),
+          el('td', {}, el('div', { class: 'thumb' }, i.d.photos[0] ? photo(i.d.photos[0]) : icon(ICONS.inventory))), el('td', {}, nameOf(i)), el('td', {}, chipsOf(i)), el('td', { class: 'num' }, usd(i.d.price)), el('td', {}, actsOf(i))))))) : el('div', { class: 'panel empty' }, !state.items.length ? 'No items yet. Import a CSV or add your first item.' : filter.status === 'draft' && !filter.q ? 'Everything you own is listed somewhere.' : 'No items match.'),
+    list.length > drawn && el('div', { class: 'foot' }, button(`Show ${Math.min(PAGE, list.length - drawn)} more`, () => { drawn += PAGE; refreshTable(); }), button(`Show all ${list.length}`, () => { drawn = Infinity; refreshTable(); }, 'plain')),
+    el('p', { class: 'muted' }, `${list.length} of ${state.items.length} items`),
+  ].flat().filter(Boolean);
+}
+const BIN = 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3';
+const refreshTable = () => { $('items')?.replaceChildren(...itemTable()); $('stages')?.replaceChildren(stageTabs()); };
+
+// A button that opens a short menu. It stays open through a redraw, and closes when you click elsewhere or press Esc.
+let menuOpen = '';
+const dropdown = (id, label, options) => el('details', { class: 'menu', open: menuOpen === id, ontoggle: (e) => { if (e.target.isConnected) menuOpen = e.target.open ? id : menuOpen === id ? '' : menuOpen; } }, el('summary', {}, label, icon('m6 9 6 6 6-6')),
+  el('div', { class: 'menulist' }, options.map(([l, fn, off]) => el('button', { type: 'button', disabled: !!off, onclick: (e) => { menuOpen = ''; e.target.closest('details').open = false; fn(); } }, l))));
+document.addEventListener('click', (e) => { for (const d of document.querySelectorAll('details.menu[open]')) if (!d.contains(e.target)) d.open = false; });
+document.addEventListener('keydown', (e) => { const d = e.key === 'Escape' && document.querySelector('details.menu[open]'); if (d) { d.open = false; d.querySelector('summary').focus(); } });
+
+const layoutTabs = () => segments('Layout', Object.entries(LAYOUTS), state.settings.look.layout, async (k) => { if (await setLook({ layout: k })) { refreshTable(); $('layouts')?.replaceChildren(layoutTabs()); $('layouts')?.querySelector('[aria-pressed=true]').focus(); } });
+
+function viewInventory() {
+  const labels = [...new Set(state.items.flatMap((i) => i.d.labels))].sort();
+  const dupes = cat.duplicates(state), noCost = state.items.filter((i) => i.d.cost == null).length;
+  const pick = (key, options, label) => { const s = select(key, options, filter[key]); s.setAttribute('aria-label', label); s.onchange = () => { filter[key] = s.value; drawn = PAGE; if (key === 'mp') { if (s.value === '!all') filter.status = 'draft'; else if (filter.status === 'draft') filter.status = 'listed'; } refreshTable(); }; return s; };
+  const csv = el('input', { type: 'file', accept: '.csv', hidden: true, onchange: async (e) => {
+    try {
+      const { items, skipped } = itemsFromCsv(await e.target.files[0].text());
+      if (!items.length) throw new Error('No items found in that file.');
+      await act('importItems', { items }, (r) => `${r.added} added, ${r.updated} updated${skipped ? `, ${skipped} without a title skipped` : ''}.`);
+    } catch (err) { toast(err.message, true); }
+  } });
+  return [
+    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Inventory'), state.nifty.on && el('p', { class: ['signin', 'error'].includes(state.nifty.status) ? 'error' : 'muted' }, niftyLine())), csv,
+      dropdown('files', niftyBusy ? 'Syncing…' : 'Sync and files', [state.nifty.on ? [niftyBusy ? 'Syncing Nifty…' : 'Sync Nifty now', niftySync, niftyBusy] : ['Connect Nifty', () => openSetting('nifty')], ['Import CSV', () => csv.click()], ['Export CSV', () => download(`tinyhub-items-${new Date().toLocaleDateString('en-CA')}.csv`, new Blob([itemsToCsv(state.items)], { type: 'text/csv' }))]]), button('Bulk add', () => go('bulk')), button('Add item', () => editor(), 'primary')),
+    dupes.length > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${dupes.length} possible duplicate${dupes.length > 1 ? 's' : ''}`), button('Review', () => dupeDialog())),
+    noCost > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${plural(noCost, 'item')} ${noCost === 1 ? 'has' : 'have'} no cost yet`), button('Add costs', () => costDialog())),
+    el('div', { class: 'split-row' }, el('div', { id: 'stages' }, stageTabs()), el('div', { id: 'layouts' }, layoutTabs())),
+    el('div', { class: 'row', style: 'margin-bottom:12px' },
+      el('input', { type: 'search', class: 'grow', placeholder: 'Search title, SKU, brand or notes', 'aria-label': 'Search items', value: filter.q, oninput: (e) => { filter.q = e.target.value; drawn = PAGE; refreshTable(); } }),
+      pick('mp', [['', 'Any marketplace'], ['!all', 'Not listed'], ...MARKET_IDS.map((m) => [m, `On ${name(m)}`]), ...MARKET_IDS.map((m) => [`!${m}`, `Not on ${name(m)}`])], 'Marketplace'),
+      pick('sort', Object.entries(SORTS).map(([k, [l]]) => [k, l]), 'Sort by'),
+      labels.length > 0 && pick('label', [['', 'Any label'], ...labels.map((l) => [l, l])], 'Label')),
+    el('div', { id: 'items' }, itemTable()),
+  ];
+}
+
+// Type a cost, press Enter, and the next one is ready. Each cost saves by itself.
+function costDialog(show = 'missing') {
+  let q = '', drawnCosts = PAGE, list = [];
+  const rows = el('div', { class: 'costs' }), fill = el('input', { type: 'number', min: 0, step: 0.01, placeholder: '0.00', style: 'width:100px', 'aria-label': 'One cost for all of them' });
+  const empty = () => list.filter((id) => cat.findItem(state, id)?.d.cost == null);
+  const fillButton = button('', async () => {
+    const ids = empty();
+    if (!fill.value || !fill.reportValidity()) return toast('Type the cost first.', true);
+    if (!ids.length) return toast('None of these are missing a cost.', true);
+    if (await act('bulkEdit', { ids, change: { fillCost: fill.value } }, `Cost added to ${plural(ids.length, 'item')}.`)) { fill.value = ''; await refresh(); draw(); }
+  });
+  const count = () => { const n = empty().length; fillButton.textContent = `Fill ${n} empty`; fillButton.disabled = !n; };
+  const line = (id) => {
+    const i = cat.findItem(state, id), note = el('span', { class: 'good', role: 'status' });
+    let saved = i.d.cost;
+    const input = el('input', { type: 'number', min: 0, step: 0.01, value: saved ?? '', 'aria-label': `Cost of ${i.title}`, onkeydown: (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const all = [...rows.querySelectorAll('input')], next = all[all.indexOf(input) + 1];
+      if (next) { next.focus(); next.select(); } else input.blur();
+    }, onchange: async () => {
+      if (!input.reportValidity()) return;
+      const cost = input.value === '' ? null : Number(input.value);
+      if (cost === saved) return;
+      if (await act('saveItem', { item: { id, d: { cost } } })) { saved = cost; note.textContent = 'Saved'; await refresh(); count(); }
+    } });
+    return el('div', { class: 'cost' }, el('div', { class: 'thumb' }, i.d.photos[0] ? photo(i.d.photos[0]) : icon(ICONS.inventory)),
+      el('div', { class: 'name' }, el('b', { title: i.title }, i.title), el('span', { class: 'muted' }, [i.sku && `SKU ${i.sku}`, i.status === 'sold' ? 'Sold' : i.markets.length ? 'For sale' : 'Not listed', i.d.price != null && usd(i.d.price)].filter(Boolean).join(' · '))), note, input);
+  };
+  const draw = () => {
+    list = state.items.filter((i) => (show === 'all' || i.d.cost == null) && (show !== 'sold' || i.status === 'sold') && (!q || `${i.title} ${i.sku}`.toLowerCase().includes(q)))
+      .sort((a, b) => (b.status === 'sold') - (a.status === 'sold') || (b.soldAt || 0) - (a.soldAt || 0) || bySku(a, b)).map((i) => i.id);
+    rows.replaceChildren(...(list.length ? list.slice(0, drawnCosts).map(line) : [el('p', { class: 'empty' }, q ? 'No items match.' : 'Every item here has a cost.')]),
+      ...(list.length > drawnCosts ? [button(`Show ${Math.min(PAGE, list.length - drawnCosts)} more`, () => { drawnCosts += PAGE; draw(); }, 'more')] : []));
+    count();
+  };
+  const which = select('show', [['missing', 'Missing a cost'], ['sold', 'Sold, missing a cost'], ['all', 'All items']], show);
+  which.setAttribute('aria-label', 'Which items'); which.onchange = () => { show = which.value; drawnCosts = PAGE; draw(); };
+  modal('Add costs', el('p', { class: 'muted' }, `Type what you paid and press Enter for the next item. Each one saves by itself.${state.nifty.on ? ' Costs you type here stay in TinyHub and are not sent to Nifty.' : ''}`),
+    el('div', { class: 'row' }, el('input', { type: 'search', class: 'grow', placeholder: 'Search title or SKU, like C-04', 'aria-label': 'Search items', oninput: (e) => { q = e.target.value.trim().toLowerCase(); drawnCosts = PAGE; draw(); } }), which),
+    el('div', { class: 'row', style: 'margin:12px 0' }, el('span', { class: 'muted' }, 'Paid the same for all of these?'), fill, fillButton), rows,
+    el('div', { class: 'foot' }, button('Done', closeModal, 'primary')));
+  draw();
+}
+
+function dupeDialog() {
+  modal('Possible duplicates', el('p', { class: 'muted' }, 'Join records only when they are the same physical item. Marketplace listings are not changed.'),
+    ...cat.duplicates(state).map((g) => el('div', { class: 'panel' }, g.map((id) => cat.findItem(state, id)).map((i) => el('p', {}, `${i.sku || 'No SKU'} · ${i.title} (${i.markets.map(name).join(', ') || 'not listed'})`)),
+      button('Join into the first', async () => { for (const drop of g.slice(1)) await act('mergeItems', { keep: g[0], drop }); await refresh(); if (cat.duplicates(state).length) dupeDialog(); else closeModal(); }))),
+    el('div', { class: 'foot' }, button('Close', closeModal)));
+}
+
+function soldDialog(i) {
+  const f = el('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    const { mp, ...money } = Object.fromEntries(new FormData(f));
+    if (await act('markSold', { id: i.id, mp, money }, 'Marked as sold.')) { closeModal(); go('sales'); }
+  } }, el('div', { class: 'grid' },
+    field('Where', select('mp', [...[...i.markets, ...MARKET_IDS.filter((m) => !i.markets.includes(m))].map((m) => [m, name(m)]), ['', 'In person or elsewhere']])),
+    field('Sold for', el('input', { name: 'price', type: 'number', min: 0, step: 0.01, value: i.d.price ?? '' })),
+    field('Fees', el('input', { name: 'fee', type: 'number', min: 0, step: 0.01 })), field('Postage you paid', el('input', { name: 'shipping', type: 'number', min: 0, step: 0.01 }))),
+  el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Mark sold'), button('Cancel', closeModal)));
+  modal('Mark as sold', el('p', { class: 'muted' }, i.title), f);
+}
+
+const marketChecks = (on) => el('div', { class: 'grid' }, MARKET_IDS.map((mp) => check(mp, name(mp), on(mp))));
+const checked = (f) => MARKET_IDS.filter((mp) => f.elements[mp].checked);
+
+// The final button on sites without an official connection. Remembered, and off until you turn it on.
+const pressCheck = () => el('div', {}, check('press', 'Press List for me', state.settings.press), el('p', { class: 'muted' }, 'Off: TinyHub fills each form and you press List. On: it presses List too, and stops if anything didn’t fill in. Poshmark, Mercari, Depop, Vinted and Facebook have no open seller connection and restrict bots, so an account could be limited. Connected eBay always lists by itself.'));
+// Lists items now or later. Nothing opens unless a site needs you.
+async function queueListing(jobs, runAt, press) {
+  if (press !== state.settings.press) await act('saveSettings', { settings: { press } });
+  for (const { ids, mp } of jobs) if (!await act('addJobs', { ids, markets: [mp], job: 'list', runAt, press })) return false;
+  const now = runAt <= Date.now();
+  if (now) act('runNow');
+  toast(state.settings.paused ? 'Added to the queue, but automations are paused, so nothing goes out until you turn them back on.' : now ? 'Working on it. You can follow it here.' : `Scheduled for ${new Date(runAt).toLocaleString()}. Your browser has to be open then.`);
+  return true;
+}
+const localTime = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+
+function listDialog(ids, sites) {
+  const items = ids.map((id) => cat.findItem(state, id)).filter((i) => i?.status === 'active');
+  const gaps = el('div', {});
+  const f = el('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    const markets = checked(f);
+    if (!markets.length) return toast('Pick at least one marketplace.', true);
+    const when = f.elements.when.value ? new Date(f.elements.when.value).getTime() : Date.now();
+    if (!await queueListing(markets.map((mp) => ({ mp, ids: items.filter((i) => !i.markets.includes(mp)).map((i) => i.id) })), when, f.elements.press.checked)) return;
+    closeModal(); picked.clear(); go('todo');
+  } }, marketChecks((mp) => (!sites || sites.includes(mp)) && items.some((i) => !i.markets.includes(mp))),
+  field('When', el('input', { name: 'when', type: 'datetime-local' }), 'Leave empty to start now.'), el('div', { style: 'margin-top:14px' }, pressCheck()), gaps,
+  el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Add to queue'), button('Cancel', closeModal)));
+  const show = () => gaps.replaceChildren(...items.flatMap((i) => {
+    const need = [...new Set(checked(f).filter((mp) => !i.markets.includes(mp)).flatMap((mp) => (f.elements.press.checked ? cat.gaps : cat.missing)(state, i, mp).map((g) => (g === 'a category' ? `${g} for ${name(mp)}` : g))))];
+    return need.length ? [el('p', { class: 'error' }, `${i.title}: needs ${need.join(', ')}`)] : [];
+  }).slice(0, 12));
+  f.onchange = show;
+  modal(`List ${items.length} item${items.length === 1 ? '' : 's'}`, f);
+  show();
+}
+
+function delistDialog(ids) {
+  const f = el('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    const markets = checked(f);
+    if (!markets.length) return toast('Pick at least one marketplace.', true);
+    for (const mp of markets) await act('addJobs', { ids: ids.filter((id) => cat.findItem(state, id)?.markets.includes(mp)), markets: [mp], job: 'delist' });
+    closeModal(); picked.clear(); go('todo'); act('runNow');
+  } }, marketChecks(() => false), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Remove listings'), button('Cancel', closeModal)));
+  modal(`Remove ${ids.length} item${ids.length === 1 ? '' : 's'} from…`, el('p', { class: 'muted' }, 'This ends the marketplace listings. The items stay in TinyHub.'), f);
+}
+
+function deleteDialog(ids) {
+  const items = ids.map((id) => cat.findItem(state, id)).filter(Boolean), live = items.filter((i) => i.status === 'active' && i.markets.length), one = items.length === 1;
+  if (!items.length) return;
+  modal(one ? 'Delete this item?' : `Delete ${items.length} items?`, one ? el('p', {}, items[0].title) : el('details', {}, el('summary', {}, 'See which ones'), el('ul', {}, items.slice(0, 100).map((i) => el('li', {}, i.title)), items.length > 100 && el('li', {}, `and ${items.length - 100} more`))),
+    live.length > 0 && el('p', { class: 'error' }, `${one ? 'It is' : `${live.length} of them ${live.length === 1 ? 'is' : 'are'}`} still for sale on a marketplace. Deleting here doesn’t take the listing down, and TinyHub will no longer watch it for double sales. Use Remove from… first if you want it gone.`),
+    el('p', { class: 'muted' }, `This can’t be undone. Photos and details go, and past sales stay in your Finances.${items.some((i) => i.nifty) ? ' Nothing is deleted in Nifty, and the next sync won’t bring these back.' : ''}`),
+    el('div', { class: 'foot' }, slow(one ? 'Delete item' : `Delete ${items.length} items`, 'Deleting…', async () => { const n = await send('deleteItems', { ids: items.map((i) => i.id) }); picked.clear(); closeModal(); toast(`${plural(n, 'item')} deleted.`); }, 'danger'), button('Cancel', closeModal)));
+}
+
+function askOne(title, label, input, go2) {
+  const f = el('form', { onsubmit: async (e) => { e.preventDefault(); if (await go2(input.value)) { closeModal(); picked.clear(); } } }, field(label, input), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Apply'), button('Cancel', closeModal)));
+  modal(title, f);
+}
+const priceDialog = () => askOne('Change price', 'Percent (use -10 to lower by 10%)', el('input', { type: 'number', min: -90, max: 500, value: -10, required: true }), (v) => act('bulkEdit', { ids: [...picked], change: { pricePercent: v } }, 'Prices changed in TinyHub. Live listings keep their price until you update them.'));
+const labelDialog = () => askOne('Add label', 'Label', el('input', { maxLength: 40, required: true }), (v) => act('bulkEdit', { ids: [...picked], change: { addLabel: v } }, 'Label added.'));
+
+// A table of new items. Copied spreadsheet cells can be pasted into it.
+function manyDialog() {
+  const keys = Object.keys(BULK), body = el('tbody', {}), used = () => [...body.rows].filter((r) => r.files.length || r.boxes.some((b, n) => keys[n] !== 'qty' && b.value.trim()));
+  const how = { price: { type: 'number', min: 0, step: 0.01 }, cost: { type: 'number', min: 0, step: 0.01 }, qty: { type: 'number', min: 1, step: 1, placeholder: '1' }, title: { maxLength: 140 } };
+  const save = el('button', { class: 'primary' });
+  const tally = () => { const n = used().length; save.textContent = n ? `Add ${plural(n, 'item')}` : 'Add items'; save.disabled = !n; };
+  const line = () => {
+    const tr = el('tr', {}), pick = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => {
+      tr.files = [...pick.files]; show(); tally();
+    } });
+    const pic = button('', () => pick.click(), 'pic');
+    const show = () => { pic.replaceChildren(tr.files.length ? String(tr.files.length) : icon('M4 7h3l2-3h6l2 3h3v13H4ZM12 10v6M9 13h6')); pic.title = tr.files.length ? plural(tr.files.length, 'photo') : 'Add photos'; pic.setAttribute('aria-label', pic.title); };
+    tr.files = []; show();
+    tr.boxes = keys.map((k) => el('input', { 'aria-label': BULK[k][0], ...how[k], oninput: tally, onpaste: (e) => {
+      const text = e.clipboardData.getData('text/plain');
+      if (!/[\t\n]/.test(text.trim())) return; // one plain value goes in as usual
+      e.preventDefault();
+      const rows = rowsFromPaste(text, k), first = [...body.rows].indexOf(tr);
+      rows.slice(0, 500).forEach((r, n) => {
+        while (!body.rows[first + n]) body.append(line());
+        for (const [key, v] of Object.entries(r)) body.rows[first + n].boxes[keys.indexOf(key)].value = v;
+      });
+      tally(); toast(`${plural(Math.min(rows.length, 500), 'row')} pasted.${rows.length > 500 ? ' The rest was left out: 500 at a time is the most.' : ''}`);
+    } }));
+    tr.append(el('td', {}, pic, pick), ...tr.boxes.map((b) => el('td', {}, b)), el('td', {}, button('Clear', () => { tr.replaceWith(line()); tally(); }, 'plain')));
+    return tr;
+  };
+  const more = (n) => { for (let i = 0; i < n; i++) body.append(line()); };
+  const condition = select('condition', cat.CONDITIONS.map((c) => [c, c]), 'Good'), label = el('input', { maxLength: 40, placeholder: 'Optional' });
+  const f = el('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    const rows = used(), noTitle = rows.find((r) => !r.boxes[0].value.trim());
+    if (noTitle) { noTitle.boxes[0].focus(); return toast('This row needs a title.', true); }
+    if (save.disabled) return;
+    save.disabled = true;
+    try {
+      const items = [];
+      for (const r of rows) {
+        const { title, sku, qty, ...d } = Object.fromEntries(keys.map((k, n) => [k, r.boxes[n].value]));
+        if (r.files.length) save.textContent = `Reading photos, item ${items.length + 1} of ${rows.length}…`;
+        const photos = [];
+        for (const file of r.files) try { photos.push(await addFile(file)); } catch (err) { throw new Error(`${title}: ${err.message}`); }
+        items.push({ title, sku, qty, d: { ...d, photos, condition: condition.value, labels: [label.value] } });
+      }
+      await send('addItems', { items });
+      closeModal(); await refresh(); showDrafts(); toast(`${plural(items.length, 'item')} added.`);
+    } catch (err) { toast(err.message, true); tally(); }
+  } }, el('div', { class: 'bulk' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, 'Photos'), keys.map((k) => el('th', { style: k === 'title' ? 'width:34%' : '' }, BULK[k][0])), el('th', {}, ''))), body)),
+  button('Add 10 more rows', () => more(10)),
+  el('div', { class: 'grid', style: 'margin-top:16px' }, field('Condition for all of them', condition), field('Label for all of them', label)),
+  el('div', { class: 'foot' }, save, button('Cancel', leaveModal)));
+  more(8); tally();
+  modal('Add from a spreadsheet', el('p', { class: 'muted' }, 'One row per item, and only the title is needed. You can also copy rows from Excel or Google Sheets and paste them into any box. Nothing is listed until you choose to.'), f);
+  $('dialog').className = 'wide';
+  guard = () => !used().length || confirm('Close without adding these items? What you typed will be lost.');
+}
+
+// start: a new item that is already partly filled in, { title, d, saved }.
+function editor(item, start) {
+  const d = structuredClone(item?.d || { photos: [], prices: {}, aspects: {}, labels: [], condition: 'Good', ...start?.d });
+  let photos = [...d.photos], savedPhotos = item ? photos.join() : '', aspects = { ...d.aspects };
+  const added = new Set();
+  const input = (n, value, more = {}) => el('input', { name: n, value: value ?? '', ...more });
+  const price = (n, v) => input(n, v, { type: 'number', min: 0, step: 0.01 });
+  const count = el('small', {});
+  const title = input('title', item?.title ?? start?.title, { required: true, maxLength: 140, oninput: () => { count.textContent = `${title.value.length} characters. eBay, Poshmark and Mercari allow 80.`; } });
+  const strip = el('div', { class: 'photos' }), specifics = el('div', { class: 'grid' }), cats = el('div', { class: 'chips' }), unsure = el('div', {});
+  let sites = null;
+  const edit = async (n, action) => { try { const id = await editPhoto(photos[n], action); added.add(id); photos[n] = id; drawPhotos(); } catch (e) { toast(e.message, true); } };
+  const drawPhotos = () => { sites?.refresh(); strip.replaceChildren(...photos.map((id, n) => el('div', { class: 'shot' }, photo(id, `Photo ${n + 1}`), el('div', { class: 'row' },
+    n > 0 && button('First', () => { photos = [id, ...photos.filter((p) => p !== id)]; drawPhotos(); }),
+    button('Turn', () => edit(n, 'rotate')), button('Square', () => edit(n, 'square')), button('Brighter', () => edit(n, 'brighten')), button('White backdrop', () => edit(n, 'white')),
+    button('Remove', () => { photos.splice(n, 1); drawPhotos(); }, 'danger'))))); };
+  const addPhotos = async (files) => { for (const f of files) try { const id = await addFile(f); added.add(id); photos.push(id); } catch (e) { toast(e.message, true); } drawPhotos(); };
+  const drawAspects = (required = []) => {
+    const names = new Set([...required.map((a) => a.name), ...Object.keys(aspects)].filter((a) => !['Brand', 'Size', 'Color'].includes(a)));
+    specifics.replaceChildren(...[...names].map((a, n) => {
+      const values = required.find((r) => r.name === a)?.values || [];
+      return field(required.some((r) => r.name === a) ? `${a} (required)` : a, el('span', {}, el('input', { value: aspects[a] || '', list: `asp${n}`, oninput: (e) => { aspects[a] = e.target.value; } }), el('datalist', { id: `asp${n}` }, values.map((v) => el('option', { value: v })))));
+    }));
+  };
+  const loadAspects = async (id) => { try { drawAspects(await send('ebayAspects', { id })); } catch (e) { toast(e.message, true); } };
+  const picker = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: (e) => addPhotos(e.target.files) });
+  const drop = el('div', { class: 'drop', ondragover: (e) => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'), ondrop: (e) => { e.preventDefault(); drop.classList.remove('over'); addPhotos(e.dataTransfer.files); } }, 'Drop photos here or ', button('Choose photos', () => picker.click()), picker);
+
+  const ebay = el('div', {}, el('div', { class: 'row', style: 'margin-top:12px' }, field('Category number', input('ebayCategory', d.ebayCategory, { onchange: (e) => e.target.value && loadAspects(e.target.value) })),
+    slow('Suggest from title', 'Looking…', async () => {
+      const list = await send('ebayCategories', { q: title.value });
+      cats.replaceChildren(...list.map((c) => button(c.name, () => { form.elements.ebayCategory.value = c.id; cats.replaceChildren(el('span', { class: 'muted' }, c.name)); loadAspects(c.id); sites.refresh(); }, 'chip')));
+    })), cats, specifics);
+  const slot = el('div', {}), when = el('input', { type: 'datetime-local', 'aria-label': 'Date and time' });
+  const later = el('div', { class: 'row', hidden: true, style: 'margin-top:14px' }, when, slow('Schedule it', 'Saving…', async () => {
+    const at = new Date(when.value).getTime();
+    if (!(at > Date.now())) return toast('Pick a date and time that is still to come.', true);
+    await post(at);
+  }, 'primary'));
+  when.min = localTime(Date.now());
+
+  const form = el('form', { onsubmit: (e) => { e.preventDefault(); save().then((ok) => ok && closeModal()); } },
+    el('h2', {}, 'Photos'), strip, drop,
+    el('div', { class: 'row', style: 'margin-top:12px' }, el('input', { name: 'hints', class: 'grow', placeholder: 'Anything the photos don’t show (flaws, measurements)', 'aria-label': 'Hints for AI' }),
+      slow('Write with AI', 'Writing…', async () => {
+        const r = await writeListing({ ai: chosenAi(await secrets.get()), style: state.settings.writing, images: await Promise.all(photos.slice(0, state.settings.writing.photos).map((p) => toBase64(p))), hints: form.elements.hints.value });
+        for (const k of ['title', 'description', 'brand', 'size', 'color', 'category', 'condition']) if (r[k]) form.elements[k].value = r[k];
+        aspects = { ...aspects, ...r.aspects }; drawAspects(); title.oninput(); sites.refresh();
+        unsure.replaceChildren(toCheck(r.unsure) || el('p', { class: 'muted' }, 'Read it through before you list.'));
+      })), unsure,
+    el('h2', {}, 'Details'),
+    el('div', { class: 'grid' }, el('div', { class: 'wide' }, field('Title', title), count), el('div', { class: 'wide' }, field('Description', el('textarea', { name: 'description', value: d.description || '' }))),
+      field('Brand', input('brand', d.brand)), field('Size', input('size', d.size)), field('Color', input('color', d.color)), field('Condition', select('condition', cat.CONDITIONS.map((c) => [c, c]), d.condition)),
+      field('Category', input('category', d.category)), field('Weight (oz)', price('weightOz', d.weightOz)), field('SKU', input('sku', item?.sku)), field('Quantity', input('qty', item?.qty || 1, { type: 'number', min: 1, disabled: item?.status === 'sold' })),
+      field('Labels', input('labels', (d.labels || []).join(', ')), 'Separate with commas'), el('div', { class: 'wide' }, field('Private notes', input('notes', d.notes)))),
+    el('h2', {}, 'Price'), el('div', { class: 'grid' }, field('Price', price('price', d.price)), field('What you paid', price('cost', d.cost))),
+    el('h2', {}, 'Marketplaces'), el('p', { class: 'muted' }, 'Tick where this should go. Each one opens with everything that site asks for, already filled from the details above.'), slot, item?.status !== 'sold' && !PHONE && pressCheck(), later,
+    el('div', { class: 'foot' }, item?.status !== 'sold' && !PHONE && [slow('Post now', 'Saving…', () => post(Date.now()), 'primary'), button('Schedule', () => { later.hidden = !later.hidden; if (!later.hidden) when.focus(); })], el('button', { class: item?.status === 'sold' || PHONE ? 'primary' : '' }, 'Save'), button('Cancel', closeModal), item && button('Copy item', async () => { const id = await act('duplicateItem', { id: item.id }, 'Copied.'); await refresh(); editor(cat.findItem(state, id)); }),
+      item && button('Delete', () => deleteDialog([item.id]), 'danger push')));
+
+  // The item as typed so far, for showing what is still missing.
+  function draft() {
+    const v = Object.fromEntries(new FormData(form)), n = (x) => (x === '' || x == null ? null : Number(x));
+    return { title: title.value, d: { ...v, photos, price: n(v.price), prices: Object.fromEntries(MARKET_IDS.map((mp) => [mp, n(v[`p-${mp}`])]).filter(([, x]) => x != null)), sites: sites?.value() || {} } };
+  }
+  async function post(runAt) {
+    const to = sites.picked(), press = form.elements.press.checked;
+    if (!to.length) return toast('Tick at least one marketplace first.', true);
+    const short = to.map((mp) => [mp, (press || mp === 'ebay' ? cat.gaps : cat.missing)(state, draft(), mp)]).find(([, g]) => g.length);
+    if (short) { sites.show(short[0]); return toast(`${name(short[0])} needs ${short[1].join(', ')}.`, true); }
+    if (!await save() || !await queueListing(to.map((mp) => ({ mp, ids: [item.id] })), runAt, press)) return;
+    closeModal(); go('todo');
+  }
+  const again = async (type, mp) => { if (await act(type, { id: item.id, mp })) { await refresh(); editor(cat.findItem(state, item.id)); } };
+  sites = siteForms({ state: () => state, draft, item: () => item, ebay, ebayOn: () => !!keys.ebayRefresh, ticked: state.settings.listing.sites,
+    actions: (mp, st) => item?.status === 'active' && [st === 'listed' ? button('I removed it', () => again('markDelisted', mp)) : button('I listed it', () => again('markListed', mp)),
+      st === 'listed' && mp !== 'ebay' && button('Relist', async () => { if (await save()) act('openFilled', { id: item.id, mp, relist: true }); })] });
+  slot.replaceWith(sites.node);
+  form.addEventListener('input', () => sites.refresh()); form.addEventListener('change', () => sites.refresh());
+  async function save() {
+    if (!form.reportValidity()) return false;
+    const v = Object.fromEntries(new FormData(form));
+    const id = await act('saveItem', { item: { id: item?.id, title: v.title, sku: v.sku, qty: v.qty ?? item?.qty, d: { ...v, ...(photos.join() !== savedPhotos && { photos }), aspects, sites: sites.value(), labels: v.labels.split(','), prices: Object.fromEntries(MARKET_IDS.map((mp) => [mp, v[`p-${mp}`]])) } } }, 'Item saved.');
+    if (id) { added.clear(); savedPhotos = photos.join(); await refresh(); if (!item) { item = cat.findItem(state, id); if (tab === 'inventory') showDrafts(); await start?.saved?.(); } }
+    return !!id;
+  }
+  modal(item ? 'Edit item' : 'New item', form);
+  drawPhotos(); drawAspects(); title.oninput();
+}
+$('dialog').addEventListener('click', (e) => { if (e.target === $('dialog') && !$('dialog').querySelector('form')) closeModal(); });
+
+// ---------- Listings: where items are live, then the work still to do ----------
+
+const DOING = { list: 'List on', delist: 'Remove from', relist: 'Relist on' };
+function coverage() {
+  const active = state.items.filter((i) => stage(i) === 'listed');
+  const see = (mp) => { Object.assign(filter, { q: '', status: 'listed', mp, label: '' }); go('inventory'); };
+  return el('div', { class: 'stats' }, MARKET_IDS.map((mp) => {
+    const live = active.filter((i) => i.markets.includes(mp)).length, rest = active.length - live;
+    return el('div', {}, el('span', { class: 'muted' }, name(mp)), el('b', {}, String(live)), rest > 0 ? button(`${rest} not listed`, () => see(`!${mp}`), 'plain tight') : el('span', { class: 'muted' }, active.length ? 'All listed' : 'No items yet'));
+  }));
+}
+const showDrafts = () => { Object.assign(filter, { q: '', status: 'draft', mp: '!all', label: '' }); drawn = PAGE; go('inventory'); };
+function viewTodo() {
+  const drafts = state.items.filter((i) => stage(i) === 'draft').length;
+  const group = (title, jobs, extra) => jobs.length > 0 && [el('h2', {}, `${title} (${jobs.length})`), el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, jobs.slice(0, 200).map((j) => {
+    const i = cat.findItem(state, j.itemId);
+    return el('tr', {}, el('td', {}, el('b', {}, `${DOING[j.type]} ${name(j.mp)}`), el('div', {}, i?.title || 'Deleted item'), j.error && el('div', { class: j.status === 'done' ? 'muted' : 'error' }, j.error)), el('td', {}, el('div', { class: 'row' }, i && extra(j, i))));
+  }))))];
+  const by = (...st) => state.jobs.filter((j) => st.includes(j.status));
+  const drop = (j) => button('Dismiss', () => act('cancelJob', { id: j.id }));
+  const parts = [
+    group('Needs you', by('needs you', 'failed'), (j, i) => [
+      j.type !== 'delist' && j.mp !== 'ebay' && !j.pressed && button(`Finish on ${name(j.mp)}`, () => act('finishJob', { id: j.id }), 'primary'),
+      j.type !== 'delist' && j.pressed && [link('Open my listings', state.settings.markets[j.mp].listUrl), button('It isn’t there: list it again', async () => { if (confirm(`Have you checked ${name(j.mp)}? If it is up after all, this lists it twice.`)) { await act('retryJob', { id: j.id, again: true }); act('runNow'); } })],
+      j.type !== 'delist' && button('I listed it', () => act('markListed', { id: i.id, mp: j.mp })),
+      j.type === 'delist' && link('Open listing', i.links[j.mp]?.url || state.settings.markets[j.mp].listUrl),
+      j.type === 'delist' && button('I removed it', async () => { await act('markDelisted', { id: i.id, mp: j.mp }); act('cancelJob', { id: j.id }); }),
+      button('Edit item', () => editor(i)), button(j.pressed ? 'Look for it again' : 'Try again', async () => { await act('retryJob', { id: j.id }); act('runNow'); }), drop(j)]),
+    group('Waiting', by('waiting', 'running'), (j) => [el('span', { class: 'muted' }, j.status === 'running' ? 'Working on it' : j.runAt > Date.now() ? new Date(j.runAt).toLocaleString() : 'Next up'), j.status === 'waiting' && drop(j)]),
+    group('Done', by('done').reverse().slice(0, 50), (j) => el('span', { class: 'muted' }, ago(j.endedAt || j.runAt))),
+  ].filter(Boolean);
+  return [el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Listings'), el('p', { class: 'muted' }, 'Where your items are listed, and what’s queued')), button('Run now', () => act('runNow', {}, 'Working through the queue.')), button('Bulk Listing', () => go('bulk')), button('List items', () => go('inventory'), 'primary')), coverage(), drafts > 0 && el('div', { class: 'row', style: 'margin-top:12px' }, el('span', { class: 'muted' }, `${plural(drafts, 'item')} ${drafts === 1 ? 'isn’t' : 'aren’t'} listed anywhere yet.`), button('Show them', showDrafts)), !parts.length && el('h2', {}, 'Queue'), ...(parts.length ? parts.flat() : [el('div', { class: 'panel empty' }, 'Nothing queued. Select items in Inventory to list or remove them.')])];
+}
+
+// ---------- Automations ----------
+
+const RULE = { share: 'Share my closet to followers', follow: 'Follow people who follow me', offer: 'Send offers to people who liked an item', relist: 'Relist older items' };
+function viewAuto() {
+  const s = state.settings;
+  const f = el('form', { onsubmit: (e) => {
+    e.preventDefault();
+    const x = f.elements, rules = {};
+    for (const [mp, rs] of Object.entries(s.rules)) rules[mp] = Object.fromEntries(Object.entries(rs).map(([r, v]) => [r, Object.fromEntries(Object.keys(v).map((k) => [k, k === 'on' ? x[`${mp}.${r}.on`].checked : x[`${mp}.${r}.${k}`].value]))]));
+    act('saveSettings', { settings: { rules, paused: x.paused.checked, browserOk: x.browserOk.checked, autoDelist: Object.fromEntries(MARKET_IDS.filter((m) => MARKETS[m].mode !== 'assist').map((m) => [m, x[`del.${m}`].checked])) } }, 'Automations saved.');
+  } },
+  el('div', { class: 'panel' }, check('paused', 'Pause all automations', s.paused)),
+  el('div', { class: 'panel' }, el('h3', {}, 'Browser automation on Poshmark, Mercari and Depop'),
+    el('p', {}, 'These sites have no open seller connection, so TinyHub presses the buttons in your signed-in browser. Poshmark’s guidelines don’t allow automated sharing or following, and the other sites restrict bots too. Your account could be limited or closed.'),
+    check('browserOk', 'I understand the risk. Allow browser automation.', s.browserOk)),
+  el('div', { class: 'panel' }, el('h3', {}, 'Remove sold items automatically'), el('p', { class: 'muted' }, 'Vinted and Facebook always need you: you’ll get a link to each listing.'),
+    el('div', { class: 'grid' }, MARKET_IDS.filter((m) => MARKETS[m].mode !== 'assist').map((m) => check(`del.${m}`, name(m), s.autoDelist[m])))),
+  Object.entries(s.rules).map(([mp, rs]) => el('div', { class: 'panel' }, el('h3', {}, name(mp)), Object.entries(rs).map(([r, v]) => el('div', { class: 'row', style: 'margin-top:10px' },
+    el('span', { class: 'grow' }, check(`${mp}.${r}.on`, mp !== 'ebay' && r === 'relist' ? 'Queue older items for me to relist' : RULE[r], v.on)),
+    [['percent', '% off'], ['days', 'days old'], ['cap', 'a day at most']].filter(([k]) => k in v).map(([k, l]) => el('label', { class: 'check' }, el('input', { name: `${mp}.${r}.${k}`, type: 'number', value: v[k], style: 'width:76px' }), l)))))),
+  el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save automations')));
+  return [el('div', { class: 'top' }, el('h1', {}, 'Automations')), f, el('h2', {}, 'History'),
+    state.log.length ? el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, state.log.slice(0, 100).map((l) => el('tr', {}, el('td', {}, MARKETS[l.mp]?.name || l.mp || 'In person'), el('td', { class: l.bad ? 'error' : '' }, l.message), el('td', { class: 'muted' }, ago(l.at))))))) : el('div', { class: 'panel empty' }, 'Nothing has run yet.')];
+}
+
+// ---------- Finances and Analytics ----------
+
+let days = 90; // shared by both pages
+const moneyReport = () => cat.report(state, days ? Date.now() - days * 86400000 : 0, Date.now() + 86400000);
+const moneyGaps = (r) => [r.unpriced && `${r.unpriced} sale${r.unpriced > 1 ? 's have no price and aren’t' : ' has no price and isn’t'} counted in revenue.`, r.uncosted && `${r.uncosted} priced sale${r.uncosted > 1 ? 's have' : ' has'} no item cost, so profit may look too high.`].filter(Boolean).join(' ');
+const gapsRow = (r) => (r.unpriced > 0 || r.uncosted > 0) && el('div', { class: 'row', style: 'margin-top:12px' }, el('span', { class: 'muted' }, moneyGaps(r)), r.uncosted > 0 && button('Add costs', () => costDialog('sold')));
+function daysPicker() {
+  const range = select('days', [['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last 12 months'], ['0', 'All time']], String(days));
+  range.setAttribute('aria-label', 'Period'); range.onchange = () => { days = Number(range.value); render(); };
+  return range;
+}
+
+function viewInsights() {
+  const r = moneyReport(), sold = cat.soldPatterns(state, days ? Date.now() - days * 86400000 : 0, Date.now() + 86400000);
+  const markets = Object.entries(r.byMarket).sort((a, b) => b[1].revenue - a[1].revenue), months = Object.entries(r.byMonth).sort().slice(-24);
+  const month = (m, o) => new Date(`${m}-15T12:00:00`).toLocaleDateString('en-US', o);
+  const NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], one = { name: 'Items sold', color: 'var(--accent)' }, many = (n) => n.toLocaleString('en-US');
+  const chart = (title, note, body) => el('section', { class: 'panel' }, el('h3', {}, title), note && el('p', { class: 'muted' }, note), el('div', { style: 'margin-top:12px' }, body));
+  return [
+    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Analytics'), el('p', { class: 'muted' }, 'What sells, and where')), daysPicker()),
+    tiles([['Items sold', r.sales], ['Average sale', usd(r.average)], ['Sell-through', `${r.sellThrough}%`], ['Usual time to sell', sold.wait == null ? '–' : plural(sold.wait, 'day')]]),
+    r.unpriced > 0 && el('p', { class: 'muted' }, moneyGaps({ unpriced: r.unpriced })),
+    !r.sales && el('div', { class: 'panel empty', style: 'margin-top:12px' }, 'No sales in this period.'),
+    months.length > 0 && [el('h2', {}, 'Revenue and profit by month'), el('div', { class: 'panel' }, el('p', { class: 'muted' }, 'Profit here is before the expenses you add in Finances.'), columnChart(months.map(([m, v]) => ({ label: month(m, { month: 'short' }), full: month(m, { month: 'long', year: 'numeric' }), values: [v.revenue, v.profit] })), [{ name: 'Revenue', color: 'var(--gray)' }, { name: 'Profit', color: 'var(--accent)' }], { title: 'Revenue and profit by month', show: usd, short: whole }))],
+    r.sales > 0 && el('div', { class: 'charts' },
+      markets.length > 0 && chart('Revenue by marketplace', '', bars(markets.map(([m, v]) => [name(m), v.revenue, `${usd(v.revenue)} · ${v.sales} sold`]))),
+      sold.brands.length > 0 && chart('Best-selling brands', '', bars(sold.brands.map((x) => [x.name, x.sales, `${x.sales} sold · ${usd(x.revenue)}`]))),
+      sold.prices.some((x) => x.n) && chart('What people pay', 'Items sold in each price range.', columnChart(sold.prices.map((x) => ({ label: x.label.replace(' to ', '–'), full: x.label, values: [x.n] })), [one], { title: 'Items sold by price', show: many, short: many })),
+      chart('Busiest days', 'Items sold on each day of the week.', columnChart(sold.days.map((n, d) => ({ label: NAMES[d].slice(0, 3), full: NAMES[d], values: [n] })), [one], { title: 'Items sold by day of the week', show: many, short: many }))),
+  ].flat();
+}
+const PARTS = { cost: ['Cost of items sold', '#d9822b'], fees: ['Marketplace fees', '#3b8fe0'], shipping: ['Postage', '#178a66'], expenses: ['Expenses', '#d6568f'], profit: ['Profit you kept', '#8b5cf6'] };
+function moneyCharts(r) {
+  if (!r.revenue && !r.expenses) return [];
+  const from = days ? Date.now() - days * 86400000 : 0, spans = cat.moneyOverTime(state, from, Date.now() + 86400000);
+  const date = (t, o) => new Date(t).toLocaleDateString('en-US', o), day = { month: 'short', day: 'numeric' }, byYear = !days && spans.length > 1 && spans[1].to - spans[1].from > 40 * 86400000;
+  const short = days && days <= 120;
+  const points = spans.map((s) => ({ values: [s.revenue, s.profit], label: date(s.from, short ? day : byYear ? { year: 'numeric' } : { month: 'short' }), full: short ? `${date(s.from, day)} to ${date(s.to, day)}` : date(s.from, byYear ? { year: 'numeric' } : { month: 'long', year: 'numeric' }) }));
+  const types = Object.entries(r.byExpense).sort((a, b) => b[1] - a[1]);
+  return [
+    el('h2', {}, 'Revenue and profit over time'), el('div', { class: 'panel' }, columnChart(points, [{ name: 'Revenue', color: 'var(--gray)' }, { name: 'Net profit', color: 'var(--accent)' }], { title: 'Revenue and net profit over time', show: usd, short: whole })),
+    r.revenue > 0 && [el('h2', {}, 'Where your sales money went'), el('div', { class: 'panel' }, r.profit < 0 && el('p', {}, `You spent ${usd(-r.profit)} more than you brought in, so this shows only the spending.`), splitBar(Object.entries(PARTS).map(([k, [n, color]]) => ({ name: n, value: r[k], color })), { title: 'Where your sales money went', show: usd }))],
+    types.length > 0 && [el('h2', {}, 'Expenses by type'), el('div', { class: 'panel' }, bars(types.map(([k, v]) => [k, v, usd(v)])))],
+  ].flat();
+}
+
+const shortDate = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const reviewName = (r) => (r.lines.length ? `${shortDate(r.lines[0].d)} to ${shortDate(r.lines.at(-1).d)}` : r.files.map((x) => x.name).join(', '));
+function statementsSection() {
+  return [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Bank statements'), state.reviews.length > 0 && button('Check a statement', () => statementDialog(), 'plain')),
+    state.reviews.length ? el('div', { class: 'sales' }, state.reviews.map((r) => { const t = statementTotals(r.lines); return el('div', { class: 'need' }, el('div', { class: 'grow' }, el('b', {}, reviewName(r)), el('div', { class: 'muted' }, r.question ? `You asked: ${r.question}` : 'Overview')), el('span', { class: 'muted' }, `${usd(t.income)} in, ${usd(t.profit)} left`), button('Open', () => reviewDialog(r.id))); }))
+      : el('div', { class: 'panel row' }, el('span', { class: 'muted grow' }, 'Upload a statement, and AI sorts it, adds your business spending to Finances, and asks you about any line that isn’t clear.'), button('Check a statement', () => statementDialog(), 'primary'))];
+}
+function statementDialog(mode = 'overview') {
+  const ai = chosenAi(keys), files = el('input', { type: 'file', accept: '.pdf,.csv,.txt', multiple: true, required: true }), said = el('p', { class: 'muted', role: 'status' }), done = new Map();
+  const question = el('textarea', { name: 'question', maxLength: 1000, placeholder: 'Find subscriptions I forgot about, and add up what I spent on thrift store stock', 'aria-label': 'What to look for' }), ask = el('fieldset', { hidden: true }, el('legend', {}, 'What should it look for?'), question);
+  const go2 = el('button', { class: 'primary' }, 'Check it');
+  let working = false, stopped = false;
+  const choice = (value, label, hint, checked) => el('label', { class: 'choice' }, el('input', { type: 'radio', name: 'mode', value, checked }), el('span', {}, el('b', {}, label), el('span', { class: 'muted' }, hint)));
+  const f = el('form', { onchange: () => { ask.hidden = f.elements.mode.value !== 'ask'; question.required = !ask.hidden; }, onsubmit: async (e) => {
+    e.preventDefault();
+    if (working) return;
+    working = true; go2.disabled = true;
+    try {
+      const now = chosenAi(await secrets.get()), read = [], list = [...files.files];
+      if (!now.key) throw new Error(`Add your ${AIS[now.id].name} API key in Settings first.`);
+      for (const [n, file] of list.entries()) {
+        const step = (part) => { said.textContent = `Reading ${file.name}${list.length > 1 ? ` (${n + 1} of ${list.length})` : ''}${part ? `, ${part}` : ''}. This can take a few minutes.`; };
+        step();
+        const key = `${file.name}|${file.size}|${file.lastModified}`; // a file already read isn't paid for twice if a later one fails
+        if (!done.has(key)) done.set(key, await readStatement({ use: f.elements.mode.value === 'subs' ? 'subs' : 'read', ai: now, file, step }));
+        if (stopped) return;
+        read.push(done.get(key));
+      }
+      const { lines, doubles } = joinStatements(read);
+      if (!lines.length) throw new Error('No transactions were found in that file.');
+      said.textContent = `Found ${plural(lines.length, 'transaction')}. Looking them over…`;
+      const b = cat.report(state, new Date(`${lines[0].d}T00:00:00`).getTime(), new Date(`${lines.at(-1).d}T23:59:59`).getTime()), asked = f.elements.mode.value === 'ask' ? question.value.trim() : '', onlySubs = f.elements.mode.value === 'subs';
+      const out = onlySubs ? { summary: 'Read to look for subscriptions.', findings: [], next: [] } : await reviewStatements({ ai: now, lines, question: asked, books: { itemsSold: b.sales, revenue: b.revenue, marketplaceFees: b.fees, postage: b.shipping, itemCosts: b.cost, expenses: b.expenses } });
+      if (stopped) return;
+      const id = await send('addReview', { review: { ...out, lines, doubles, question: asked, files: read.map((x) => ({ name: x.name, ok: x.ok, skipped: x.skipped, n: x.lines.length })) } });
+      working = false; await refresh();
+      const then = () => { if (!onlySubs) return reviewDialog(id); closeModal(); go('subs'); subs.ask(); };
+      const plan = planBooks(state, id);
+      if (mustAsk(plan)) return booksDialog(id, then);
+      if (plan.add.length || plan.already.length) { const r = await act('updateBooks', { id }, booksText); if (r) await refresh(); }
+      then();
+    } catch (err) { if (!stopped) { toast(err.message, true); said.textContent = ''; } } finally { working = false; go2.disabled = false; }
+  } },
+  field('Statements', files, 'PDF or CSV from your bank or card. You can choose several.'),
+  el('fieldset', { style: 'margin-top:20px' }, el('legend', {}, 'What do you want?'), el('div', { class: 'choices' }, choice('overview', 'Overview', 'Revenue, spending and profit', mode === 'overview'), choice('subs', 'Find subscriptions', 'Then you say which are for the business', mode === 'subs'), choice('ask', 'Look for something', 'You say what to look for', false))), ask,
+  el('p', { class: 'muted' }, `The statement goes to ${AIS[ai.id].name} with your own API key, and that account is billed. A PDF is sent whole, including your name and any account number on it. In a CSV, long numbers are removed first. TinyHub keeps the sorted list, not the file.`), said,
+  el('div', { class: 'foot' }, go2, button('Cancel', leaveModal)));
+  modal('Check a bank statement', f);
+  guard = () => { if (working && !confirm('Stop checking this statement?')) return false; stopped = true; return true; };
+}
+const booksText = (r) => (r.added ? `Finances updated: ${plural(r.added, 'expense')}, ${usd(r.amount)}.` : 'Finances was already up to date.') + (r.later ? ` ${plural(r.later, 'line')} left for later.` : '');
+const waitingReviews = () => state.reviews.map((r) => ({ r, plan: planBooks(state, r.id) })).filter(({ plan }) => plan.add.length || plan.asks.length);
+// Goes through every statement that still has something to add, one at a time.
+function updateFinances() {
+  const left = waitingReviews();
+  if (!state.reviews.length) { statementDialog(); return toast('Upload a bank statement first. Its spending is then added for you.'); }
+  if (!left.length) return toast('Finances is up to date with your statements. Upload a new one to add more.');
+  const seen = new Set();
+  const next = () => { const n = waitingReviews().find(({ r }) => !seen.has(r.id)); if (!n) return closeModal(); seen.add(n.r.id); booksDialog(n.r.id, next); };
+  next();
+}
+const TWICE = {
+  Inventory: ['Stock you bought', 'Finances already takes what an item cost off its sale. Adding the shopping trips too would count that money twice.'],
+  Fees: ['Marketplace, payment and bank fees', 'Your sales in these dates already have fees taken off.'],
+  Postage: ['Postage', 'Your sales in these dates already have postage taken off.'],
+};
+// Shows what a statement would add, and asks about every line that isn't clear. Nothing changes until you press the button.
+function booksDialog(id, then) {
+  const r = state.reviews.find((x) => x.id === id), plan = planBooks(state, id), sum = (ns) => ns.reduce((n, i) => n + r.lines[i].a, 0), answers = plan.asks.map((a) => ({ lines: [a.lines[0]], ...(a.g && a.kind === 'what' ? { g: a.g } : {}) }));
+  const policy = {}, total = el('div', { class: 'panel', 'aria-live': 'polite' }), twice = {};
+  const what = [['', 'Decide later'], ...SPENDING.map((g) => [g, `Business: ${g}`]), ['Sales income', 'Sales income'], ['Other income', 'Other income'], ['Personal', 'Personal'], ['Transfer', 'Transfer between my accounts']];
+  // What each answer would do, so the totals below always match what the button does.
+  const going = () => {
+    const out = new Map(), add = (g, ns) => { const x = out.get(g) || { n: 0, sum: 0 }; x.n += ns.length; x.sum -= sum(ns); out.set(g, x); };
+    for (const x of plan.add) add(x.g, [x.n]);
+    plan.asks.forEach((a, i) => { if (SPENDING.includes(answers[i].g)) add(answers[i].g, a.lines); });
+    return out;
+  };
+  const draw = () => {
+    const all = going();
+    for (const g of plan.twice) twice[g].hidden = !all.has(g);
+    const list = [...all].filter(([g]) => !plan.twice.includes(g) || policy[g] === 'add'), later = answers.reduce((n, a, i) => n + (!a.g && !a.same && !a.skip ? plan.asks[i].lines.length : 0), 0);
+    total.replaceChildren(el('h3', {}, 'What gets added'), ...(list.length ? list.map(([g, x]) => el('div', { class: 'row' }, el('span', { class: 'grow' }, `${g} (${plural(x.n, 'line')})`), el('b', { class: 'num' }, usd(x.sum)))) : [el('p', { class: 'muted' }, 'Nothing yet.')]), ...(later ? [el('p', { class: 'muted' }, `${plural(later, 'line')} left to decide later. You are asked again next time.`)] : []));
+  };
+  const ask = (a, i) => {
+    const l = r.lines[a.lines[0]], n = a.lines.length;
+    const s = a.kind === 'same' ? select('a', [['', 'Decide later'], ['same', 'Yes, the same one'], ['add', 'No, add this one too'], ['skip', 'Leave it out']], '') : select('a', what, a.g);
+    s.setAttribute('aria-label', `What was ${l.t}?`);
+    s.onchange = () => { answers[i] = { lines: [a.lines[0]], ...(a.kind === 'same' ? { same: s.value === 'same', skip: s.value === 'skip', g: s.value === 'add' ? a.g : '' } : { g: s.value }) }; draw(); };
+    return el('div', { class: 'ask row' }, el('div', { class: 'grow' }, el('b', {}, l.t), el('div', { class: 'muted' }, `${usd(sum(a.lines))}${n > 1 ? ` in ${n} lines, first on ` : ' on '}${shortDate(l.d)}`), el('div', {}, a.kind === 'same' ? `Is this the ${usd(-l.a)} expense you already have, “${a.note}” on ${shortDate(a.date)}?` : a.q || (l.a > 0 ? 'What was this money for?' : 'Was this for the business?'))), s);
+  };
+  for (const g of plan.twice) {
+    const [title, why] = TWICE[g], was = state.settings.books?.[g]; if (was) policy[g] = was;
+    twice[g] = el('fieldset', { class: 'twice' }, el('legend', {}, title), el('p', { class: 'muted' }, why), el('div', { class: 'spans' }, [['skip', 'Leave these out'], ['add', 'Add them anyway']].map(([v, t]) => el('label', {}, el('input', { type: 'radio', name: `twice-${g}`, value: v, checked: was === v, onchange: () => { policy[g] = v; draw(); } }), t))));
+  }
+  const f = el('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    const open = plan.twice.find((g) => !twice[g].hidden && !policy[g]);
+    if (open) { twice[open].scrollIntoView({ block: 'center' }); return toast(`Choose what to do with ${TWICE[open][0].toLowerCase()}.`, true); }
+    if (!await act('updateBooks', { id, answers: { asks: answers, twice: policy } }, booksText)) return;
+    await refresh(); render(); then();
+  } }, plan.asks.length > 0 && [el('h2', {}, `Please check ${plural(plan.asks.length, 'line')}`), plan.asks.map(ask)], Object.values(twice), total,
+  el('p', { class: 'muted' }, 'Payouts from marketplaces are not added, because TinyHub already records each sale. You can take a statement back out of Finances at any time.'),
+  el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Update finances'), button('Not now', then)));
+  modal(`Before Finances updates: ${reviewName(r)}`, f); draw();
+  $('dialog').querySelector('h1').focus({ preventScroll: true }); $('dialog').scrollTop = 0;
+}
+function reviewDialog(id) {
+  const r = state.reviews.find((x) => x.id === id);
+  if (!r) return;
+  const sums = el('div', {}), rows = el('div', {}), stale = el('p', { class: 'muted', hidden: !r.changed }, 'You moved some lines since these notes were written, so amounts in them may differ from the totals above.');
+  let show = 'all', count = PAGE;
+  const total = () => {
+    const t = statementTotals(r.lines), out = LEFT_OUT.filter((g) => t.by[g].n), spent = SPENDING.map((g) => [g, -t.by[g].sum]).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+    sums.replaceChildren(tiles([['Money from sales', usd(t.by['Sales income'].sum)], ...(t.by['Other income'].n ? [['Other income', usd(t.by['Other income'].sum)]] : []), ['Business spending', usd(t.spent)], ['Profit', usd(t.profit)]]),
+      ...(out.length ? [el('p', { class: 'muted' }, `Not counted: ${out.map((g) => `${g} (${plural(t.by[g].n, 'line')}, ${usd(t.by[g].sum)})`).join(', ')}.`)] : []),
+      ...(spent.length ? [el('h2', {}, 'Business spending'), el('div', { class: 'panel' }, bars(spent.map(([g, v]) => [g, v, usd(v)])))] : []));
+  };
+  const table = () => {
+    const list = r.lines.map((l, n) => ({ l, n })).filter((x) => show === 'all' || x.l.g === show);
+    rows.replaceChildren(list.length ? el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, list.slice(0, count).map(({ l, n }) => {
+      const s = select('group', GROUPS.map((g) => [g, g]), l.g); s.setAttribute('aria-label', `Group for ${l.t}`);
+      s.onchange = async () => { if (await act('setReviewLine', { id, n, group: s.value })) { l.g = s.value; stale.hidden = false; total(); await refresh(); books(); } else s.value = l.g; };
+      return el('tr', {}, el('td', { class: 'muted' }, shortDate(l.d)), el('td', {}, l.t), el('td', { class: 'num' }, usd(l.a)), el('td', {}, s));
+    })))) : el('p', { class: 'empty' }, 'No lines in this group.'), ...(list.length > count ? [button(`Show ${Math.min(PAGE, list.length - count)} more`, () => { count += PAGE; table(); }, 'more')] : []));
+  };
+  const pick = select('show', [['all', 'All groups'], ...GROUPS.filter((g) => r.lines.some((l) => l.g === g)).map((g) => [g, g])], show); pick.setAttribute('aria-label', 'Which group'); pick.onchange = () => { show = pick.value; count = PAGE; table(); };
+  const b = r.lines.length ? cat.report(state, new Date(`${r.lines[0].d}T00:00:00`).getTime(), new Date(`${r.lines.at(-1).d}T23:59:59`).getTime()) : null;
+  const checks = r.files.map((x) => el('p', { class: x.ok === false || x.skipped ? 'error' : 'muted' }, `${x.name}: ${plural(x.n, 'transaction')}. ${x.ok ? 'Matches the totals printed on the statement.' : x.ok === false ? 'This doesn’t match the totals printed on the statement, so a line may be missing or wrong.' : 'It has no printed totals to check against, so compare a few lines yourself.'}${x.skipped ? ` ${plural(x.skipped, 'line')} could not be read.` : ''}`));
+  const booked = el('div', { class: 'panel row' });
+  const books = () => {
+    const mine = state.expenses.filter((x) => x.from === id), plan = planBooks(state, id), left = plan.add.length + plan.asks.reduce((n, a) => n + a.lines.length, 0);
+    booked.replaceChildren(el('span', { class: 'grow' }, mine.length ? `${plural(mine.length, 'expense')} from this statement ${mine.length === 1 ? 'is' : 'are'} in Finances, ${usd(mine.reduce((n, x) => n + x.amount, 0))} in total.` : 'Nothing from this statement has been added to Finances.', left ? ` ${plural(left, 'line')} still waiting.` : ''),
+      ...(left ? [button('Update finances', () => booksDialog(id, () => reviewDialog(id)), 'primary')] : []), ...(mine.length ? [button('Take them out', async () => { if (confirm(`Take ${plural(mine.length, 'expense')} from this statement out of Finances?`) && await act('undoBooks', { id }, 'Taken out of Finances.')) { await refresh(); reviewDialog(id); } })] : []));
+  };
+  total(); table(); books();
+  modal(reviewName(r), sums, booked,
+    b && el('p', { class: 'muted' }, `TinyHub recorded ${usd(b.revenue)} in sales for the same dates. Payouts reach the bank after fees and a few days late, so the two rarely match exactly.`),
+    el('h2', {}, r.question ? `You asked: ${r.question}` : 'Overview'), stale, el('p', { class: 'said' }, r.summary),
+    r.findings.map((x) => el('div', { class: 'finding' }, el('b', {}, x.title), el('div', {}, x.detail), x.rows.length > 0 && el('details', { class: 'muted' }, el('summary', {}, `See ${plural(x.rows.length, 'line')}`), el('ul', {}, x.rows.map((n) => r.lines[n - 1]).map((l) => el('li', {}, `${shortDate(l.d)}: ${l.t}, ${usd(l.a)}`)))))),
+    r.next.length > 0 && [el('h2', {}, 'What you could do next'), el('ul', {}, r.next.map((x) => el('li', {}, x)))],
+    el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Every line'), pick), el('p', { class: 'muted' }, 'Wrong group? Change it here and the totals update, along with its expense in Finances.'), rows,
+    checks, r.doubles > 0 && el('p', { class: 'muted' }, `${plural(r.doubles, 'line')} appeared in more than one file and ${r.doubles === 1 ? 'was' : 'were'} counted once.`),
+    el('p', { class: 'muted' }, 'AI can sort or read a line wrong. Check it before using it for taxes.'),
+    el('div', { class: 'foot' }, button('Close', closeModal, 'primary'), button('Delete', async () => { if (confirm('Delete this statement check? Expenses it already added stay in Finances.') && await act('deleteReview', { id }, 'Deleted.')) closeModal(); }, 'danger push')));
+  $('dialog').className = 'wide'; $('dialog').querySelector('h1').focus({ preventScroll: true }); $('dialog').scrollTop = 0;
+}
+
+function viewMoney() {
+  const r = moneyReport();
+  const today = new Date().toLocaleDateString('en-CA');
+  const f = el('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); act('addExpense', { expense: Object.fromEntries(new FormData(f)) }, 'Expense added.'); } },
+    field('Date', el('input', { type: 'date', name: 'date', value: today, required: true })), field('Type', select('type', cat.EXPENSE_TYPES.map((t) => [t, t]))), field('Amount', el('input', { type: 'number', name: 'amount', min: 0.01, step: 0.01, required: true })), el('div', { class: 'grow' }, field('Note', el('input', { name: 'note' }))), el('button', { class: 'primary', style: 'align-self:end' }, 'Add'));
+  return [
+    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Finances'), el('p', { class: 'muted' }, 'Sales, fees, expenses and profit')), daysPicker(), button('Update finances', updateFinances, 'primary'), button('Export sales', () => {
+      const q = (v) => { let t = String(v ?? ''); if (/^[=+\-@\t]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
+      const rows = state.sales.filter((s) => s.kind === 'sale' && ['open', 'done'].includes(s.state)).map((s) => [new Date(s.foundAt).toLocaleDateString('en-CA'), name(s.mp), s.sku, s.title, s.price, s.fee, s.shipping, cat.findItem(state, s.itemId)?.d.cost]);
+      download('tinyhub-sales.csv', new Blob([`\uFEFF${[['date', 'marketplace', 'sku', 'title', 'sold for', 'fees', 'postage', 'cost'], ...rows].map((x) => x.map(q).join(',')).join('\r\n')}`], { type: 'text/csv' }));
+    })),
+    tiles([['Revenue', usd(r.revenue)], ['Fees and postage', usd(r.fees + r.shipping)], ['Item costs', usd(r.cost)], ['Expenses', usd(r.expenses)], ['Net profit', usd(r.profit)]]),
+    subs.panel(),
+    gapsRow(r),
+    ...statementsSection(),
+    ...moneyCharts(r),
+    el('h2', {}, 'Profit and loss'), el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, [['Revenue', r.revenue], ['Marketplace fees', -r.fees], ['Postage', -r.shipping], ['Cost of items sold', -r.cost], ...Object.entries(r.byExpense).map(([k, v]) => [`Expense: ${k}`, -v]), ['Net profit', r.profit]].map(([l, v]) => el('tr', {}, el('td', {}, l), el('td', { class: 'num' }, usd(v || 0))))))),
+    el('p', { class: 'muted' }, 'Don’t also add an item’s cost as an Inventory expense, or it counts twice.'),
+    el('h2', {}, 'Add an expense'), el('div', { class: 'panel' }, f),
+    state.expenses.length > 0 && el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, [...state.expenses].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 200).map((e) => el('tr', {}, el('td', {}, e.date), el('td', {}, e.type), el('td', {}, e.note), el('td', { class: 'num' }, usd(e.amount)), el('td', {}, button('Delete', () => act('deleteExpense', { id: e.id })))))))),
+  ].flat();
+}
+
+// ---------- Assistant ----------
+
+let answer = null;
+function viewAssistant() {
+  const q = el('textarea', { placeholder: 'Which items have been listed longest without a price drop?', 'aria-label': 'Your question', value: answer?.q || '' });
+  const out = el('div', {});
+  const draw = () => {
+    if (!answer) return;
+    const boxes = answer.changes.map((c) => ({ c, box: el('input', { type: 'checkbox', checked: true }), item: cat.findItem(state, c.id) })).filter((x) => x.item);
+    out.replaceChildren(el('div', { class: 'panel' }, el('p', { class: 'said' }, answer.reply), boxes.length > 0 && [el('h2', {}, 'Suggested changes'), boxes.map(({ c, box, item }) => el('label', { class: 'check', style: 'display:flex;margin:8px 0' }, box, el('span', {}, el('b', {}, item.title), el('br'), `${c.field}: ${item.d[c.field] ?? item[c.field] ?? ''} → ${c.value}`))),
+      el('p', { class: 'muted' }, 'This changes TinyHub only. Live listings are not edited.'),
+      slow('Apply ticked changes', 'Applying…', async () => {
+        for (const { c, box } of boxes) {
+          if (!box.checked) continue;
+          if (c.field === 'addLabel' || c.field === 'removeLabel') await send('bulkEdit', { ids: [c.id], change: { [c.field]: c.value } });
+          else if (['price', 'cost'].includes(c.field) && !(Number(c.value) > 0)) continue;
+          else await send('saveItem', { item: { id: c.id, ...(c.field === 'title' ? { title: c.value } : {}), d: c.field === 'title' ? {} : { [c.field]: c.value } } });
+        }
+        answer = null; render(); toast('Changes applied.');
+      }, 'primary')]));
+  };
+  draw();
+  return [el('div', { class: 'top' }, el('h1', {}, 'Assistant')), el('p', { class: 'muted' }, `Ask about your inventory, or ask for changes and approve them here. Your item details are sent to ${AIS[chosenAi(keys).id].name} with your own API key.`), q,
+    el('div', { class: 'foot' }, slow('Ask', 'Thinking…', async () => {
+      if (!q.value.trim()) throw new Error('Type a question first.');
+      const { byMonth, ...summary } = cat.report(state, Date.now() - 90 * 86400000, Date.now() + 1);
+      answer = { q: q.value, ...await assist({ ai: chosenAi(await secrets.get()), question: q.value, items: state.items, summary }) };
+      draw();
+    }, 'primary')), out];
+}
+
+// ---------- Settings ----------
+
+let keys = {}, acct = null;
+const openGroups = new Map([['checks', true]]); // which dropdowns you left open
+const setting = (id, title, status, ...body) => el('details', { class: 'panel setting', id: `set-${id}`, open: !!openGroups.get(id), ontoggle: (e) => openGroups.set(id, e.target.open) }, el('summary', {}, el('h3', {}, title), status, icon('m9 6 6 6-6 6')), el('div', {}, ...body));
+const light = (tone, text) => el('span', { class: `state ${tone}` }, text);
+// Shows the change at once, then saves it.
+async function setLook(change) {
+  const before = state.settings.look;
+  state.settings.look = { ...before, ...change }; applyLook(state.settings.look);
+  if (await act('saveSettings', { settings: { look: change } })) return true;
+  state.settings.look = before; applyLook(before); return false;
+}
+const lookText = () => `${MODES[state.settings.look.mode]}, ${SCHEMES[state.settings.look.scheme][0].toLowerCase()}`;
+function appearance() {
+  const { mode, scheme } = state.settings.look;
+  const pick = (key) => async (e) => { await setLook({ [key]: e.target.value }); const s = $('look-now'); if (s) s.textContent = lookText(); };
+  return [el('fieldset', {}, el('legend', {}, 'Page colors'), el('div', { class: 'spans' }, Object.entries(MODES).map(([k, l]) => el('label', {}, el('input', { type: 'radio', name: 'mode', value: k, checked: k === mode, onchange: pick('mode') }), l)))),
+    el('fieldset', { style: 'margin:0' }, el('legend', {}, 'Color scheme'), el('div', { class: 'swatches' }, Object.entries(SCHEMES).map(([k, [l, c]]) => el('label', { class: 'swatch' }, el('input', { type: 'radio', name: 'scheme', value: k, checked: k === scheme, onchange: pick('scheme') }), el('i', { style: `background:${c}` }), l))))];
+}
+// ---------- Developer: what the AI costs ----------
+
+let aiLog = null;
+const cost = (n) => `$${n.toFixed(n > 0 && n < 0.1 ? 3 : 2)}`;
+function developer() {
+  const id = chosenAi(keys).id, log = aiLog || { totals: {}, recent: [] }, month = monthOf(Date.now()), used = Object.entries(log.totals), sum = (key) => used.reduce((n, [, t]) => n + key(t), 0);
+  const thisMonth = (t) => (t.month === month ? t.monthCost : 0), guess = COUNTS.map((n) => [n, estimate(id, n, state.finds)]), past = guess[0][1].past;
+  const table = (heads, rows) => el('div', { class: 'tablewrap' }, el('table', {}, el('thead', {}, el('tr', {}, heads.map((h) => el('th', {}, h)))), el('tbody', {}, rows)));
+  return [
+    el('p', { class: 'muted' }, `Worked out from the size of each prompt and the prices of Claude and ChatGPT in December 2026. Your bill at ${AIS[id].site} is the final word. A prompt you stop halfway can cost more than shown.`),
+    tiles([['This month', cost(sum(thisMonth))], ['In total', cost(sum((t) => t.cost))], ['Prompts', String(sum((t) => t.n))]]),
+    el('h3', {}, 'Cost of each section'),
+    table(['Section', 'Last prompt', 'Average', 'Prompts', 'This month', 'Total'], Object.entries(USES).map(([k, label]) => { const t = log.totals[k]; return el('tr', { class: t ? '' : 'none' }, el('td', {}, label), ...(t ? [cost(t.last), cost(t.cost / t.n), String(t.n), cost(thisMonth(t)), cost(t.cost)] : ['–', '–', '0', '–', '–']).map((v) => el('td', {}, v))); })),
+    el('div', {}, el('h3', {}, 'AI cost estimate for an Inventory Finder search'), el('div', { class: 'estimate' }, guess.map(([n, e]) => el('div', {}, el('span', { class: 'muted' }, `${n} brands`), el('b', {}, cost(e.low) === cost(e.high) ? `≈ ${cost(e.low)}` : `≈ ${cost(e.low)} to ${cost(e.high)}`)))),
+      el('p', { class: 'muted' }, `${past ? `For ${AIS[id].name}, going by your last ${past === 1 ? 'search' : `${past} searches`}.` : `A wide guess for ${AIS[id].name} until your first search.`} Each web search costs 1 cent, plus what the AI reads and writes.`)),
+    log.recent.length > 0 && el('details', {}, el('summary', {}, `Recent prompts (${log.recent.length})`), table(['When', 'Section', 'AI', 'Tokens read', 'Tokens written', 'Web searches', 'Cost'], log.recent.map((e) => el('tr', {}, [ago(e.at), USES[e.use] || 'Other', AIS[e.ai]?.name, e.in?.toLocaleString() ?? '–', e.out?.toLocaleString() ?? '–', String(e.searches || 0), cost(e.cost)].map((v) => el('td', {}, v)))))),
+  ].filter(Boolean);
+}
+
+function openSetting(id) { openGroups.set(id, true); go('settings'); $(`set-${id}`)?.scrollIntoView({ block: 'start' }); }
+function viewSettings() {
+  const s = state.settings;
+  const saved = (v) => (v ? 'Saved. Leave empty to keep it.' : '');
+  const secret = (n, label, v) => field(label, el('input', { name: n, type: 'password', autocomplete: 'off', placeholder: v ? '••••••••' : '' }), saved(v));
+  const store = (map) => async (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries([...new FormData(e.target)].map(([k, x]) => [k, x.trim()]).filter(([, x]) => x));
+    await secrets.set(v); keys = await secrets.get(); toast(map); render();
+  };
+  const save = (read) => (e) => { e.preventDefault(); act('saveSettings', { settings: read(e.target.elements) }, 'Settings saved.'); };
+  const perMarket = (read) => Object.fromEntries(MARKET_IDS.map((m) => [m, read(m)]));
+  const saleChecks = el('form', { onsubmit: save((x) => ({ auto: x.auto.checked, interval: x.interval.value, markets: perMarket((m) => ({ on: x[`on.${m}`].checked, soldUrl: x[`sold.${m}`].value })) })) },
+    el('div', { class: 'row' }, check('auto', 'Check for sales automatically, every', s.auto), el('input', { name: 'interval', type: 'number', min: 5, max: 720, value: s.interval, style: 'width:80px', 'aria-label': 'Minutes' }), 'minutes'),
+    el('p', { class: 'muted' }, 'This timer is for opening your sold pages in TinyHub’s minimized window. The shortest is 5 minutes, and under 15 makes a human check or account limit more likely. Connected eBay is also asked every minute through its API, and connected Nifty and Gmail are asked every minute too, without opening pages.'),
+    el('fieldset', { style: 'margin:16px 0' }, el('legend', {}, 'Sites to check'), el('p', { class: 'muted' }, 'Turn off any site whose rules you’re unsure about.'), el('div', { class: 'grid' }, MARKET_IDS.map((m) => check(`on.${m}`, name(m), s.markets[m].on)))),
+    el('details', {}, el('summary', {}, 'Sold page addresses'), el('div', { class: 'grid', style: 'margin-top:10px' }, MARKET_IDS.map((m) => field(name(m), el('input', { name: `sold.${m}`, type: 'url', value: s.markets[m].soldUrl }))))),
+    el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save sale checks')));
+  const pricing = el('form', { onsubmit: save((x) => ({ markets: perMarket((m) => ({ listUrl: x[`list.${m}`].value })), pricing: perMarket((m) => ({ percent: x[`pct.${m}`].value, end99: x[`end.${m}`].checked })) })) },
+    MARKET_IDS.map((m) => el('details', {}, el('summary', {}, name(m)), el('div', { class: 'grid', style: 'margin:10px 0 16px' }, field('Price difference (%)', el('input', { name: `pct.${m}`, type: 'number', value: s.pricing[m].percent })), check(`end.${m}`, 'End prices in .99', s.pricing[m].end99),
+      field(m === 'poshmark' ? 'My closet page (add your username)' : 'My listings page', el('input', { name: `list.${m}`, type: 'url', value: s.markets[m].listUrl }))))),
+    el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save prices and pages')));
+  const e = s.ebay || {};
+  const defaults = acct && el('form', { onsubmit: (ev) => { ev.preventDefault(); act('saveSettings', { settings: { ebay: Object.fromEntries(new FormData(defaults)) } }, 'eBay defaults saved.'); } },
+    el('div', { class: 'grid' }, [['ship', 'Shipping policy'], ['pay', 'Payment policy'], ['ret', 'Return policy'], ['loc', 'Ships from']].map(([k, l]) => field(l, select(k, [['', 'Choose…'], ...acct[k].map((o) => [o.id, o.name])], e[k] || '')))), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save defaults')));
+  const zip = el('input', { placeholder: 'ZIP code', 'aria-label': 'ZIP code', style: 'width:110px' });
+  const loadAcct = async () => { acct = await send('ebayAccount'); render(); };
+  const restore = el('input', { type: 'file', accept: '.json', hidden: true, onchange: async (ev) => {
+    try {
+      const old = await readBackup(ev.target.files[0], (s) => confirm(`Replace everything in TinyHub with this backup of ${s.items.length} items?`));
+      if (!old) return;
+      await chrome.storage.local.set({ state: cat.upgrade({ ...old, posts: [...state.posts, ...(old.posts || []).filter((p) => !state.posts.some((x) => x.id === p.id))], settings: { ...old.settings, paused: true } }) });
+      toast('Backup restored. Automations are paused until you turn them back on.');
+    } catch (err) { toast(err.message, true); }
+  } });
+  return [
+    el('div', { class: 'top' }, el('h1', {}, 'Settings')),
+    setting('checks', 'Sale checks', light(s.paused || (!s.auto && !fastWatch()) ? 'off' : 'good', watchText()), saleChecks),
+    setting('prices', 'Prices and listing pages', null, pricing),
+    setting('nifty', 'Nifty', light(!state.nifty.on ? 'off' : state.nifty.status === 'ok' ? 'good' : 'bad', !state.nifty.on ? 'Not connected' : state.nifty.status === 'ok' ? 'Connected' : 'Needs you'), state.nifty.on ? el('p', { class: state.nifty.status === 'ok' ? 'good' : 'error' }, niftyLine()) : el('p', { class: 'muted' }, 'Not connected.'),
+      el('p', { class: 'muted' }, 'Keeps TinyHub matched to Nifty while you use both. It copies your whole Nifty inventory three times a day, and asks for new sales every minute. TinyHub only reads from Nifty and never changes anything there.'),
+      el('div', { class: 'foot' }, slow(state.nifty.on ? 'Connect again' : 'Connect Nifty', 'Waiting for Nifty…', async () => { const r = await send('niftyConnect'); toast(syncText(r)); await refresh(); render(); }, state.nifty.on ? '' : 'primary'),
+        state.nifty.on && slow('Sync now', 'Syncing…', async () => { toast(syncText(await send('niftySync'))); await refresh(); render(); }, 'primary'),
+        state.nifty.skip?.length > 0 && button(`Bring back ${plural(state.nifty.skip.length, 'deleted item')}`, async () => { if (await act('niftyBringBack', {}, 'They come back with the next sync.')) { await refresh(); render(); } }, 'plain'),
+        state.nifty.on && button('Disconnect', async () => { if (await act('niftyDisconnect', {}, 'Nifty disconnected. Your items stay in TinyHub.')) { await refresh(); render(); } }))),
+    setting('look', 'Appearance', el('span', { class: 'muted', id: 'look-now' }, lookText()), ...appearance()),
+    setting('backup', 'Backup', null, el('p', { class: 'muted' }, 'Everything lives in this browser. Removing the extension deletes it. Backups include items, photos, sales, goals, bank statement checks, subscriptions, sourcing lists, saved finds, settings and posted social posts, but not the videos and photos of social posts, scheduled posts or your keys.'), restore,
+      el('div', { class: 'foot' }, slow('Save backup', 'Saving…', async () => {
+        download(`tinyhub-backup-${new Date().toLocaleDateString('en-CA')}.json`, await makeBackup({ ...state, posts: posted(state).map((x) => x.post).filter((p, n, all) => finished(p) && all.indexOf(p) === n) }));
+      }), button('Restore backup', () => restore.click()), slow('Clear unused photos', 'Clearing…', async () => {
+        const { photoBusy = 0 } = await chrome.storage.session.get('photoBusy');
+        if (Date.now() - photoBusy < 3 * 60000) throw new Error('Photos are being copied from Nifty right now. Try again when that is done.');
+        await refresh();
+        const used = new Set([...state.items.flatMap((i) => i.d.photos), ...listPhotos(state), ...await bulkPhotos()]); let n = 0;
+        for (const id of await allPhotoIds()) if (!used.has(fullId(id))) { await deletePhoto(id); if (id === fullId(id)) n++; }
+        toast(`${n} unused photo${n === 1 ? '' : 's'} cleared.`);
+      }))),
+    el('h2', {}, 'API keys and IDs'),
+    setting('ebay', 'eBay', light(keys.ebayRefresh ? 'good' : 'off', keys.ebayRefresh ? 'Connected' : 'Not connected'), el('p', { class: keys.ebayRefresh ? 'good' : 'muted' }, keys.ebayRefresh ? 'Connected.' : 'Not connected. The README explains how to get free eBay developer keys.'),
+      el('p', { class: 'muted' }, 'When eBay asks for an accepted address, use ', el('code', {}, chrome.identity.getRedirectURL())),
+      el('form', { onsubmit: store('eBay keys saved.') }, el('div', { class: 'grid' }, secret('ebayId', 'App ID (Client ID)', keys.ebayId), secret('ebaySecret', 'Cert ID (Client Secret)', keys.ebaySecret), secret('ebayRuName', 'RuName', keys.ebayRuName)),
+        el('div', { class: 'foot' }, el('button', {}, 'Save keys'), slow(keys.ebayRefresh ? 'Connect again' : 'Connect eBay', 'Waiting for eBay…', async () => { await send('ebayConnect'); keys = await secrets.get(); await loadAcct(); }, 'primary'),
+          keys.ebayRefresh && slow('Import my eBay listings', 'Importing…', async () => { const r = await send('ebayImport'); toast(`${r.added} added, ${r.updated} matched, ${r.known} already linked.`); }), keys.ebayRefresh && slow('Load my policies', 'Loading…', loadAcct), keys.ebayRefresh && button('Disconnect', async () => { await act('ebayDisconnect'); keys = await secrets.get(); render(); }))),
+      acct && !acct.loc.length && el('div', { class: 'row' }, 'Add where you ship from: ', zip, slow('Add', 'Adding…', async () => { await send('ebayLocation', { zip: zip.value }); await loadAcct(); })), defaults),
+    setting('gmail', 'Gmail sale emails', light(!state.mail.on ? 'off' : state.mail.status === 'ok' ? 'good' : 'bad', !state.mail.on ? 'Not connected' : state.mail.status === 'ok' ? 'Connected' : 'Needs you'), el('p', { class: !state.mail.on ? 'muted' : state.mail.status === 'ok' ? 'good' : 'error' }, !state.mail.on ? 'Not connected. The README has the one-time Google setup.' : state.mail.status === 'ok' ? 'Watching for new sale emails every minute.' : state.mail.detail),
+      el('p', { class: 'muted' }, 'Catches sales on any marketplace that emails you, without Nifty. TinyHub asks only for emails from eBay, Poshmark, Mercari, Depop, Vinted and Facebook, and opens the ones that look like a sale or news about a parcel. It can’t send or delete email, and email text stays on this PC.'),
+      el('p', { class: 'muted' }, 'When Google asks for an authorized redirect URI, use ', el('code', {}, MAIL_ADDRESS), ' ', button('Copy', async () => { try { await navigator.clipboard.writeText(MAIL_ADDRESS); toast('Copied.'); } catch { toast('Select the address and press Ctrl+C.', true); } }, 'plain')),
+      el('form', { onsubmit: store('Google keys saved.') }, el('div', { class: 'grid' }, secret('gmailId', 'Client ID', keys.gmailId), secret('gmailSecret', 'Client secret', keys.gmailSecret)),
+        el('div', { class: 'foot' }, el('button', {}, 'Save keys'), slow(state.mail.on ? 'Connect again' : 'Connect Gmail', 'Waiting for Google…', async () => { await send('mailConnect'); toast('Gmail connected.'); await refresh(); keys = await secrets.get(); render(); }, state.mail.on ? '' : 'primary'),
+          state.mail.on && slow('Test on past emails', 'Reading…', async () => mailResults(await send('mailTry')), 'primary'),
+          state.mail.on && button('Disconnect', async () => { if (await act('mailDisconnect', {}, 'Gmail disconnected.')) { await refresh(); keys = await secrets.get(); render(); } })))),
+    setting('ai', 'AI (Claude or ChatGPT)', light(chosenAi(keys).key ? 'good' : 'off', chosenAi(keys).key ? `Using ${AIS[chosenAi(keys).id].name}` : 'No key yet'), el('form', { onsubmit: store('AI settings saved.') },
+      el('div', { class: 'row', role: 'radiogroup', 'aria-label': 'Which AI to use', style: 'margin:10px 0' }, 'Write with', Object.entries(AIS).map(([id, a]) => el('label', { class: 'check' }, el('input', { type: 'radio', name: 'ai', value: id, checked: chosenAi(keys).id === id, style: 'padding:0' }), a.name))),
+      el('p', { class: 'muted' }, 'You only need a key for the one you use. Create it at platform.claude.com or platform.openai.com. Usage is billed to that account, and a ChatGPT Plus plan doesn’t cover it. Photos, listing text and bank statements are sent only when you use an AI button. Keys are stored unencrypted in this browser profile, so don’t use this on a shared PC.'), el('div', { class: 'grid' }, secret('claude', 'Claude API key', keys.claude), secret('openai', 'OpenAI API key (for ChatGPT)', keys.openai)), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save')))),
+    setting('dev', 'Developer', el('span', { class: 'muted' }, 'AI costs'), el('div', { id: 'dev' }, developer())),
+  ];
+}
+
+// ---------- Page ----------
+
+const VIEWS = { home: ['Dashboard', viewHome], sales: ['Sales', viewSales], todo: ['Listings', viewTodo], bulk: ['Bulk Listing', bulk.view], inventory: ['Inventory', viewInventory], finder: ['Inventory Finder', viewFinder], lists: ['Sourcing Lists', finder.lists], money: ['Finances', viewMoney], subs: ['Subscriptions', subs.view], social: ['Social Media', social.view], insights: ['Analytics', viewInsights], auto: ['Automations', viewAuto], assistant: ['Assistant', viewAssistant], settings: ['Settings', viewSettings] };
+
+if (PHONE) for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k];
+
+const fastWatch = () => [state.nifty, state.mail].some((x) => x.on && x.status === 'ok');
+function watchText() {
+  const s = state.settings, fast = fastWatch();
+  if (PHONE) return 'Your PC watches for sales';
+  if (s.paused) return 'Automations paused';
+  return fast ? 'Watching sales every minute' : s.auto ? `Checking sales every ${s.interval} min` : 'Automatic checks off';
+}
+const needs = () => ({ sales: openCount(state), social: postsNeedingYou(state), todo: state.jobs.filter((j) => ['needs you', 'failed'].includes(j.status)).length });
+// Pages tucked under another one in the side menu. One drop-down is open at a time, and it follows the page you are on.
+const UNDER = { bulk: 'todo', lists: 'finder', subs: 'money' };
+let unfolded = '';
+// The red dot: a sale came in since you last opened Sales. Kept by id, because a sale can be found long after it happened.
+const sawSales = () => localStorage.setItem('seenSales', JSON.stringify(state.sales.map((x) => x.id)));
+function newSale() { if (!localStorage.getItem('seenSales')) sawSales(); const seen = new Set(JSON.parse(localStorage.getItem('seenSales'))); return state.sales.some((x) => !seen.has(x.id)); }
+function renderNav() {
+  const counts = needs(), ping = newSale();
+  const tabButton = (id, cls) => el('button', { type: 'button', class: cls, 'aria-current': tab === id ? 'page' : null, onclick: () => go(id) }, ICONS[id] && icon(ICONS[id]), VIEWS[id][0], id === 'sales' && ping && el('span', { class: 'ping' }, el('span', { class: 'hush' }, 'New sale')), counts[id] > 0 && el('span', { class: 'count' }, String(counts[id])));
+  $('tabs').replaceChildren(...Object.keys(VIEWS).filter((id) => !UNDER[id]).map((id) => {
+    const inside = Object.keys(UNDER).filter((x) => UNDER[x] === id), open = unfolded === id;
+    if (!inside.length) return tabButton(id, id === 'settings' ? 'last' : '');
+    const fold = el('button', { type: 'button', class: 'fold', 'aria-expanded': String(open), 'aria-label': `More under ${VIEWS[id][0]}`, onclick: () => { unfolded = open ? '' : id; renderNav(); $('tabs').querySelector(`[data-fold=${id}]`).focus(); } }, icon('m9 6 6 6-6 6'));
+    fold.dataset.fold = id;
+    return el('div', { class: `nest${inside.includes(tab) ? ' within' : ''}` }, tabButton(id, 'parent'), fold, open && inside.map((x) => tabButton(x, 'sub')));
+  }));
+  $('pulse').textContent = niftyBusy ? 'Syncing Nifty…' : busy ? 'Working…' : watchText();
+  document.title = counts.sales + counts.todo + counts.social ? `(${counts.sales + counts.todo + counts.social}) TinyHub` : 'TinyHub';
+}
+function render() { if (tab === 'sales' && !document.hidden) sawSales(); renderNav(); $('view').replaceChildren(...VIEWS[tab][1]().flat().filter(Boolean)); if (tab === 'home') subs.popup(); }
+function go(id) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } tab = id; unfolded = UNDER[id] || (Object.values(UNDER).includes(id) ? id : ''); history.replaceState(null, '', `#${id}`); render(); scrollTo(0, 0); }
+
+async function refresh() {
+  state = upgradePosts(cat.upgrade((await chrome.storage.local.get('state')).state));
+  aiLog = await readLog();
+  applyLook(state.settings.look);
+  const s = await chrome.storage.session.get(['busy', 'niftyBusy']);
+  busy = !!s.busy && Date.now() - s.busy < 15 * 60000;
+  niftyBusy = !!s.niftyBusy && Date.now() - s.niftyBusy < 5 * 60000;
+}
+// Redraw when data changes, but never wipe a form or search you're in the middle of.
+let stale = false; // changes that arrive while this tab is hidden are drawn once, when you come back
+document.addEventListener('visibilitychange', () => { if (!document.hidden && stale) { stale = false; changed(); } });
+async function changed() {
+  await refresh();
+  if (document.hidden) { stale = true; renderNav(); return; }
+  const typing = $('view').contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea, select');
+  if (tab === 'social') { renderNav(); social.refresh(); return; } // the composer stays exactly as you left it
+  if (tab === 'inventory' && typing) { renderNav(); refreshTable(); } else if (typing || (tab === 'finder' && document.querySelector('#finder select:focus')) || ['auto', 'settings', 'assistant', 'bulk'].includes(tab)) renderNav(); else render();
+}
+chrome.storage.onChanged.addListener((c) => { if (c.state || c.busy || c.niftyBusy) changed();
+  if (c.aiLog) { aiLog = c.aiLog.newValue || null; $('dev')?.replaceChildren(...developer()); } });
+
+watchPc();
+await refresh();
+await startLog(state.finds); aiLog = await readLog();
+keys = await secrets.get();
+await bulk.load();
+go(Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'home');

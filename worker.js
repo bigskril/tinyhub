@@ -1,0 +1,1109 @@
+// Runs in the background: watches for sales, works through jobs, and runs the automations you switched on.
+import { MARKETS, MARKET_IDS, marketFromUrl, isPage, listingId, listingUrl } from './lib/markets.js';
+import * as core from './lib/core.js';
+import * as cat from './lib/catalog.js';
+import * as statements from './lib/statements.js';
+import * as ebay from './lib/ebay.js';
+import * as nifty from './lib/nifty.js';
+import * as sync from './lib/nifty-sync.js';
+import * as gmail from './lib/gmail.js';
+import * as mail from './lib/mail-sync.js';
+import { extractPage } from './lib/extract.js';
+import { fillForm, followSteps, repeatClicks, pageGone, pressList, listedYet } from './lib/pages.js';
+import { SITES, sitePicks } from './lib/forms.js';
+import { normalize } from './lib/match.js';
+import { DELIST, LIST, OFFER, SHARE, FOLLOW, editPage } from './lib/recipes.js';
+import { toBase64, addFile, getPhoto, getThumb, deletePhoto, copiesOf } from './lib/photos.js';
+import * as subs from './lib/subscriptions.js';
+import * as social from './lib/social.js';
+import * as finder from './lib/finder.js';
+import * as value from './lib/value.js';
+import * as ship from './lib/shipping.js';
+import { readCards, readPhotos } from './lib/finder-page.js';
+import { postLink, readPostPage, grabVideo, grabPhotos, videoPiece, OWN_PAGE, ownPosts } from './lib/post-stats.js';
+import { getVideo, putVideo, dropVideo, deleteVideo, allVideoKeys, base64 } from './lib/video.js';
+import { preparePhoto } from './lib/slides.js';
+import { findUpload, addChunk, fillPost, pressPost, saysPosted } from './lib/post-page.js';
+
+const APP = chrome.runtime.getURL('app.html');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- Saved data ----------
+
+const load = async () => social.upgradePosts(cat.upgrade((await chrome.storage.local.get('state')).state));
+
+// One change at a time, so background work can't overwrite something you just clicked.
+let queue = Promise.resolve();
+function change(fn) {
+  const run = queue.then(async () => {
+    const state = await load();
+    const result = await fn(state);
+    await chrome.storage.local.set({ state });
+    await badge(state);
+    return result;
+  });
+  queue = run.catch(() => {});
+  return run;
+}
+
+async function badge(state) {
+  const n = core.openCount(state) + social.postsNeedingYou(state) + state.jobs.filter((j) => ['needs you', 'failed'].includes(j.status)).length;
+  await chrome.action.setBadgeBackgroundColor({ color: '#7c3aed' });
+  await chrome.action.setBadgeText({ text: n ? String(n) : '' });
+}
+
+const note = (mp, message, bad) => change((s) => cat.log(s, mp, message, bad));
+
+// ---------- The helper window ----------
+
+// Every page TinyHub works on opens in one minimized window, never beside your own tabs.
+// It has to open at full size first: a window that starts out minimized gives its pages no size at all.
+const HELPER = chrome.runtime.getURL('helper.html');
+let making = null;
+async function helper() {
+  const { helpWin } = await chrome.storage.session.get('helpWin');
+  if (helpWin && await chrome.windows.get(helpWin).catch(() => null)) return helpWin;
+  return making ||= (async () => {
+    const all = await chrome.windows.getAll({ windowTypes: ['normal'] });
+    if (!all.length) throw new Error('Open a browser window so TinyHub can work.');
+    const [left] = await chrome.tabs.query({ url: HELPER }); // the browser brought it back after a restart
+    let id = left?.windowId;
+    if (!id) try {
+      const front = all.find((w) => w.focused);
+      id = (await chrome.windows.create({ url: HELPER, width: 1280, height: 900, focused: false })).id;
+      await chrome.windows.update(id, { state: 'minimized' });
+      if (front) await chrome.windows.update(front.id, { focused: true });
+    } catch { return all[0].id; } // no second window possible: a background tab, as before
+    await chrome.storage.session.set({ helpWin: id });
+    return id;
+  })().finally(() => { making = null; });
+}
+// Always a background tab: making it the active one in a minimized window takes its size away.
+async function openQuiet(url) {
+  const tab = await chrome.tabs.create({ url: 'about:blank', active: false, windowId: await helper() });
+  await chrome.tabs.update(tab.id, { url, muted: true });
+  return tab;
+}
+async function bringUp(tabId) {
+  await chrome.tabs.update(tabId, { active: true, muted: false });
+  await chrome.windows.update((await chrome.tabs.get(tabId)).windowId, { state: 'normal', focused: true });
+}
+// Tab numbers are reused after a restart, so a saved one only counts inside this session's helper window.
+async function ours(tabId) {
+  const { helpWin } = await chrome.storage.session.get('helpWin'), tab = tabId && await chrome.tabs.get(tabId).catch(() => null);
+  return !!tab && !!helpWin && tab.windowId === helpWin;
+}
+const shut = async (tabId) => { if (await ours(tabId)) await chrome.tabs.remove(tabId).catch(() => {}); };
+async function putAway() {
+  const { helpWin } = await chrome.storage.session.get('helpWin');
+  if (helpWin) await chrome.windows.update(helpWin, { state: 'minimized' }).catch(() => {});
+}
+
+// ---------- Tabs ----------
+async function waitForLoad(tabId) {
+  for (let i = 0; i < 40; i++) {
+    await sleep(1000);
+    if ((await chrome.tabs.get(tabId)).status === 'complete') return;
+  }
+}
+
+async function inPage(tabId, func, ...args) {
+  // Long page tasks outlive the browser's idle limit for background workers, so keep this one awake.
+  const awake = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
+    if (r?.result === undefined || r.result === null) throw new Error('The page moved on before the task finished.');
+    return r.result;
+  } finally { clearInterval(awake); }
+}
+
+// Opens a page out of sight, runs the work, and always closes it.
+async function withTab(url, work) {
+  const tab = await openQuiet(url);
+  await chrome.storage.session.set({ workTab: tab.id });
+  try {
+    await waitForLoad(tab.id);
+    return await work(tab.id);
+  } finally {
+    await chrome.tabs.remove(tab.id).catch(() => {});
+    await chrome.storage.session.remove('workTab');
+  }
+}
+
+async function closeLeftoverTab() {
+  const { workTab } = await chrome.storage.session.get('workTab');
+  if (workTab) await chrome.tabs.remove(workTab).catch(() => {});
+  await chrome.storage.session.remove(['workTab', 'busy']);
+}
+
+// ---------- Sales ----------
+
+async function recordSold(mp, page) {
+  const result = await change((s) => {
+    const r = core.applySoldPage(s, mp, page);
+    if (['ok', 'none'].includes(r.status)) ship.applyPage(s, mp, page);
+    for (const sale of r.created) {
+      const row = page.rows.find((x) => x.money && sale.orderUrl && x.hrefs.includes(sale.orderUrl));
+      if (row) Object.assign(sale, row.money);
+    }
+    cat.queueDelists(s, r.created);
+    return r;
+  });
+  await alertSales(result.created);
+  return result;
+}
+
+const problem = (mp, detail) => change((s) => { s.checks[mp] = { ...s.checks[mp], at: Date.now(), status: 'error', detail }; });
+
+async function checkMarket(mp) {
+  const { settings } = await load();
+  try {
+    if (mp === 'ebay' && await ebay.connected()) {
+      const rows = ebay.orderRows(await ebay.orders(Date.now() - 30 * 86400000));
+      await recordSold('ebay', { url: settings.markets.ebay.soldUrl, textLength: 999, hasPassword: false, robotCheck: false, rows });
+    } else {
+      await withTab(settings.markets[mp].soldUrl, async (id) => recordSold(mp, await inPage(id, extractPage)));
+    }
+  } catch (e) { await problem(mp, e.message); }
+}
+
+async function checkSales(byHand) {
+  const { settings, checks } = await load();
+  for (const mp of MARKET_IDS) {
+    if (!settings.markets[mp].on) continue;
+    if (!byHand && checks[mp]?.status === 'blocked') continue; // stay away until you've dealt with the check
+    await checkMarket(mp);
+    await runJobs(Date.now() + 3 * 60000, 'delist'); // a sold item comes down before the next site is opened
+  }
+  await chrome.storage.local.set({ lastCheck: Date.now() });
+}
+
+// ---------- The fast watch: once a minute, no pages opened ----------
+
+const keepAwake = () => setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
+
+async function takeRows(rows, patch = {}) {
+  const r = await change((s) => {
+    const out = sync.applyRows(s, rows);
+    Object.assign(s.nifty, { status: 'ok', detail: '', okAt: Date.now() }, patch);
+    cat.queueDelists(s, out.created);
+    return out;
+  });
+  await alertSales(r.created);
+  return r;
+}
+
+async function niftyFailed(e) {
+  const before = (await load()).nifty.status;
+  await change((s) => Object.assign(s.nifty, { status: e.signin ? 'signin' : 'error', detail: e.message, triedAt: Date.now() }));
+  await chrome.storage.session.set({ niftyWait: Date.now() + 5 * 60000 });
+  if (e.signin && before !== 'signin') await chrome.notifications.create('nifty', { type: 'basic', iconUrl: 'icons/128.png', title: 'Nifty needs you', message: 'TinyHub can’t read Nifty any more. Connect it again in Settings.', priority: 2, requireInteraction: true });
+}
+
+// Reads the whole Nifty inventory. Listing links and descriptions follow in the background.
+let syncing = null;
+const syncNifty = () => (syncing ||= (async () => {
+  const awake = keepAwake();
+  await chrome.storage.session.set({ niftyBusy: Date.now() });
+  try {
+    const { rows, complete } = await nifty.allItems();
+    const r = await takeRows(rows, { fullAt: Date.now(), triedAt: Date.now(), total: rows.length });
+    const ids = new Set(rows.map((x) => x.id));
+    const gone = complete ? (await load()).items.filter((i) => i.nifty && i.status === 'active' && !ids.has(i.nifty.id)).length : 0;
+    await change((s) => {
+      s.nifty.gone = gone;
+      cat.log(s, 'Nifty', `Synced ${rows.length} items: ${r.added} added, ${r.updated} updated${r.created.length ? `, ${r.created.length} sold` : ''}`);
+    });
+    readDetails().catch(() => {}).then(copyPhotos).catch(() => {});
+    if (r.created.length) tick({ rules: false }).catch(() => {});
+    return { total: rows.length, added: r.added, updated: r.updated, sold: r.created.length };
+  } catch (e) { await niftyFailed(e); throw e; } finally { clearInterval(awake); await chrome.storage.session.remove('niftyBusy'); syncing = null; }
+})());
+
+let detailing = false;
+const triedDetails = new Set(); // so one unreadable item can't hold up the rest
+async function readDetails() {
+  if (detailing) return;
+  detailing = true;
+  const awake = keepAwake();
+  try {
+    for (;;) {
+      const todo = sync.needDetails(await load()).map((i) => ({ item: i.id, id: i.nifty.id, sig: i.nifty.sig })).filter((t) => !triedDetails.has(t.id + t.sig)).slice(0, 4);
+      if (!todo.length) return;
+      const got = await Promise.allSettled(todo.map((t) => nifty.details(t.id)));
+      if (got.every((g) => g.status === 'rejected')) return; // Nifty is busy: the next minute tries again
+      todo.forEach((t) => triedDetails.add(t.id + t.sig));
+      await change((s) => todo.forEach((t, n) => { if (got[n].value) sync.applyDetails(s, t.item, got[n].value, t.sig); }));
+    }
+  } finally { clearInterval(awake); detailing = false; }
+}
+
+async function watchNifty(state, now = Date.now()) {
+  if (now - (state.nifty.fullAt || 0) >= sync.FULL_EVERY && now - (state.nifty.triedAt || 0) > 15 * 60000) { await syncNifty(); return; }
+  let found = 0;
+  // Newest sales first. Usually nothing has changed and this is a single small request.
+  for (let page = 0; page < 8; page++) {
+    const rows = await nifty.latestSold(page), news = sync.changedRows(await load(), rows);
+    if (news.length) found += (await takeRows(news)).created.length;
+    if (rows.length < nifty.SOLD_PAGE || news.length < rows.length) break;
+  }
+  if (now - (state.nifty.okAt || 0) > 4 * 60000) await change((s) => Object.assign(s.nifty, { status: 'ok', detail: '', okAt: now }));
+  await chrome.storage.session.set({ niftyAt: now });
+  if (found) tick({ rules: false }).catch(() => {});
+
+  const { ordersAt = 0 } = await chrome.storage.session.get('ordersAt');
+  const latest = await load();
+  if ((sync.needMoney(latest) || sync.needNames(latest)) && now - ordersAt > 5 * 60000) {
+    await chrome.storage.session.set({ ordersAt: now });
+    const orders = await nifty.latestOrders();
+    const queued = await change((s) => { const n = cat.queueDelists(s, sync.nameSales(s, orders)); sync.applyOrders(s, orders); return n; });
+    if (queued) tick({ rules: false }).catch(() => {});
+  }
+  readDetails().catch(() => {}).then(copyPhotos).catch(() => {});
+}
+
+// Copies photos one item at a time and with pauses, so the sale watch always comes first.
+let copying = false;
+async function copyPhotos() {
+  if (copying) return;
+  copying = true;
+  const awake = keepAwake();
+  let batch = [], why = '';
+  // The reason for a failure is saved with the results, so Inventory can show it.
+  const flush = async () => { const b = batch, note = why; batch = []; why = ''; if (b.length) await change((s) => { b.forEach((x) => sync.applyPhotos(s, x)); s.nifty.photoNote = note; }); };
+  try {
+    for (;;) {
+      const s = await load(), { photoWait = 0 } = await chrome.storage.session.get('photoWait');
+      if (s.settings.paused || !s.nifty.on || s.nifty.status === 'signin' || Date.now() < photoWait) return;
+      const i = sync.needPhotos(s).find((x) => !batch.some((b) => b.item === x.id));
+      if (!i) return;
+      await chrome.storage.session.set({ photoBusy: Date.now() });
+      const got = { item: i.id, kind: sync.photoKind(i), ids: [], whole: true };
+      batch.push(got);
+      let links;
+      try { links = await nifty.photoLinks(i.nifty.id, got.kind === 'cover' ? 1 : 24); }
+      catch (e) { got.whole = false; why = e.message; await chrome.storage.session.set({ photoWait: Date.now() + (/slow down/.test(e.message) ? 10 : 2) * 60000 }); return; }
+      got.ids = (await inBatches(links, async (l) => {
+        const id = `n-${i.nifty.id.slice(0, 13)}-${l.id}`;
+        try { if (!await getPhoto(id)) await addFile(await nifty.getImage(l.url), id); return id; } catch (e) { got.whole = false; why = e.message; return null; }
+      }, 4)).filter(Boolean);
+      if (got.ids.length) await getThumb(got.ids[0]);
+      if (batch.length >= 5) await flush();
+      await sleep(300);
+    }
+  } finally { await flush().catch(() => {}); clearInterval(awake); await chrome.storage.session.remove('photoBusy'); copying = false; }
+}
+
+// eBay's official connection can be asked every minute. Nothing is saved unless the orders changed.
+async function watchEbay() {
+  const rows = ebay.orderRows(await ebay.orders(Date.now() - 2 * 86400000));
+  const now = JSON.stringify(rows.map((r) => [r.hrefs, r.context]));
+  const { ebayOrders } = await chrome.storage.session.get('ebayOrders');
+  if (now === ebayOrders) return;
+  const { settings } = await load();
+  const r = await recordSold('ebay', { url: settings.markets.ebay.soldUrl, textLength: 999, hasPassword: false, robotCheck: false, rows });
+  await chrome.storage.session.set({ ebayOrders: now });
+  if (r.created.length) tick({ rules: false }).catch(() => {});
+}
+
+let watching = false;
+async function watch() {
+  if (watching) return;
+  watching = true;
+  try {
+    const state = await load();
+    if (state.settings.paused) return;
+    const { niftyWait = 0 } = await chrome.storage.session.get('niftyWait');
+    if (state.nifty.on && state.nifty.status !== 'signin' && Date.now() > niftyWait) try { await watchNifty(state); } catch (e) { if (!syncing) await niftyFailed(e); }
+    if (state.settings.auto && state.settings.markets.ebay.on && await ebay.connected()) try { await watchEbay(); } catch (e) { await problem('ebay', e.message); }
+  } finally { watching = false; }
+}
+
+// ---------- Sale emails: once a minute ----------
+
+const inBatches = async (list, fn, size = 5) => { const out = []; for (let i = 0; i < list.length; i += size) out.push(...await Promise.all(list.slice(i, i + size).map(fn))); return out; };
+// Looks at sender, subject and preview. Only likely sales and shipping news are opened in full.
+const readMails = (ids, items) => inBatches(ids, async (id) => {
+  const top = mail.parseMail(await gmail.peek(id));
+  return mail.worthReading(top, items) || ship.worthReading(top) ? mail.parseMail(await gmail.read(id)) : top;
+});
+
+let mailing = false;
+async function watchMail() {
+  if (mailing) return;
+  mailing = true;
+  const awake = keepAwake();
+  try {
+    const state = await load(), m = state.mail, now = Date.now();
+    const { mailWait = 0 } = await chrome.storage.session.get('mailWait');
+    if (state.settings.paused || !m.on || m.status === 'signin' || now < mailWait) return;
+    try {
+      const seen = new Set(m.seen), since = Math.max(m.since || 0, Math.min(m.okAt || now, now) - 86400000);
+      const ids = (await gmail.list(since)).filter((id) => !seen.has(id));
+      if (!ids.length) {
+        if (m.status !== 'ok' || now - (m.okAt || 0) > 4 * 60000) await change((s) => Object.assign(s.mail, { status: 'ok', detail: '', okAt: now }));
+        return;
+      }
+      const mails = await readMails(ids, state.items);
+      const created = await change((s) => {
+        const made = mail.applyMails(s, mails);
+        ship.applyMails(s, mails);
+        Object.assign(s.mail, { status: 'ok', detail: '', okAt: now });
+        cat.queueDelists(s, made);
+        return made;
+      });
+      await alertSales(created);
+      if (created.length) tick({ rules: false }).catch(() => {});
+    } catch (e) {
+      await change((s) => Object.assign(s.mail, { status: e.signin ? 'signin' : 'error', detail: e.message }));
+      await chrome.storage.session.set({ mailWait: Date.now() + 3 * 60000 });
+      if (e.signin) await chrome.notifications.create('gmail', { type: 'basic', iconUrl: 'icons/128.png', title: 'Gmail needs you', message: 'TinyHub can’t read your sale emails any more. Connect Gmail again in Settings.', priority: 2, requireInteraction: true });
+    }
+  } finally { clearInterval(awake); mailing = false; }
+}
+
+// Shows what TinyHub would have made of the last 60 days, and changes nothing.
+async function tryPastMails() {
+  const awake = keepAwake();
+  try {
+    const state = await load(), ids = new Set(), take = async (...a) => { for (const id of await gmail.list(...a)) ids.add(id); };
+    for (const [mp, from] of Object.entries(mail.SENDERS)) {
+      await take(Date.now() - 60 * 86400000, 60, from);
+      for (const k of mail.knownSales(state, mp)) await take(k.from, 30, from, k.to);
+    }
+    return mail.tryMails(state, await readMails([...ids], state.items));
+  } finally { clearInterval(awake); }
+}
+
+async function alertSales(sales) {
+  const show = (id, title, message) => chrome.notifications.create(id, { type: 'basic', iconUrl: 'icons/128.png', title, message, priority: 2, requireInteraction: true });
+  if (sales.length > 3) return show('many', `${sales.length} sales to look at`, 'Open TinyHub to see them.');
+  for (const s of sales) {
+    const where = MARKETS[s.mp]?.name || 'another marketplace';
+    const title = s.kind === 'double' ? `Sold twice! Also sold on ${where}` : s.kind === 'review' ? `Possible sale on ${where}` : `Sold on ${where}`;
+    await show(s.id, title, `${s.title}${s.kind === 'sale' && s.remaining.length ? `\nStill listed on: ${s.remaining.map((m) => MARKETS[m].name).join(', ')}` : ''}`);
+  }
+}
+
+// ---------- Jobs ----------
+
+class NeedsYou extends Error {}
+
+function assertAutomation(state, mp) {
+  if (!cat.canAutomate(state, mp)) throw new NeedsYou(`${MARKETS[mp].name} steps need you, or turn on browser automation in Settings.`);
+}
+
+async function delist(state, item, job) {
+  const { mp } = job;
+  if (mp === 'ebay' && await ebay.connected()) return ebay.end(item);
+  if (!DELIST[mp]) throw new NeedsYou(`Remove this one on ${MARKETS[mp].name} yourself.`);
+  assertAutomation(state, mp);
+  const id = job.linkId || item.links[mp]?.id;
+  if (!id) throw new NeedsYou('No listing link is saved, so it has to be removed by hand.');
+  // The address contains the listing's own id, so the steps can only touch that listing.
+  const r = await withTab(editPage(mp, id), async (tab) => {
+    if (listingId(mp, (await chrome.tabs.get(tab)).url) !== id) return { ok: false, why: 'The site did not open that listing.' };
+    return inPage(tab, followSteps, DELIST[mp]);
+  });
+  if (!r.ok) throw new NeedsYou(r.why);
+  // Pressing the button isn't proof. Look at the listing again before calling it removed.
+  const gone = await withTab(listingUrl(mp, id), async (tab) =>
+    listingId(mp, (await chrome.tabs.get(tab)).url) !== id || inPage(tab, pageGone));
+  if (!gone) throw new NeedsYou('The listing may still be up. Please check it.');
+}
+
+async function doJob(job) {
+  const state = await load();
+  const item = cat.findItem(state, job.itemId);
+  if (!item) return;
+  const { mp } = job;
+
+  if (job.type === 'delist') {
+    if (!job.linkId && !item.markets.includes(mp)) return;
+    if (job.saleId && item.status !== 'sold') return; // the sale was undone meanwhile
+    await delist(state, item, job);
+    await change((s) => {
+      const now = cat.findItem(s, item.id);
+      // After a relist the item already points at its new listing: leave that alone.
+      if (!job.linkId || now?.links[mp]?.id === job.linkId) cat.markDelisted(s, item.id, mp);
+      cat.log(s, mp, `Removed ${item.title}`);
+    });
+    return;
+  }
+
+  if (item.status === 'sold') throw new NeedsYou('This item has sold, so it was not listed.');
+  const gaps = (job.press ? cat.gaps : cat.missing)(state, item, mp);
+  if (gaps.length) throw new NeedsYou(`Add ${gaps.join(', ')} first.`);
+
+  if (mp === 'ebay' && await ebay.connected()) {
+    if (job.type === 'relist') { await ebay.end(item); await change((s) => cat.markDelisted(s, item.id, mp)); }
+    const id = await ebay.publish(state, item);
+    await change((s) => {
+      cat.markListed(s, item.id, mp, { id, url: listingUrl(mp, id) });
+      cat.log(s, mp, `${job.type === 'relist' ? 'Relisted' : 'Listed'} ${item.title}`);
+    });
+    return;
+  }
+  if (mp === 'ebay') throw new NeedsYou('Connect eBay in Settings first. Until then, list this one on eBay yourself.');
+  if (!job.press) throw new NeedsYou('Ready to list. Open the filled form, check it and publish.');
+  if (job.type === 'list' && item.markets.includes(mp)) return; // it went up some other way meanwhile
+  const { id, note } = await listOn(state, item, job);
+  await change((s) => {
+    const oldId = job.type === 'relist' && cat.findItem(s, item.id)?.links[mp]?.id;
+    cat.markListed(s, item.id, mp, id && { id, url: listingUrl(mp, id) });
+    if (oldId && oldId !== id) cat.addJob(s, 'delist', mp, item.id, Date.now(), { linkId: oldId });
+    cat.log(s, mp, `${job.type === 'relist' ? 'Relisted' : 'Listed'} ${item.title}.${id ? '' : ' Its link wasn’t shown, so open your listings page there once to add it.'}${note ? ` Not filled in: ${note}.` : ''}`);
+  });
+}
+
+const formFor = async (state, item, mp, press) => {
+  const d = item.d, photos = [], lead = normalize(d.description).startsWith(normalize(item.title));
+  for (const p of d.photos.slice(0, SITES[mp].photos)) photos.push(await toBase64(p, 1600));
+  // Depop has no title box, so the title leads the description, unless it is there already.
+  const description = MARKETS[mp].titleMax || lead ? d.description : [item.title, d.description].filter(Boolean).join('\n\n');
+  return { title: MARKETS[mp].titleMax ? item.title : '', description, price: cat.priceFor(state, item, mp), photos, press, picks: sitePicks(d, mp), choose: d.weightOz ? [`Weight: ${d.weightOz} oz`] : [] };
+};
+const setJob = (id, patch) => change((s) => { const j = s.jobs.find((x) => x.id === id); if (j) Object.assign(j, patch); });
+// Remembers what a form is for, so the listing is recognised when you publish it yourself.
+async function watchForm(tabId, itemId, mp, oldId) {
+  const { fills = {} } = await chrome.storage.session.get('fills');
+  await chrome.storage.session.set({ fills: { ...fills, [tabId]: { itemId, mp, oldId } } });
+}
+
+// Looks for the item on your own listings page there. Returns its listing number when there is exactly one new match.
+async function findListed(state, item, mp, oldId) {
+  const page = await withTab(state.settings.markets[mp].listUrl, (tab) => inPage(tab, extractPage));
+  const known = new Set([oldId, ...state.items.map((i) => i.links[mp]?.id)]), title = normalize(item.title);
+  const ids = new Set(page.rows.filter((r) => r.texts.some((x) => normalize(x).startsWith(title))).flatMap((r) => r.hrefs.map((h) => listingId(mp, h))).filter((id) => id && !known.has(id)));
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
+// Fills the site's form out of sight and presses List only when every box was read back. Anything else is kept open for you.
+async function listOn(state, item, job) {
+  const { mp } = job, name = MARKETS[mp].name, oldId = job.type === 'relist' ? item.links[mp]?.id : null;
+  if (job.pressed) {
+    const id = await findListed(state, item, mp, oldId);
+    if (id) return { id };
+    throw new NeedsYou(`List was already pressed on ${name}, and TinyHub can’t find the listing. Check ${name} before listing it again.`);
+  }
+  const tab = await openQuiet(MARKETS[mp].newUrl);
+  let keep = false;
+  const yours = async (why) => { keep = true; await watchForm(tab.id, item.id, mp, oldId); await setJob(job.id, { tab: tab.id }); throw new NeedsYou(why); };
+  try {
+    await waitForLoad(tab.id);
+    const r = await inPage(tab.id, fillForm, await formFor(state, item, mp, true));
+    if (r.problem) await yours(r.problem);
+    if (r.todo.length) await yours(`Filled in, except: ${r.todo.join(', ')}. What TinyHub saw: ${r.seen.join('; ').replace(/\.$/, '')}.${r.todo.includes('brand') ? ` To fix the brand, press Finish on ${name} and choose it there, or press Edit item, change Brand under ${name}, save, then Try again.` : ''}`);
+    // Saved before pressing, so a crash can never lead to two listings of the same item.
+    await setJob(job.id, { pressed: true });
+    const p = await inPage(tab.id, pressList, LIST[mp]).catch(() => ({ ok: true })); // the page moving on means it was pressed
+    if (!p.ok) { await setJob(job.id, { pressed: false }); await yours(p.why); }
+    let said = false, bad = '';
+    for (let i = 0; i < 25; i++) {
+      await sleep(2000);
+      const url = (await chrome.tabs.get(tab.id)).url, id = listingId(mp, url);
+      if (id && id !== oldId && !/\/edit|\/create|\/new\b/.test(new URL(url).pathname)) return { id, note: r.skipped.join(', ') };
+      const now = await inPage(tab.id, listedYet).catch(() => ({}));
+      said ||= !!now.yes; bad = now.bad || '';
+      if (said || !isPage(url, MARKETS[mp].newUrl)) break;
+      if (bad && i > 4) break;
+    }
+    const id = await findListed(state, item, mp, oldId).catch(() => null);
+    if (id || said) return { id, note: r.skipped.join(', ') };
+    await yours(`List was pressed, but ${name} didn’t confirm it.${bad ? ` The page says: ${bad}` : ''} Check ${name} before trying again.`);
+  } finally { if (!keep) await chrome.tabs.remove(tab.id).catch(() => {}); }
+}
+
+async function runJobs(until, type) {
+  for (;;) {
+    const state = await load();
+    if (state.settings.paused || Date.now() > until) return;
+    const job = await change((s) => { const j = cat.nextJob(s, Date.now(), type); if (j) j.status = 'running'; return j && { ...j }; });
+    if (!job) return;
+    try { await doJob(job); await change((s) => cat.endJob(s, job.id)); }
+    catch (e) {
+      const needsYou = e instanceof NeedsYou;
+      // One notice per marketplace, so listing in bulk never fills the screen with them.
+      if (needsYou && job.press && job.type !== 'delist') await chrome.notifications.create(`list-${job.mp}`, { type: 'basic', iconUrl: 'icons/128.png', title: `${MARKETS[job.mp].name} listing needs you`, message: `${cat.findItem(state, job.itemId)?.title || 'Item'}\n${e.message}`.slice(0, 300), priority: 2, requireInteraction: true }).catch(() => {});
+      await change((s) => {
+        cat.endJob(s, job.id, e.message, { retry: !!e.retry, needsYou });
+        cat.log(s, job.mp, `${job.type}: ${e.message}`, !needsYou);
+      });
+    }
+  }
+}
+
+// Fills a new-listing page in front of you, and leaves it for you to check and publish.
+async function openFilled(id, mp, relist) {
+  const state = await load(), item = cat.findItem(state, id);
+  if (!item) throw new Error('That item no longer exists.');
+  if (item.status === 'sold') throw new Error('This item has already sold.');
+  if (!SITES[mp]) throw new Error('Connect eBay in Settings first.');
+  const data = await formFor(state, item, mp, false), tab = await openQuiet(MARKETS[mp].newUrl);
+  await watchForm(tab.id, id, mp, relist ? item.links[mp]?.id : null);
+  await bringUp(tab.id);
+  await waitForLoad(tab.id);
+  const r = await inPage(tab.id, fillForm, data);
+  if (r.problem) throw new Error(r.problem);
+  return r;
+}
+// The page TinyHub left open for this job, or a freshly filled one when it is gone.
+async function finishJob(id) {
+  const job = (await load()).jobs.find((j) => j.id === id);
+  if (!job) return;
+  if (await ours(job.tab)) return bringUp(job.tab);
+  return openFilled(job.itemId, job.mp, job.type === 'relist');
+}
+
+// ---------- Automations ----------
+
+async function runRules() {
+  const state = await load();
+  if (state.settings.paused) return;
+  for (const [mp, rules] of Object.entries(state.settings.rules)) {
+    if (!cat.canAutomate(state, mp) || state.checks[mp]?.status === 'blocked') continue;
+    if (mp === 'ebay' && !await ebay.connected()) continue;
+    const attempt = async (name, fn) => {
+      const left = rules[name]?.on ? cat.allowance(state, mp, name) : 0;
+      if (left) try { await fn(left); } catch (e) { await note(mp, `${name}: ${e.message}`, true); }
+      if (left) await runJobs(Date.now() + 3 * 60000, 'delist'); // a sale found meanwhile comes first
+    };
+    await attempt('relist', (left) => change((s) => {
+      const due = cat.relistDue(s, mp).filter((i) => !s.jobs.some((j) => j.type === 'relist' && j.mp === mp && j.itemId === i.id && j.status !== 'done')).slice(0, left);
+      for (const i of due) cat.addJob(s, 'relist', mp, i.id);
+      if (due.length) cat.spend(s, mp, 'relist', due.length);
+    }));
+    await attempt('offer', (left) => sendOffers(state, mp, rules.offer.percent, left));
+    if (mp === 'poshmark') {
+      await attempt('share', (left) => repeat(mp, 'share', state.settings.markets[mp].listUrl, SHARE, Math.min(left, 25)));
+      await attempt('follow', (left) => repeat(mp, 'follow', followersPage(state), FOLLOW, Math.min(left, 10)));
+    }
+  }
+}
+
+function followersPage(state) {
+  const name = state.settings.markets.poshmark.listUrl.match(/\/closet\/([\w.-]+)/)?.[1];
+  if (!name) throw new Error('Set your Poshmark listings page to your own closet address in Settings.');
+  return `https://poshmark.com/user/${name}/followers`;
+}
+
+async function repeat(mp, rule, url, recipe, max) {
+  if (rule === 'share' && !/\/closet\/[\w.-]+/.test(url)) throw new Error('Set your Poshmark listings page to your own closet address in Settings.');
+  const r = await withTab(url, (tab) => inPage(tab, repeatClicks, { ...recipe, max }));
+  await change((s) => {
+    cat.spend(s, mp, rule, r.n);
+    if (r.blocked) s.checks[mp] = { ...s.checks[mp], at: Date.now(), status: 'blocked', detail: 'The site asked for a human check. TinyHub is staying away until you open the site yourself.' };
+    cat.log(s, mp, `${rule}: ${r.n} done. ${r.why || ''}`.trim(), !!r.why);
+  });
+}
+
+async function sendOffers(state, mp, percent, left) {
+  const last = state.offered ||= {};
+  const rested = (i) => Date.now() - (last[`${mp}.${i.id}`] || 0) > 7 * 86400000; // at most weekly per item
+  let items = state.items.filter((i) => i.status === 'active' && i.links[mp] && rested(i));
+  if (mp === 'ebay') { const ok = new Set(await ebay.eligibleForOffers()); items = items.filter((i) => ok.has(i.links.ebay.id)); }
+  for (const i of items.slice(0, Math.min(left, 5))) {
+    const price = cat.priceFor(state, i, mp);
+    const offer = price && Math.floor(price * (100 - percent)) / 100;
+    if (mp !== 'ebay' && !offer) continue;
+    // Never offer below what you paid.
+    if (offer && i.d.cost != null && offer <= i.d.cost) continue;
+    let failed = '';
+    if (mp === 'ebay') await ebay.sendOffer(i.links.ebay.id, percent);
+    else {
+      const r = await withTab(i.links[mp].url, (tab) => inPage(tab, followSteps, OFFER[mp](Math.floor(offer))));
+      if (!r.ok) failed = r.why;
+    }
+    await change((s) => {
+      s.offered ||= {}; s.offered[`${mp}.${i.id}`] = Date.now();
+      cat.spend(s, mp, 'offer', 1);
+      cat.log(s, mp, failed ? `Offer not sent for ${i.title}: ${failed}` : `Offered ${percent}% off ${i.title}`, !!failed);
+    });
+    if (failed) return; // the same missing button would stop the rest too
+  }
+}
+
+// ---------- Social posts ----------
+
+const PIECE = 4 * 1024 * 1024;
+
+async function postTo(post, id, front = false) {
+  const p = social.PLATFORMS[id], plan = social.planFor(post, id);
+  const set = (patch) => change((s) => social.setTarget(s, post.id, id, patch));
+  const wrong = social.problems(post);
+  if (wrong.length) throw new Error(wrong.join(' '));
+  const photos = social.goesAs(post, id) === 'photos', kind = photos ? 'image' : 'video', where = plan.where || 'input[type="file"]', url = plan.url || p.url;
+  const parts = await Promise.all((photos ? post.photos.slice(0, p.photos) : [post.videoId]).map(getVideo));
+  if (parts.some((b) => !b)) throw new Error(`The ${photos ? 'photos are' : 'video is'} no longer saved in TinyHub. Make a new post.`);
+
+  const tab = await openQuiet(url);
+  await set({ tab: tab.id });
+  if (front) await bringUp(tab.id);
+  await waitForLoad(tab.id);
+  // Some sites hold back while a page is hidden. Before anything is pressed it is safe to start again in front of you.
+  const again = async (why) => {
+    if (front || /human check|sign in|no longer saved/i.test(why)) throw new Error(why);
+    await chrome.tabs.remove(tab.id).catch(() => {});
+    return postTo(post, id, true);
+  };
+  let failed = '';
+  const need = (r) => { if (r.problem) { failed = r.problem; throw new Error(r.problem); } return r; };
+  let filled;
+  try {
+  need(await inPage(tab.id, findUpload, plan.before, kind, where));
+  for (const [n, b] of parts.entries()) for (let at = 0; at < b.size; at += PIECE) need(await inPage(tab.id, addChunk, await base64(b.slice(at, at + PIECE)), !n && !at, n));
+  const name = post.video?.name || 'video.mp4';
+  const type = parts[0].type || (/\.mov$/i.test(name) ? 'video/quicktime' : /\.webm$/i.test(name) ? 'video/webm' : 'video/mp4');
+  filled = need(await inPage(tab.id, fillPost, { steps: plan.steps, kind, where, files: photos ? parts.map((b, n) => ({ name: `photo-${n + 1}.jpg`, type: 'image/jpeg' })) : [{ name, type }], press: post.press }));
+  } catch (e) { if (failed) return again(failed); throw e; }
+  const { todo, seen } = filled;
+  if (todo.length) return again(`Filled in, but set these yourself on the ${p.name} page, then post it: ${todo.join(', ')}. What TinyHub saw: ${seen.join('; ')}.`);
+  if (!post.press) throw new Error(`Filled in. Check it on the ${p.name} page and post it.`);
+
+  // Saved before pressing, so a crash can never lead to the same post going out twice.
+  await set({ pressed: true });
+  const r = await inPage(tab.id, pressPost, { post: plan.post, uploaded: plan.uploaded, success: plan.success });
+  if (!r.ok) { await set({ pressed: false }); return again(`${r.why} Finish it on the ${p.name} page.`); }
+  for (let i = 0; i < 60; i++) {
+    await sleep(2000);
+    const now = await chrome.tabs.get(tab.id).catch(() => null);
+    if (!now) break;
+    const yes = (plan.successUrl && now.url?.includes(plan.successUrl)) || (await inPage(tab.id, saysPosted, plan.success, r.before).catch(() => ({}))).yes;
+    if (yes) { await sleep(15000); await chrome.tabs.remove(tab.id).catch(() => {}); if (front) await putAway(); return; }
+    if (i === 20 && !front) await bringUp(tab.id).catch(() => {}); // still going: let the site finish in view
+  }
+  throw new Error(`Post was pressed, but ${p.name} didn’t confirm it. Check your profile before trying again.`);
+}
+
+let posting = false;
+async function runPosts() {
+  if (posting) return;
+  posting = true;
+  const awake = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
+  try {
+    await change(social.recover);
+    for (;;) {
+      const next = await change((s) => { const n = social.takeNext(s); return n && { ...n, post: structuredClone(social.findPost(s, n.postId)) }; });
+      if (!next) break;
+      const { post, id } = next, name = social.PLATFORMS[id].name;
+      let error = '';
+      try { await postTo(post, id); } catch (e) { error = /No tab with id/.test(e.message) ? 'The tab was closed before this finished.' : e.message; }
+      await change((s) => {
+        social.setTarget(s, post.id, id, error ? { status: 'needs you', error } : { status: 'posted', error: '' });
+        cat.log(s, name, error || 'Posted', false);
+      });
+      if (error) await chrome.notifications.create(`post-${post.id}-${id}`, { type: 'basic', iconUrl: 'icons/128.png', title: `${name} post needs you`, message: error, priority: 2, requireInteraction: true });
+      await tidyVideos();
+    }
+  } finally { clearInterval(awake); posting = false; }
+  await planPosts();
+}
+
+// Wakes up at the next post's exact time.
+async function planPosts() {
+  const at = social.nextTime(await load());
+  if (at == null) { await chrome.alarms.clear('post'); return; }
+  if (at <= Date.now()) runPosts().catch(() => {}); else await chrome.alarms.create('post', { when: at });
+}
+// The newest videos stay so you can post them again. Older ones go, and their small cover stays for the history.
+async function tidyVideos() { for (const id of await change((s) => social.trimVideos(s))) await dropVideo(id); }
+async function forgetMedia(ids) { const { posts } = await load(), used = new Set(posts.flatMap(social.mediaOf)); for (const id of ids) if (!used.has(id)) await deleteVideo(id); }
+async function editTarget(postId, fn) { await change(fn); await tidyVideos(); await planPosts(); }
+
+// Once per start: clears videos, photos and sounds nothing points to, and notes which posts no longer have theirs.
+async function sweepVideos() {
+  const keys = new Set(await allVideoKeys()), { posts } = await load();
+  const used = new Set(posts.flatMap(social.mediaOf)), lost = (p) => !p.gone && social.finished(p) && social.mediaOf(p).some((id) => !keys.has(id));
+  for (const k of keys) if (!used.has(k.replace(/^cover-/, ''))) await dropVideo(k);
+  if (posts.some(lost)) await change((s) => { for (const p of s.posts) if (lost(p)) p.gone = true; });
+}
+
+// Reads the post that is open in this tab. With `video`, its video, or its photos and sound, are copied into TinyHub too.
+async function readHere(tab, want, video) {
+  if (!want.key) {
+    const now = postLink((await chrome.tabs.get(tab)).url);
+    if (now.id !== want.id || !now.key) throw new Error('That short link didn’t open a post. Open it yourself, then copy the link from the address bar.');
+    want = now;
+  }
+  const r = await inPage(tab, readPostPage, want.id, want.key);
+  if (r.problem && (!video || /human check|sign in/.test(r.problem))) throw new Error(r.problem);
+  const out = { ...want, ...(r.problem ? { caption: '' } : r) };
+  if (video) try {
+    const pull = async (size) => { const parts = []; for (let at = 0; at < size; at += PIECE) parts.push(Uint8Array.from(atob(await inPage(tab, videoPiece, at, PIECE)), (c) => c.charCodeAt(0))); return new Blob(parts); };
+    const shots = await inPage(tab, grabPhotos, want.id, want.key);
+    if (!shots.problem) {
+      const all = await pull(shots.size), saved = []; let at = 0;
+      try {
+        for (const [n, size] of shots.sizes.entries()) {
+          const b = all.slice(at, at + size, n < shots.photos ? '' : shots.soundType); at += size;
+          if (n < shots.photos) { const p = await preparePhoto(b); saved.push(await putVideo(p.blob, p.small)); } else { saved.push(await putVideo(b)); out.audio = { id: saved.at(-1), name: 'Sound from the post' }; }
+        }
+      } catch (e) { delete out.audio; await Promise.all(saved.map(deleteVideo)); throw e; }
+      out.photos = saved.slice(0, shots.photos); out.sound = shots.sound; out.clips = shots.clips;
+    } else {
+      const got = await inPage(tab, grabVideo, want.id, want.key);
+      if (got.problem) throw new Error(/^No video/.test(got.problem) && !/^No photos/.test(shots.problem) ? shots.problem : got.problem.replace('No video was', 'No video or photos were'));
+      out.videoId = await putVideo(new Blob([await pull(got.size)], { type: 'video/mp4' }));
+      out.video = { name: `${want.id}-${want.key}.mp4` }; out.sound = got.sound;
+    }
+  } catch (e) { out.videoWhy = e.message; }
+  if (r.problem && out.videoWhy) throw new Error(r.problem);
+  return out;
+}
+// Background tabs take turns with sale checks, so a sold item never waits long.
+let readingPost = false;
+async function readPost(url, video) { const want = postLink(url); return turn(() => withTab(want.url, (tab) => readHere(tab, want, video))); }
+async function turn(work) {
+  for (let i = 0; working; i++) {
+    if (i > 90) throw new Error('TinyHub is busy with sales. Try again in a few minutes.');
+    await chrome.runtime.getPlatformInfo(); // keeps this background worker awake
+    await sleep(2000);
+  }
+  working = readingPost = true;
+  try { return await work(); } finally { working = readingPost = false; }
+}
+
+// Pictures for one brand from Poshmark: what sold, and every photo of a few listings, where the tags usually are.
+async function brandPhotos(brand, item) {
+  await tick(); // a whole list of brands must never hold up a sale check or a removal
+  return turn(() => withTab(finder.poshSearch([brand, item].filter(Boolean).join(' '), true), async (tab) => {
+    const cards = async () => { const { cards: all = [], problem } = await inPage(tab, readCards); if (problem) throw new Error(problem); return all.filter((c) => finder.named(c.title, brand)); };
+    const next = async (sold) => { await chrome.tabs.update(tab, { url: finder.poshSearch(brand, sold) }); await waitForLoad(tab); return cards(); };
+    let found = await cards();
+    if (!found.length && item) found = await next(true);
+    if (!found.length) found = (await next(false)).map((c) => ({ ...c, live: true }));
+    return { found: found.slice(0, 8), photos: found.length ? (await inPage(tab, readPhotos, found.slice(0, 4).map((c) => c.url))).photos : [] };
+  }));
+}
+// Sold listings like one item, for its price. The wider search is only opened when the first finds too few.
+async function soldLike({ searches, brand }) {
+  await tick();
+  const list = [...new Set(searches.filter(Boolean))];
+  if (!list.length) return [];
+  return turn(() => withTab(finder.poshSearch(list[0], true), async (tab) => {
+    const hits = new Map();
+    for (const [n, q] of list.entries()) {
+      if (n) { await chrome.tabs.update(tab, { url: finder.poshSearch(q, true) }); await waitForLoad(tab); }
+      const { cards = [], problem } = await inPage(tab, readCards);
+      if (problem) throw new Error(problem);
+      for (const c of value.alike(cards, q, brand)) hits.set(c.url, c);
+      if (hits.size >= 4) break;
+    }
+    return [...hits.values()].slice(0, 24);
+  }));
+}
+// Deletes pictures that nothing uses any more.
+async function dropPictures(before) {
+  const s = await load(), used = new Set([...finder.listPhotos(s), ...s.items.flatMap((i) => i.d.photos)]);
+  for (const id of before) if (!used.has(id)) await Promise.all([id, ...copiesOf(id)].map(deletePhoto)).catch(() => {});
+}
+const listEdit = async (fn) => { let before; const r = await change((s) => { before = finder.listPhotos(s); return fn(s); }); await dropPictures(before); return r; };
+
+// Finds the link of a post TinyHub just made, by looking through the newest posts on your own page.
+async function findLink(post, id) {
+  const known = new Set((await load()).posts.map((p) => p.targets[id]?.key).filter(Boolean));
+  return withTab(OWN_PAGE[id], async (tab) => {
+    const open = async (url) => { await chrome.tabs.update(tab, { url }); await waitForLoad(tab); };
+    const need = (r) => { if (r.problem) throw new Error(r.problem); return r; };
+    const photos = social.goesAs(post, id) === 'photos';
+    let r = need(await inPage(tab, ownPosts, id, false, 12000, photos));
+    if (r.go) { await open(r.go); r = need(await inPage(tab, ownPosts, id, true, 12000, photos)); }
+    for (const url of r.links) {
+      let want;
+      try { want = postLink(url); } catch { continue; }
+      if (!want.key || known.has(want.key)) continue;
+      await open(want.url);
+      const read = await readHere(tab, want).catch((e) => { if (/human check|sign in/.test(e.message)) throw e; return null; });
+      if (read && social.isSamePost(post, id, read)) return read;
+    }
+    return null;
+  });
+}
+
+// One post at a time, and only those made with TinyHub. Posts you brought in are read when you ask.
+async function watchPosts() {
+  const state = await load(), next = social.nextReading(state);
+  if (!next || working || posting || cat.nextJob(state)) return;
+  working = readingPost = true;
+  const awake = keepAwake(), { postId, id, kind } = next, post = social.findPost(state, postId);
+  const mark = (fn) => change((s) => { const t = social.findPost(s, postId)?.targets[id]; if (t) { t.triedAt = Date.now(); fn(t, s); } });
+  try {
+    if (kind === 'read') {
+      const want = postLink(post.targets[id].url), read = await withTab(want.url, (tab) => readHere(tab, want));
+      await mark((t) => social.addReading(t, read.stats));
+    } else {
+      const read = await findLink(post, id);
+      await mark((t, s) => { t.tries = (t.tries || 0) + 1; if (read) social.editPosted(s, postId, id, { link: { id, key: read.key, url: read.url }, stats: read.stats }); });
+    }
+  } catch (e) {
+    await mark((t, s) => {
+      if (kind === 'find') t.tries = (t.tries || 0) + 1;
+      if (/human check|sign in/.test(e.message)) s.settings.social.wait[id] = Date.now() + 86400000; // stay away for a day
+      cat.log(s, social.PLATFORMS[id].name, `Post numbers: ${e.message}`, true);
+    });
+  } finally { clearInterval(awake); working = readingPost = false; }
+}
+
+// ---------- The clock ----------
+
+let working = false;
+async function tick({ sales = false, rules = true } = {}) {
+  if (working) return { busy: true };
+  working = true;
+  try {
+    const state = await load(), { settings } = state, now = Date.now();
+    const { lastCheck = 0 } = await chrome.storage.local.get('lastCheck');
+    const { rulesAt = 0 } = await chrome.storage.session.get('rulesAt');
+    const checkDue = sales || (settings.auto && !settings.paused && now - lastCheck >= settings.interval * 60000);
+    const rulesDue = rules && !settings.paused && now - rulesAt >= 5 * 60000;
+    if (!checkDue && !rulesDue && (settings.paused || !cat.nextJob(state))) return {};
+    await closeLeftoverTab();
+    await chrome.storage.session.set({ busy: now, ...(rulesDue && { rulesAt: now }) });
+    if (checkDue) await checkSales(sales);
+    await runJobs(Date.now() + 3 * 60000);
+    if (rulesDue) await runRules();
+  } finally {
+    working = false;
+    await chrome.storage.session.remove('busy');
+  }
+  return {};
+}
+
+// Adds payments that came due to your expenses, and tells you what renews in 10 and in 5 days.
+async function watchSubs() {
+  const s = await load();
+  if (!subs.bookRenewals(s) && !subs.untold(s).length) return; // nothing new, so nothing is saved
+  const list = await change((now) => { subs.bookRenewals(now); return subs.untold(now).map((r) => ({ id: r.sub.id, name: r.sub.name, amount: r.sub.amount, left: r.left })); });
+  if (list.length) await chrome.notifications.create('subs', { type: 'basic', iconUrl: 'icons/128.png', title: list.length === 1 ? `${list[0].name} renews ${subs.inDays(list[0].left)}` : `${list.length} subscriptions renew soon`, message: list.map((r) => `${r.name}: $${r.amount.toFixed(2)} ${subs.inDays(r.left)}`).join('\n'), priority: 1 });
+}
+
+async function startUp() {
+  await chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+  await closeLeftoverTab();
+  // A job cut off by a restart may have half-finished. Removing is safe to repeat; listing is for you to check.
+  await change((s) => {
+    for (const j of s.jobs) if (j.status === 'running') {
+      if (j.type === 'delist') j.status = 'waiting';
+      else Object.assign(j, { status: 'needs you', error: 'The browser closed during this step. Check whether the listing went up.' });
+    }
+  });
+  if (!posting) await change(social.recover);
+  await sweepVideos().catch(() => {});
+  await planPosts();
+  await chrome.alarms.create('tick', { delayInMinutes: 1, periodInMinutes: 1 });
+}
+chrome.runtime.onInstalled.addListener(({ reason }) => { startUp(); if (reason === 'install') openApp(); });
+chrome.runtime.onStartup.addListener(startUp);
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {})); });
+
+async function openApp() {
+  const [tab] = await chrome.tabs.query({ url: `${APP}*` });
+  if (!tab) return chrome.tabs.create({ url: APP });
+  await chrome.tabs.update(tab.id, { active: true });
+  await chrome.windows.update(tab.windowId, { focused: true });
+}
+chrome.action.onClicked.addListener(openApp);
+chrome.notifications.onClicked.addListener((id) => { chrome.notifications.clear(id); openApp(); });
+
+// Learns from pages you open yourself: sold pages, your listings, and a listing you just published.
+const reading = new Set();
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  const mp = tab.url && marketFromUrl(tab.url);
+  if (!mp) return;
+  const { fills = {}, workTab, helpWin } = await chrome.storage.session.get(['fills', 'workTab', 'helpWin']);
+  if (tabId === workTab) return;
+
+  const fill = fills[tabId];
+  const id = fill && fill.mp === mp && listingId(mp, tab.url);
+  if (id && id !== fill.oldId && !/\/edit|\/create|\/new\b/.test(new URL(tab.url).pathname)) {
+    delete fills[tabId];
+    await chrome.storage.session.set({ fills });
+    await change((s) => {
+      cat.markListed(s, fill.itemId, mp, { id, url: listingUrl(mp, id) });
+      if (fill.oldId) cat.addJob(s, 'delist', mp, fill.itemId, Date.now(), { linkId: fill.oldId });
+      for (const j of s.jobs) if (j.itemId === fill.itemId && j.mp === mp && j.type !== 'delist' && j.status === 'needs you') Object.assign(j, { status: 'done', error: '' });
+    });
+    if (tab.windowId === helpWin) { await sleep(2500); await chrome.tabs.remove(tabId).catch(() => {}); await putAway(); await openApp(); return; } // done here, back to TinyHub
+  }
+
+  if (info.status !== 'complete' || reading.has(tabId) || tab.windowId === helpWin) return;
+  const { settings } = await load();
+  const sold = isPage(tab.url, settings.markets[mp].soldUrl), list = isPage(tab.url, settings.markets[mp].listUrl);
+  if (!sold && !list) return;
+  reading.add(tabId);
+  try {
+    const page = await inPage(tabId, extractPage);
+    if (sold) await recordSold(mp, page); else await change((s) => core.learnLinks(s, mp, page.rows));
+  } catch { /* The tab closed or moved on. */ } finally { reading.delete(tabId); }
+});
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const { fills = {} } = await chrome.storage.session.get('fills');
+  if (fills[tabId]) { delete fills[tabId]; await chrome.storage.session.set({ fills }); }
+});
+
+// ---------- Requests from the app page ----------
+
+const EDITS = {
+  importItems: (s, m) => { const r = core.importItems(s, m.items); cat.upgrade(s); return r; },
+  saveItem: (s, m) => cat.saveItem(s, m.item),
+  niftyBringBack: (s) => { s.nifty.skip = []; },
+  duplicateItem: (s, m) => cat.duplicateItem(s, m.id),
+  mergeItems: (s, m) => cat.mergeItems(s, m.keep, m.drop),
+  relistItem: (s, m) => core.relistItem(s, m.id),
+  markSold: (s, m) => {
+    const sale = core.markSold(s, m.id, m.mp);
+    if (!sale) return;
+    cat.saveSaleMoney(s, sale.id, m.money || {});
+    cat.queueDelists(s, [sale]);
+  },
+  markListed: (s, m) => { cat.markListed(s, m.id, m.mp); for (const j of s.jobs) if (j.itemId === m.id && j.mp === m.mp && j.type !== 'delist' && ['waiting', 'needs you', 'failed'].includes(j.status)) { shut(j.tab); Object.assign(j, { status: 'done', error: '', endedAt: Date.now() }); } },
+  markDelisted: (s, m) => cat.markDelisted(s, m.id, m.mp),
+  confirmSale: (s, m) => { core.confirmSale(s, m.saleId, m.itemId); cat.queueDelists(s, s.sales.filter((x) => x.id === m.saleId)); },
+  toggleRemoved: (s, m) => {
+    const sale = s.sales.find((x) => x.id === m.saleId);
+    if (m.on && sale?.itemId) cat.markDelisted(s, sale.itemId, m.mp); else core.toggleRemoved(s, m.saleId, m.mp, false);
+  },
+  finishSale: (s, m) => core.finishSale(s, m.saleId),
+  setShip: (s, m) => { for (const id of m.ids) ship.setShip(s, id, m); },
+  dismissSale: (s, m) => { core.dismissSale(s, m.saleId); for (const j of s.jobs) if (j.saleId === m.saleId && j.status === 'waiting') j.status = 'cancelled'; },
+  saveSaleMoney: (s, m) => cat.saveSaleMoney(s, m.saleId, m.money),
+  bulkEdit: (s, m) => cat.bulkEdit(s, m.ids, m.change),
+  // A listing job that stopped is taken up again rather than doubled, so one that was already pressed is looked for first.
+  addJobs: (s, m) => { for (const id of m.ids) for (const mp of m.markets) {
+    const runAt = m.runAt || Date.now(), old = m.job !== 'delist' && s.jobs.find((j) => j.type === m.job && j.mp === mp && j.itemId === id && ['needs you', 'failed'].includes(j.status));
+    if (old) shut(old.tab);
+    const j = old || cat.addJob(s, m.job, mp, id, runAt);
+    if (j.status !== 'running') Object.assign(j, { status: 'waiting', tries: 0, error: '', runAt, press: !!m.press });
+  } },
+  retryJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j) shut(j.tab); if (j) Object.assign(j, { status: 'waiting', tries: 0, runAt: Date.now(), error: '', ...(m.again && { pressed: false }) }); },
+  cancelJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j && j.status !== 'running') { shut(j.tab); j.status = 'cancelled'; } },
+  addItems: (s, m) => cat.addItems(s, m.items),
+  addPosted: (s, m) => social.addPosted(s, m.posts),
+  socialAuto: (s, m) => { s.settings.social.auto = !!m.on; s.settings.social.wait = {}; },
+  editPosted: (s, m) => social.editPosted(s, m.id, m.target, m.edit),
+  saveGoal: (s, m) => cat.saveGoal(s, m.goal),
+  deleteGoal: (s, m) => cat.deleteGoal(s, m.id),
+  addReview: (s, m) => statements.addReview(s, m.review),
+  setReviewLine: (s, m) => statements.setReviewLine(s, m.id, m.n, m.group),
+  updateBooks: (s, m) => statements.updateBooks(s, m.id, m.answers),
+  undoBooks: (s, m) => statements.undoBooks(s, m.id),
+  addFind: (s, m) => finder.addFind(s, m.find),
+  addToList: (s, m) => finder.addToList(s, m),
+  renameList: (s, m) => finder.renameList(s, m.id, m.name),
+  deleteReview: (s, m) => statements.deleteReview(s, m.id),
+  saveSub: (s, m) => subs.saveSub(s, m.sub),
+  endSub: (s, m) => subs.endSub(s, m.id, m.on),
+  deleteSub: (s, m) => subs.deleteSub(s, m.id),
+  answerFound: (s, m) => subs.answerFound(s, m.list),
+  askAgain: (s) => { s.notSubs = []; },
+  seenReminders: (s, m) => subs.seenReminders(s, m.ids),
+  addExpense: (s, m) => cat.addExpense(s, m.expense),
+  deleteExpense: (s, m) => { cat.deleteExpense(s, m.id); statements.forgetExpense(s, m.id); },
+  saveSettings: (s, m) => { cat.saveSettings(s, m.settings); if (m.settings.ebay) s.settings.ebay = { ...s.settings.ebay, ...m.settings.ebay }; },
+};
+
+const TASKS = {
+  checkNow: async () => { await chrome.storage.session.remove(['niftyWait', 'mailWait']); watch().catch(() => {}); watchMail().catch(() => {}); (async () => { for (let i = 0; readingPost && i < 60; i++) await sleep(2000); await tick({ sales: true, rules: false }); })(); },
+  niftyConnect: async () => {
+    await nifty.connect();
+    await chrome.storage.session.remove('niftyWait');
+    await change((s) => Object.assign(s.nifty, { on: true, since: s.nifty.since || Date.now(), status: 'ok', detail: '' }));
+    return syncNifty();
+  },
+  niftySync: async () => { await chrome.storage.session.remove('photoWait'); return syncNifty(); },
+  niftyDisconnect: async () => { await nifty.disconnect(); await change((s) => Object.assign(s.nifty, { on: false, status: '', detail: '' })); },
+  mailConnect: async () => {
+    await gmail.connect();
+    await chrome.storage.session.remove('mailWait');
+    await change((s) => Object.assign(s.mail, { on: true, since: s.mail.since || Date.now(), status: 'ok', detail: '' }));
+    watchMail().catch(() => {});
+  },
+  mailTry: () => tryPastMails(),
+  mailDisconnect: async () => { await gmail.disconnect(); await change((s) => Object.assign(s.mail, { on: false, status: '', detail: '', since: 0 })); },
+  deleteItems: async (m) => {
+    const { n, photos } = await change((s) => cat.deleteItems(s, m.ids)), { bulk } = await chrome.storage.local.get('bulk');
+    const kept = new Set([...(bulk?.rows || []).flatMap((r) => r.photos), ...finder.listPhotos(await load())]);
+    for (const id of photos) if (!kept.has(id)) await Promise.all([id, ...copiesOf(id)].map(deletePhoto)).catch(() => {}); // and its smaller copies
+    return n;
+  },
+  runNow: async () => { tick({ rules: false }); },
+  brandPhotos: (m) => brandPhotos(m.brand, m.item),
+  soldLike: (m) => soldLike(m),
+  saveLook: (m) => listEdit((s) => value.saveLook(s, m.look)),
+  dropLook: (m) => listEdit((s) => value.dropLook(s, m.id)),
+  editBrand: (m) => listEdit((s) => finder.editBrand(s, m.where, m.id, m.edit)),
+  dropBrand: (m) => listEdit((s) => finder.dropBrand(s, m.id, m.brand)),
+  dropList: (m) => listEdit((s) => finder.dropList(s, m.id)),
+  openFilled: (m) => openFilled(m.id, m.mp, m.relist),
+  finishJob: (m) => finishJob(m.id),
+  showPost: async (m) => {
+    const { tab } = social.findPost(await load(), m.id)?.targets[m.target] || {};
+    if (!await ours(tab)) throw new Error('That page is closed. Press Try again to fill it once more.');
+    await bringUp(tab);
+  },
+  siteCategories: (m) => nifty.categories(m.mp, m.q),
+  siteFields: (m) => nifty.categoryFields(m.mp, m.id),
+  savePost: async (m) => {
+    const { id, old } = await change((s) => {
+      const before = m.post.id ? social.mediaOf(social.findPost(s, m.post.id)) : [];
+      return { id: social.savePost(s, m.post), old: before };
+    });
+    await forgetMedia(old);
+    await planPosts();
+    return id;
+  },
+  retryPost: (m) => editTarget(m.id, (s) => social.retryTarget(s, m.id, m.target)),
+  readPost: (m) => readPost(m.url, m.video),
+  // Copies the video or photos of a post that is already here, from its own page.
+  fetchVideo: async (m) => {
+    const { url } = social.findPost(await load(), m.id)?.targets[m.target] || {};
+    if (!url) throw new Error('This post has no link yet.');
+    const got = await readPost(url, true);
+    if (got.videoWhy) throw new Error(got.videoWhy);
+    const old = await change((s) => { const p = social.findPost(s, m.id), was = social.mediaOf(p); if (p) Object.assign(p, { videoId: got.videoId || '', video: got.video || null, photos: got.photos || [], sound: got.audio || null, gone: false, keptAt: Date.now() }); return was; });
+    await forgetMedia(old); await tidyVideos();
+    return { videoId: got.videoId, photos: got.photos?.length || 0, sound: got.sound };
+  },
+  updatePost: async (m) => {
+    const { url } = social.findPost(await load(), m.id)?.targets[m.target] || {};
+    if (!url) throw new Error('This post has no link yet.');
+    const { stats } = await readPost(url);
+    await change((s) => social.editPosted(s, m.id, m.target, { stats }));
+  },
+  settlePost: (m) => editTarget(m.id, (s) => { const x = social.findPost(s, m.id)?.targets[m.target]; if (x?.status !== 'needs you') return; shut(x.tab); social.setTarget(s, m.id, m.target, { status: m.posted ? 'posted' : 'skipped', error: '' }); }),
+  deletePost: async (m) => {
+    const media = await change((s) => {
+      const p = social.findPost(s, m.id);
+      if (p && Object.values(p.targets).some((t) => t.status === 'running')) throw new Error('This is being posted right now. Try again in a moment.');
+      s.posts = s.posts.filter((x) => x !== p);
+      return social.mediaOf(p);
+    });
+    await forgetMedia(media);
+    await planPosts();
+  },
+  ebayConnect: async () => { await ebay.connect(); },
+  ebayDisconnect: () => ebay.disconnect(),
+  ebayAccount: () => ebay.account(),
+  ebayLocation: (m) => ebay.addLocation(m.zip),
+  ebayCategories: (m) => ebay.suggestCategories(m.q),
+  ebayAspects: (m) => ebay.requiredAspects(m.id),
+  ebayImport: async () => {
+    const list = await ebay.activeListings();
+    return change((s) => {
+      const byLink = new Map(s.items.filter((i) => i.links.ebay).map((i) => [i.links.ebay.id, i]));
+      const fresh = list.filter((l) => !byLink.has(l.id));
+      const r = core.importItems(s, fresh.map((l) => ({ sku: l.sku, title: l.title, qty: l.qty, markets: ['ebay'], links: { ebay: { id: l.id, url: listingUrl('ebay', l.id) } } })));
+      cat.upgrade(s);
+      for (const l of list) { const i = s.items.find((x) => x.links.ebay?.id === l.id); if (i && i.d.price == null) i.d.price = l.price; }
+      return { ...r, known: byLink.size };
+    });
+  },
+};
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(APP)) return;
+  const run = Object.hasOwn(TASKS, msg.type) ? TASKS[msg.type](msg)
+    : Object.hasOwn(EDITS, msg.type) ? change((s) => EDITS[msg.type](s, msg)) : Promise.reject(new Error('Unknown request.'));
+  run.then((data) => reply({ ok: true, data }), (e) => reply({ ok: false, error: e.message }));
+  return true;
+});

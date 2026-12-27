@@ -13,7 +13,7 @@ import { socialPage } from './social.js';
 import { bulkPage, bulkPhotos } from './bulk.js';
 import { subsPage } from './subs.js';
 import { finderPage } from './finder.js';
-import { valuePage } from './value.js';
+import { valuePage, pricer } from './value.js';
 import { STEPS, CARRIERS, toShip, onTheWay, trackUrl } from './lib/shipping.js';
 import { listPhotos, estimate, COUNTS } from './lib/finder.js';
 import { cleanUrl, keysFor, makeCode, newKey } from './lib/cloud.js';
@@ -671,6 +671,7 @@ function editor(item, start) {
       const list = await send('ebayCategories', { q: title.value });
       cats.replaceChildren(...list.map((c) => button(c.name, () => { form.elements.ebayCategory.value = c.id; cats.replaceChildren(el('span', { class: 'muted' }, c.name)); loadAspects(c.id); sites.refresh(); }, 'chip')));
     })), cats, specifics);
+  const prices = pricer({ toast, about: () => ({ ...draft().d, title: title.value }), use: (n) => { form.elements.price.value = n; sites.refresh(); } });
   const slot = el('div', {}), when = el('input', { type: 'datetime-local', 'aria-label': 'Date and time' });
   const later = el('div', { class: 'row', hidden: true, style: 'margin-top:14px' }, when, slow('Schedule it', 'Saving…', async () => {
     const at = new Date(when.value).getTime();
@@ -685,7 +686,7 @@ function editor(item, start) {
       slow('Write with AI', 'Writing…', async () => {
         const r = await writeListing({ ai: chosenAi(await secrets.get()), style: state.settings.writing, images: await Promise.all(photos.slice(0, state.settings.writing.photos).map((p) => toBase64(p))), hints: form.elements.hints.value });
         for (const k of ['title', 'description', 'brand', 'size', 'color', 'category', 'condition']) if (r[k]) form.elements[k].value = r[k];
-        aspects = { ...aspects, ...r.aspects }; drawAspects(); title.oninput(); sites.refresh();
+        aspects = { ...aspects, ...r.aspects }; drawAspects(); title.oninput(); sites.refresh(); prices.show(r.worth);
         unsure.replaceChildren(toCheck(r.unsure) || el('p', { class: 'muted' }, 'Read it through before you list.'));
       })), unsure,
     el('h2', {}, 'Details'),
@@ -693,7 +694,7 @@ function editor(item, start) {
       field('Brand', input('brand', d.brand)), field('Size', input('size', d.size)), field('Color', input('color', d.color)), field('Condition', select('condition', cat.CONDITIONS.map((c) => [c, c]), d.condition)),
       field('Category', input('category', d.category)), field('Weight (oz)', price('weightOz', d.weightOz)), field('SKU', input('sku', item?.sku)), field('Quantity', input('qty', item?.qty || 1, { type: 'number', min: 1, disabled: item?.status === 'sold' })),
       field('Labels', input('labels', (d.labels || []).join(', ')), 'Separate with commas'), el('div', { class: 'wide' }, field('Private notes', input('notes', d.notes)))),
-    el('h2', {}, 'Price'), el('div', { class: 'grid' }, field('Price', price('price', d.price)), field('What you paid', price('cost', d.cost))),
+    el('h2', {}, 'Price'), el('div', { class: 'grid' }, field('Price', price('price', d.price)), field('What you paid', price('cost', d.cost))), item?.status !== 'sold' && prices.node,
     el('h2', {}, 'Marketplaces'), el('p', { class: 'muted' }, 'Tick where this should go. Each one opens with everything that site asks for, already filled from the details above.'), slot, item?.status !== 'sold' && !PHONE && pressCheck(), later,
     el('div', { class: 'foot' }, item?.status !== 'sold' && !PHONE && [slow('Post now', 'Saving…', () => post(Date.now()), 'primary'), button('Schedule', () => { later.hidden = !later.hidden; if (!later.hidden) when.focus(); })], el('button', { class: item?.status === 'sold' || PHONE ? 'primary' : '' }, 'Save'), button('Cancel', closeModal), item && button('Copy item', async () => { const id = await act('duplicateItem', { id: item.id }, 'Copied.'); await refresh(); editor(cat.findItem(state, id)); }),
       item && button('Delete', () => deleteDialog([item.id]), 'danger push')));
@@ -716,6 +717,7 @@ function editor(item, start) {
     actions: (mp, st) => item?.status === 'active' && [st === 'listed' ? button('I removed it', () => again('markDelisted', mp)) : button('I listed it', () => again('markListed', mp)),
       !PHONE && st === 'listed' && mp !== 'ebay' && button('Relist', async () => { if (await save()) act('openFilled', { id: item.id, mp, relist: true }); })] });
   slot.replaceWith(sites.node);
+  if (start?.worth) prices.show(start.worth, start.value);
   form.addEventListener('input', () => sites.refresh()); form.addEventListener('change', () => sites.refresh());
   async function save() {
     if (!form.reportValidity()) return false;

@@ -11,6 +11,32 @@ const dollars = (n) => usd(n).replace(/\.00$/, ''), range = (a, b) => (a === b ?
 const PHONE = !!globalThis.PHONE, thumbs = (list) => (PHONE ? el('div', {}, list) : list); // on a phone they scroll beside the big photo
 const START = () => ({ id: '', photos: [], hint: '', r: null, value: null, sold: [] });
 
+/** Suggested price, low and high for a listing form. now: what is known so far, { worth, value }. about(): the item as typed. use(n): puts a price in the form. */
+export function pricer({ about, use, toast, now = {}, keep = () => {} }) {
+  const node = el('div', { class: 'pricer' });
+  const run = (label, during, fn) => button(label, async (e) => { e.target.disabled = true; e.target.textContent = during; try { await fn(); keep(); } catch (x) { toast(x.message, true); } draw(); });
+  const estimate = async () => {
+    const worth = await v.priceIdea({ ai: chosenAi(await secrets.get()), item: about() }), value = v.valueOf(worth, []);
+    if (!value) throw new Error('The AI could not price this one. Add more details and try again.');
+    Object.assign(now, { worth, value });
+  };
+  const sold = async () => {
+    const x = v.valueOf(now.worth, await send('soldLike', { searches: [now.worth.search, now.worth.wider], brand: about().brand || '' }));
+    if (x?.from === 'sold') now.value = x; else toast('Too few sold listings matched, so this is still the AI’s estimate.');
+  };
+  const tile = (label, n, best) => el('div', { class: best ? 'best' : '' }, el('span', { class: 'muted' }, label), el('b', {}, dollars(n)), el('button', { type: 'button', 'aria-label': `Use ${dollars(n)} as the price`, onclick: () => use(n) }, 'Use'));
+  function draw() {
+    const x = now.value;
+    node.replaceChildren(...[
+      x && el('div', { class: 'vworth' }, tile('Suggested price', x.list, true), tile('Low, for a quick sale', x.low), tile('High', x.high)),
+      x && el('p', { class: 'muted' }, x.from === 'sold' ? `From ${x.n} sold Poshmark listings like it. An accepted offer can be lower than the price shown there.` : 'The AI’s own estimate, not real sales. Check sold listings before you rely on it.'),
+      el('div', { class: 'row flinks' }, run(x ? 'Suggest again' : 'Suggest a price', 'Pricing…', estimate), x && !PHONE && run('Check sold prices', 'Reading sold listings…', sold),
+        x && v.valueLinks({ search: now.worth.search, name: about().title || '' }).slice(0, 2).map(([l, u]) => link(l, u)))].filter(Boolean));
+  }
+  draw();
+  return { node, show(worth, value) { Object.assign(now, { worth, value: value || v.valueOf(worth, []) }); draw(); } };
+}
+
 export function valuePage({ act, toast, modal, closeModal, getState, redraw, openSetting, addItem }) {
   let now = START(), big = 0, busy = '', changedPhotos = false;
   const kept = () => new Set(getState().looks.flatMap((x) => x.photos));
@@ -50,7 +76,7 @@ export function valuePage({ act, toast, modal, closeModal, getState, redraw, ope
     if (id) { now = START(); big = 0; redraw(); }
   }
   function toItem(look) {
-    addItem({ ...v.asItem(look), saved: async () => { if (look.id) await act('usedLook', { id: look.id }); if (now === look || now.id === look.id) { now = START(); big = 0; redraw(); } } });
+    addItem({ ...v.asItem(look), worth: look.r, value: look.value, saved: async () => { if (look.id) await act('usedLook', { id: look.id }); if (now === look || now.id === look.id) { now = START(); big = 0; redraw(); } } });
   }
   function review() {
     const r = now.r, text = (k, label, max, hint) => field(label, el('input', { name: k, value: r[k], maxLength: max }), hint);

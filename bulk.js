@@ -3,6 +3,8 @@ import { MARKETS, MARKET_IDS } from './lib/markets.js';
 import * as cat from './lib/catalog.js';
 import { addFile, toBase64 } from './lib/photos.js';
 import { AIS, chosenAi, writeListing } from './lib/ai.js';
+import { valueOf } from './lib/value.js';
+import { pricer } from './value.js';
 import { secrets } from './lib/ebay.js';
 import { send, el, button, field, select, check, icon, photo, toCheck } from './lib/ui.js';
 
@@ -154,8 +156,8 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
     r.error = ''; r.writing = true; redo(r);
     try {
       const images = await Promise.all(r.photos.slice(0, w.photos).map((id) => toBase64(id)));
-      const out = await writeListing({ use: 'bulk', ai, images, style: w, hints: [r.note, r.condition && `Condition: ${r.condition}`].filter(Boolean).join('. ') });
-      r.out = { ...out, condition: r.condition || out.condition, description: withFooter(out.description) };
+      const { worth, ...out } = await writeListing({ use: 'bulk', ai, images, style: w, hints: [r.note, r.condition && `Condition: ${r.condition}`].filter(Boolean).join('. ') });
+      r.out = { ...out, condition: r.condition || out.condition, description: withFooter(out.description) }; r.est = { worth, value: valueOf(worth, []) };
     } catch (e) { r.error = e.message; } finally { delete r.writing; keep(); redo(r); }
   }
   async function writeAll() {
@@ -173,6 +175,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
 
   function listing(r) {
     const o = r.out, count = el('small', {}), tally = () => { count.textContent = `${o.title.length} of 80 characters`; };
+    const cost = input(r, 'price', money), prices = o && pricer({ toast, keep, now: r.est ||= {}, about: () => o, use: (n) => { r.price = cost.value = String(n); keep(); } });
     let title;
     if (o) { title = el('input', { value: o.title, maxLength: 140, oninput: () => { o.title = title.value; tally(); keep(); } }); tally(); }
     return el('div', { class: 'panel blist' }, el('div', { class: 'row' }, el('h3', { class: 'grow' }, `Item ${numberOf(r)}`),
@@ -181,7 +184,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
     strip(r), r.error && el('p', { class: 'error' }, r.error),
     o && [toCheck(o.unsure),
       el('div', { class: 'grid' }, el('div', { class: 'wide' }, field('Title', title), count), el('div', { class: 'wide' }, field('Description', el('textarea', { value: o.description, oninput: (e) => { o.description = e.target.value; keep(); } }))),
-        field('Price', input(r, 'price', money)), field('Brand', input(o, 'brand')), field('Size', input(o, 'size')), field('Color', input(o, 'color')), field('Category', input(o, 'category')), field('Condition', conditions(o)))]);
+        field('Price', cost), field('Brand', input(o, 'brand')), field('Size', input(o, 'size')), field('Color', input(o, 'color')), field('Category', input(o, 'category')), field('Condition', conditions(o))), prices.node]);
   }
   const redo = (r) => { const old = cards.get(r.id); if (!old?.isConnected) return; const now = listing(r); cards.set(r.id, now); old.replaceWith(now); };
 

@@ -50,7 +50,7 @@ export function phonePages({ icons, toast, modal, closeModal, getState, redraw, 
   async function addPhotos(files) { const to = g; for (const f of files) try { to.photos.push(await addFile(f)); } catch (e) { toast(e.message, true); } redraw(); }
   const open = (from, r = {}) => {
     const got = Object.fromEntries(['description', 'brand', 'size', 'color', 'category', 'condition'].filter((k) => r[k]).map((k) => [k, r[k]]));
-    addItem({ title: r.title || from.title, unsure: r.unsure, d: { ...from.d, ...got, photos: from.photos, aspects: { ...from.d.aspects, ...r.aspects } }, saved: async () => { await from.saved?.(); if (g === from) g = FRESH(); redraw(); } });
+    addItem({ title: r.title || from.title, unsure: r.unsure, worth: r.worth || from.worth, value: r.worth ? null : from.value, d: { ...from.d, ...got, photos: from.photos, aspects: { ...from.d.aspects, ...r.aspects } }, saved: async () => { await from.saved?.(); if (g === from) g = FRESH(); redraw(); } });
   };
   async function generate() {
     if (busy) return;
@@ -68,12 +68,12 @@ export function phonePages({ icons, toast, modal, closeModal, getState, redraw, 
       el('section', { class: 'panel gen' },
         el('div', { class: 'genhead' }, el('button', { type: 'button', class: 'thumb', disabled: busy, 'aria-label': 'Add photos', onclick: () => pick.click() }, n ? photo(g.photos[0], '', true) : icon(I.cam)), el('div', {}, el('b', {}, g.title || (n ? 'Your item' : 'Add photos of your item')), el('span', { class: 'muted' }, n ? `${n} photo${n === 1 ? '' : 's'}` : 'Front, back, tags and any flaws')), pick),
         n > 1 && el('div', { class: 'bstrip' }, g.photos.slice(1).map((id) => photo(id))),
-        el('ul', { class: 'ticks' }, ['Title buyers search for', 'Detailed description', 'Brand, size, color and category', 'Condition notes', 'One listing for all your marketplaces'].map((t) => el('li', {}, icon(I.tick), t)))),
+        el('ul', { class: 'ticks' }, ['Title buyers search for', 'Detailed description', 'Brand, size, color and category', 'Condition notes', 'Suggested price, with a low and high', 'One listing for all your marketplaces'].map((t) => el('li', {}, icon(I.tick), t)))),
       el('div', { class: 'mkts', 'aria-label': 'Marketplaces' }, MARKET_IDS.map((id) => el('span', {}, MARKETS[id].name))),
       field('Anything the photos don’t show (optional)', el('input', { value: g.hint, maxLength: 300, placeholder: 'Flaws or measurements', oninput: (e) => { g.hint = e.target.value; } })),
       n ? el('button', { type: 'button', class: 'primary ico wideb', disabled: busy, onclick: generate }, icon(I.spark), busy ? 'Writing…' : 'Generate Listing') : el('button', { type: 'button', class: 'primary ico wideb', onclick: () => pick.click() }, icon(I.cam), 'Add photos'),
       n > 0 && !busy && el('div', { class: 'row even' }, button('Add more photos', () => pick.click()), button('Fill it in myself', () => open(g))),
       el('p', { class: 'muted' }, 'It’s saved as an item on your phone and PC. Post it from TinyHub on your PC.')];
   }
-  return { nav, start, back, write, startWrite: (from) => { if (busy) return toast('A listing is still being written.', true); g = { ...FRESH(), title: from.title, d: from.d, photos: [...(from.d.photos || [])], saved: from.saved }; go('write'); } };
+  return { nav, start, back, write, startWrite: (from) => { if (busy) return toast('A listing is still being written.', true); g = { ...FRESH(), title: from.title, d: from.d, worth: from.worth, value: from.value, photos: [...(from.d.photos || [])], saved: from.saved }; go('write'); } };
 }

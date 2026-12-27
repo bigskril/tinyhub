@@ -12,7 +12,7 @@ const art = () => document.importNode(new DOMParser().parseFromString(RACK, 'ima
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const act2 = (d, label, onclick, cls) => el('button', { type: 'button', class: `ico ${cls || ''}`, onclick }, icon(d), label);
 
-export function finderPage({ act, toast, modal, closeModal, slow, getState, setGuard, go, redraw, openSetting }) {
+export function finderPage({ act, toast, modal, closeModal, slow, getState, setGuard, show, redraw, openSetting }) {
   const form = structuredClone(f.START);
   let open = '', page = 0, size = 10, running = null, said = '', list = '', noteGuard = null, filling = '', began = 0;
   // A new search shows up once its pictures and tags are in, all at once.
@@ -93,7 +93,7 @@ export function finderPage({ act, toast, modal, closeModal, slow, getState, setG
     const top = [...x.rows.reduce((m, r) => m.set(r.category || 'Other', (m.get(r.category || 'Other') || 0) + 1), new Map())].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k);
     const line = (l, v) => el('div', {}, el('span', { class: 'muted' }, l), el('b', {}, v));
     return [
-      el('div', { class: 'row fhead' }, el('h2', { class: 'grow' }, `Top ${plural(x.rows.length, 'brand')} to source`), all.length > 1 && past, filling === x.id ? el('span', { class: 'muted', role: 'status' }, `Getting pictures and tags… ${x.rows.filter((b) => !bare(b)).length} of ${x.rows.length}`) : !filling && !running && x.rows.some(bare) && button('Get pictures and tags', () => fill(x.id)), act2(D.save, 'Save list', () => saveDialog(x.rows, x.options.q || 'Brands to source')), act2(D.file, 'Export CSV', () => csv(x.rows)), act2(D.book, 'Saved lists', () => go('lists'))),
+      el('div', { class: 'row fhead' }, el('h2', { class: 'grow' }, `Top ${plural(x.rows.length, 'brand')} to source`), all.length > 1 && past, filling === x.id ? el('span', { class: 'muted', role: 'status' }, `Getting pictures and tags… ${x.rows.filter((b) => !bare(b)).length} of ${x.rows.length}`) : !filling && !running && x.rows.some(bare) && button('Get pictures and tags', () => fill(x.id)), act2(D.save, 'Save list', () => saveDialog(x.rows, x.options.q || 'Brands to source')), act2(D.file, 'Export CSV', () => csv(x.rows)), act2(D.book, 'Saved lists', () => show('lists'))),
       el('div', { class: 'panel fsum' }, el('p', {}, x.summary), el('div', { class: 'facts' }, line('Pages found', String(x.read)), line('Web searches', String(x.searches)), line('Top categories', top.join(', ')), line('Timeframe', f.SPANS[o.days]))),
       el('div', { class: 'tablewrap finds' }, el('table', {}, el('thead', {}, el('tr', {}, ['#', 'Brand', 'High-demand products', 'Colors', 'For', 'Sizes to look for', 'Trend', ''].map((h) => el('th', {}, h || el('span', { class: 'hush' }, 'Save'))))),
         el('tbody', {}, x.rows.slice(page * size, (page + 1) * size).map((b, n) => el('tr', { onclick: (e) => { if (!e.target.closest('button, a')) brandDialog({ find: x.id }, b.id); } },
@@ -234,7 +234,7 @@ export function finderPage({ act, toast, modal, closeModal, slow, getState, setG
     if (which) { which.setAttribute('aria-label', 'Which list'); which.onchange = () => { list = which.value; redraw(); }; }
     return [
       el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Sourcing Lists'), el('p', { class: 'muted' }, 'Brands to keep an eye out for, with pictures of the item and its tag')), button('New list', () => nameDialog()), l && act2(D.plus, 'Add a brand', () => editDialog({ list: l.id }), 'primary')),
-      !l && el('div', { class: 'panel empty' }, el('p', {}, 'No lists yet. Save one from Inventory Finder, or start your own.'), el('div', { class: 'row', style: 'justify-content:center' }, button('Open Inventory Finder', () => go('finder'), 'primary'), button('Start my own', () => nameDialog()))),
+      !l && el('div', { class: 'panel empty' }, el('p', {}, 'No lists yet. Save one from Trending Brands, or start your own.'), el('div', { class: 'row', style: 'justify-content:center' }, button('Open Trending Brands', () => show('brands'), 'primary'), button('Start my own', () => nameDialog()))),
       l && el('div', { class: 'row fhead' }, which || el('h2', { class: 'grow' }, l.name), which && el('span', { class: 'grow' }), button('Print or save as PDF', () => print()), act2(D.file, 'Export CSV', () => csv(l.rows)), button('Rename', () => nameDialog(l), 'plain'), button('Delete', () => { if (confirm(`Delete “${l.name}” and its pictures?`)) act('dropList', { id: l.id }, 'List deleted.'); }, 'danger')),
       l && el('h2', { class: 'onpaper' }, l.name),
       l && (l.rows.length ? el('div', { class: 'cards fcards' }, l.rows.map(card(l))) : el('div', { class: 'panel empty' }, 'This list is empty. Choose Add a brand.')),

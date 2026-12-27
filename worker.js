@@ -1065,6 +1065,8 @@ const TASKS = {
   brandPhotos: (m) => brandPhotos(m.brand, m.item),
   soldLike: (m) => soldLike(m),
   saveLook: (m) => listEdit((s) => value.saveLook(s, m.look)),
+  noteLook: (m) => listEdit((s) => value.noteLook(s, m.look)),
+  usedLook: (m) => listEdit((s) => value.usedLook(s, m.id)),
   dropLook: (m) => listEdit((s) => value.dropLook(s, m.id)),
   editBrand: (m) => listEdit((s) => finder.editBrand(s, m.where, m.id, m.edit)),
   dropBrand: (m) => listEdit((s) => finder.dropBrand(s, m.id, m.brand)),

@@ -36,14 +36,13 @@ export function phonePages({ icons, toast, modal, closeModal, getState, redraw, 
   }
   const BAR = [['home', 'Home'], ['inventory', 'Inventory'], [], ['sales', 'Sales'], ['finder', 'Finder']];
   function nav(tab, counts, ping) {
-    const at = tab === 'lists' ? 'finder' : tab;
     $('tabs').replaceChildren(...BAR.map(([id, label]) => (!id ? el('button', { type: 'button', class: 'add', 'aria-label': 'Add or identify an item', onclick: add }, icon(I.plus))
-      : el('button', { type: 'button', 'aria-current': at === id ? 'page' : null, onclick: () => (id === 'finder' ? openFinder('start') : go(id)) }, icon(icons[id]), label, id === 'sales' && (ping ? el('span', { class: 'ping' }, el('span', { class: 'hush' }, 'New sale')) : counts.sales > 0 && el('span', { class: 'count' }, String(counts.sales)))))));
+      : el('button', { type: 'button', 'aria-current': tab === id ? 'page' : null, onclick: () => (id === 'finder' ? openFinder('start') : go(id)) }, icon(icons[id]), label, id === 'sales' && (ping ? el('span', { class: 'ping' }, el('span', { class: 'hush' }, 'New sale')) : counts.sales > 0 && el('span', { class: 'count' }, String(counts.sales)))))));
   }
 
   const start = () => [lead(icons.finder, 'Inventory Finder', 'Find in-demand brands and items to look for while thrifting.'), feats([
     [I.cam, 'Identify & Value', 'Snap a find to see what it’s worth', () => openFinder('value')], [I.flame, 'Trending Brands', 'Brands that resell well, and how to spot them', () => openFinder('brands')],
-    [I.list, 'Thrift List', 'Brands, colors, sizes and styles to source', () => go('lists')], [I.trend, 'My Sales Insights', 'What has sold best for you, and where', () => go('insights')]])];
+    [I.list, 'Sourcing Lists', 'Your saved brands to look for while thrifting', () => openFinder('lists')], [I.trend, 'My Sales Insights', 'What has sold best for you, and where', () => go('insights')]])];
   const back = () => el('button', { type: 'button', class: 'plain back', onclick: () => openFinder('start') }, icon('m15 6-6 6 6 6'), 'Inventory Finder');
 
   // ---------- Generate Listing ----------

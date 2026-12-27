@@ -43,13 +43,14 @@ export function valuePage({ act, toast, modal, closeModal, getState, redraw, ope
     if (!PHONE) try { look.sold = await send('soldLike', { searches: [search, wider], brand }); } catch (e) { look.sold = []; why = e.message; }
     look.value = v.valueOf(look.r, look.sold);
     if (why) toast(`Sold listings could not be read: ${why}`, true);
+    try { const id = await send('noteLook', { look }); if (id !== look.id) Object.assign(look, { id, recent: true }); } catch (e) { toast(`This lookup is not in your history: ${e.message}`, true); }
   }
   async function later() {
-    const id = await act('saveLook', { look: now }, now.id ? 'Saved.' : 'Saved for later.');
+    const id = await act('saveLook', { look: now }, now.id && !now.recent ? 'Saved.' : 'Saved for later.');
     if (id) { now = START(); big = 0; redraw(); }
   }
   function toItem(look) {
-    addItem({ ...v.asItem(look), saved: async () => { if (look.id) await act('dropLook', { id: look.id }); if (now === look || now.id === look.id) { now = START(); big = 0; redraw(); } } });
+    addItem({ ...v.asItem(look), saved: async () => { if (look.id) await act('usedLook', { id: look.id }); if (now === look || now.id === look.id) { now = START(); big = 0; redraw(); } } });
   }
   function review() {
     const r = now.r, text = (k, label, max, hint) => field(label, el('input', { name: k, value: r[k], maxLength: max }), hint);
@@ -71,19 +72,21 @@ export function valuePage({ act, toast, modal, closeModal, getState, redraw, ope
     const n = now.photos.length; big = Math.min(big, Math.max(0, n - 1));
     const pick = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: () => add(pick.files) });
     const shoot = el('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: () => add(shoot.files) });
-    const chooser = el('div', { class: 'row vadd' }, el('button', { type: 'button', class: 'ico', disabled: !!busy, onclick: () => pick.click() }, icon(PLUS), 'Add photos'),
-      matchMedia('(pointer: coarse)').matches && el('button', { type: 'button', class: 'ico', disabled: !!busy, onclick: () => shoot.click() }, icon(CAM), 'Take photo'), pick, shoot);
+    const touch = matchMedia('(pointer: coarse)').matches, then = (input) => () => { closeModal(); input.click(); };
+    const ask = () => (touch ? modal('Add photos', el('div', { class: 'row even' }, button('Take photo', then(shoot), 'primary'), button('Choose photos', then(pick)))) : pick.click());
+    const chooser = n > 0 && el('div', { class: 'row vadd' }, el('button', { type: 'button', class: 'ico', disabled: !!busy, onclick: () => pick.click() }, icon(PLUS), 'Add photos'),
+      touch && el('button', { type: 'button', class: 'ico', disabled: !!busy, onclick: () => shoot.click() }, icon(CAM), 'Take photo'));
     const over = (on) => (e) => { e.preventDefault(); e.currentTarget.classList.toggle('over', on); };
-    const box = { ondragover: over(true), ondragleave: over(false), ondrop: (e) => { e.preventDefault(); if (!busy) add(e.dataTransfer.files); } };
+    const box = { type: 'button', disabled: !!busy, onclick: ask, ondragover: over(true), ondragleave: over(false), ondrop: (e) => { e.preventDefault(); if (!busy) add(e.dataTransfer.files); } };
     const hint = el('input', { value: now.hint, maxLength: 300, placeholder: 'Anything you know, like “neck tag says Talon zip”', oninput: (e) => { now.hint = e.target.value; } });
-    const shots = [n ? el('div', { class: 'vbig', ...box }, photo(now.photos[big], `Photo ${big + 1}`, true)) : el('div', { class: 'drop vbig', ...box }, icon(CAM), el('p', {}, 'Front, back, tags and any flaws work best')),
+    const shots = [n ? el('button', { class: 'vbig', 'aria-label': 'Add more photos', title: 'Add more photos', ...box }, photo(now.photos[big], '', true)) : el('button', { class: 'drop vbig', ...box }, icon(CAM), el('b', {}, touch ? 'Tap to take or add photos' : 'Click to add photos, or drop them here'), el('span', {}, 'Front, back, tags and any flaws work best')),
       n > 0 && el('div', { class: 'vthumbs' }, thumbs(now.photos.map((id, i) => el('span', { class: i === big ? 'on' : '' }, el('button', { type: 'button', 'aria-label': `Show photo ${i + 1}`, 'aria-pressed': String(i === big), onclick: () => { big = i; redraw(); } }, photo(id)),
         !busy && el('button', { type: 'button', class: 'off', 'aria-label': `Remove photo ${i + 1}`, title: 'Remove', onclick: () => { now.photos = now.photos.filter((p) => p !== id); changedPhotos = true; forget([id]); redraw(); } }, icon(X))))))];
-    const rest = [chooser, el('p', { class: 'muted' }, `Up to ${v.MOST} photos, JPG or PNG. The AI looks at the first ${v.SENT}.`),
+    const rest = [chooser, pick, shoot, el('p', { class: 'muted' }, `Up to ${v.MOST} photos, JPG or PNG. The AI looks at the first ${v.SENT}.`),
       field('Hint for the AI (optional)', hint),
       el('button', { type: 'button', class: 'primary vgo', disabled: !n || !!busy, onclick: () => identify(false) }, busy ? 'Working…' : now.r ? 'Identify again' : 'Identify and value'),
       busy && el('p', { class: 'fsaid', id: 'vsaid', role: 'status' }, busy),
-      n > 0 && !busy && button('Start over', () => { const old = now.id ? [] : now.photos; now = START(); big = 0; forget(old); redraw(); }, 'plain')];
+      n > 0 && !busy && button('Start over', () => { const old = now.photos; now = START(); big = 0; forget(old); redraw(); }, 'plain')];
     return PHONE ? [el('div', { class: `vshots${n ? ' many' : ''}` }, shots), el('div', { class: 'vleft' }, rest)] : [el('div', { class: 'vleft' }, shots, rest)];
   }
   const line = (l, x) => x && el('div', {}, el('span', { class: 'muted' }, l), el('b', {}, x));
@@ -107,13 +110,15 @@ export function valuePage({ act, toast, modal, closeModal, getState, redraw, ope
   const soldPanel = () => el('section', { class: 'panel' }, el('h2', {}, 'Sold listings like it'),
     now.sold.length ? el('div', { class: 'vsold' }, now.sold.slice(0, 6).map((c) => el('a', { href: c.url, target: '_blank', rel: 'noopener' }, el('span', { class: 'shot' }, c.img && remote(c)), el('span', { class: 'vt' }, c.title), el('span', { class: 'row' }, el('b', {}, c.price), el('span', { class: 'chip sold' }, 'Sold'))))) : el('p', { class: 'muted' }, PHONE ? 'Your PC can read these for you. On your phone, use the links.' : 'None were found that clearly match.'),
     el('div', { class: 'row flinks' }, el('span', { class: 'muted' }, 'Look for yourself:'), v.valueLinks(now.r).map(([l, u]) => link(l, u))));
-  const savedCard = (x) => el('div', { class: 'card vcard' }, el('button', { type: 'button', class: 'thumb', 'aria-label': `Open ${x.r.name}`, onclick: () => { if (busy) return; now = structuredClone(x); big = 0; changedPhotos = false; redraw(); scrollTo(0, 0); } }, x.photos[0] ? photo(x.photos[0], '', true) : icon(CAM)),
-    el('div', { class: 'about' }, el('b', {}, x.r.name), el('span', { class: 'price' }, x.value ? range(x.value.low, x.value.high) : 'No price yet'), el('span', { class: 'muted' }, `${x.r.confidence}% sure · saved ${ago(x.at)}`),
+  const openLook = (x) => { if (busy) return; now = structuredClone(x); big = 0; changedPhotos = false; redraw(); scrollTo(0, 0); };
+  const recentRow = (x) => el('button', { type: 'button', class: 'recent', onclick: () => openLook(x) }, el('span', { class: 'shot' }, x.photos[0] ? photo(x.photos[0]) : icon(CAM)), el('span', { class: 'about' }, el('b', {}, x.r.name), el('span', { class: 'muted' }, `${x.value ? range(x.value.low, x.value.high) : 'No price yet'} · ${ago(x.at)}`)));
+  const savedCard = (x) => el('div', { class: 'card vcard' }, el('button', { type: 'button', class: 'thumb', 'aria-label': `Open ${x.r.name}`, onclick: () => openLook(x) }, x.photos[0] ? photo(x.photos[0], '', true) : icon(CAM)),
+    el('div', { class: 'about' }, el('b', {}, x.r.name), el('span', { class: 'price' }, x.value ? range(x.value.low, x.value.high) : 'No price yet'), el('span', { class: 'muted' }, `${x.r.confidence}% sure · looked up ${ago(x.at)}`),
       el('div', { class: 'row' }, button(PHONE ? 'Create listing' : 'Add to inventory', () => toItem(x), 'primary'), button('Delete', async () => { if (confirm(`Delete “${x.r.name}” and its photos?`) && await act('dropLook', { id: x.id }, 'Deleted.') && now.id === x.id) now = START(); redraw(); }, 'plain'))));
 
   function view() {
-    const saved = getState().looks, [shots, rest] = photosPanel();
-    const main = el('button', { type: 'button', class: 'primary', disabled: !!busy, onclick: () => toItem(now) }, PHONE ? 'Create listing' : 'Add to inventory now'), keep = el('button', { type: 'button', disabled: !!busy, onclick: later }, now.id ? 'Save changes' : PHONE ? 'Save' : 'Save for later');
+    const saved = getState().looks.filter((x) => !x.recent), recent = v.recentLooks(getState()), [shots, rest] = photosPanel();
+    const main = el('button', { type: 'button', class: 'primary', disabled: !!busy, onclick: () => toItem(now) }, PHONE ? 'Create listing' : 'Add to inventory now'), keep = el('button', { type: 'button', disabled: !!busy, onclick: later }, now.id && !now.recent ? 'Save changes' : PHONE ? 'Save' : 'Save for later');
     const doing = now.r && el('div', { class: 'row even vdo' }, PHONE ? [keep, main] : [main, keep]);
     const right = el('div', { class: 'vright' }, now.r ? [idPanel(), valuePanel(), PHONE ? [doing, soldPanel()] : [soldPanel(), doing],
       el('p', { class: 'muted' }, `AI estimates are a guide. They don’t prove an item is real or promise a price.`)]
@@ -121,6 +126,7 @@ export function valuePage({ act, toast, modal, closeModal, getState, redraw, ope
     return [el('div', { id: 'value' },
       el('div', { class: 'top' }, PHONE && el('span', { class: 'tile' }, icon(CAM)), el('div', { class: 'heading' }, el('h1', {}, PHONE ? 'Identify & Value' : 'Identify & Value an Item'), el('p', { class: 'muted' }, 'Upload photos to identify your find and estimate its resale potential.'))),
       el('div', { class: 'vgrid' }, PHONE && now.r ? [shots, right, rest] : [shots, rest, right]),
+      recent.length > 0 && [el('h2', {}, 'Recent lookups'), el('div', { class: 'recents' }, recent.map(recentRow))],
       saved.length > 0 && [el('h2', {}, `Saved for later (${saved.length})`), el('div', { class: 'cards' }, saved.map(savedCard))])];
   }
   return { view };

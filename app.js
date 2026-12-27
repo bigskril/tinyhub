@@ -40,8 +40,8 @@ const bulk = bulkPage({ act, toast, modal, closeModal: () => closeModal(), slow:
 
 const subs = subsPage({ act, toast, modal, closeModal: () => closeModal(), getState: () => state, statement: (mode) => statementDialog(mode), go: (id, stay) => { const y = scrollY; go(id); if (stay) scrollTo(0, y); } });
 
-const finder = finderPage({ act, toast, modal, closeModal: () => closeModal(), slow: (...a) => slow(...a), getState: () => state, setGuard: (f) => { guard = f; }, go: (id) => go(id), openSetting: (id) => openSetting(id),
-  redraw: async () => { await refresh(); if (['finder', 'lists'].includes(tab)) { const y = scrollY; render(); scrollTo(0, y); } } });
+const finder = finderPage({ act, toast, modal, closeModal: () => closeModal(), slow: (...a) => slow(...a), getState: () => state, setGuard: (f) => { guard = f; }, show: (id) => { finderTab = id; go('finder'); }, openSetting: (id) => openSetting(id),
+  redraw: async () => { await refresh(); if (tab === 'finder') { const y = scrollY; render(); scrollTo(0, y); } } });
 
 const PHONE = !!globalThis.PHONE; // the web app on a phone, where nothing can open marketplace pages
 let finderTab = PHONE ? 'start' : 'value';
@@ -49,7 +49,8 @@ const value = valuePage({ act, toast, modal, closeModal: () => closeModal(), get
   redraw: async () => { await refresh(); if (tab === 'finder' && finderTab === 'value') { const y = scrollY; render(); scrollTo(0, y); } } });
 const phone = PHONE && (await import('./phone.js')).phonePages({ icons: ICONS, toast, modal, closeModal: () => closeModal(), getState: () => state, go: (id) => go(id), openSetting: (id) => openSetting(id), addItem: (start) => editor(null, start),
   openFinder: (id) => { finderTab = id; go('finder'); }, redraw: () => { if (tab === 'write') render(); } });
-const viewFinder = () => (PHONE ? (finderTab === 'start' ? phone.start() : [phone.back(), ...(finderTab === 'value' ? value : finder).view()]) : [segments('Inventory Finder', [['value', 'Identify & Value'], ['brands', 'Trending Brands'], ['lists', 'Sourcing Lists']], finderTab, (k) => { if (k === 'lists') return go('lists'); finderTab = k; render(); }), ...(finderTab === 'value' ? value : finder).view()]);
+const finderPart = () => (finderTab === 'value' ? value.view() : finderTab === 'lists' ? finder.lists() : finder.view());
+const viewFinder = () => (PHONE ? (finderTab === 'start' ? phone.start() : [phone.back(), ...finderPart()]) : [segments('Inventory Finder', [['value', 'Identify & Value'], ['brands', 'Trending Brands'], ['lists', 'Sourcing Lists']], finderTab, (k) => { finderTab = k; render(); }), ...finderPart()]);
 
 let toastTimer;
 function toast(text, bad) {
@@ -1187,9 +1188,9 @@ function viewSettings() {
 
 // ---------- Page ----------
 
-const VIEWS = { home: ['Dashboard', viewHome], sales: ['Sales', viewSales], todo: ['Listings', viewTodo], bulk: ['Bulk Listing', bulk.view], inventory: ['Inventory', viewInventory], finder: ['Inventory Finder', viewFinder], lists: ['Sourcing Lists', finder.lists], money: ['Finances', viewMoney], subs: ['Subscriptions', subs.view], social: ['Social Media', social.view], insights: ['Analytics', viewInsights], auto: ['Automations', viewAuto], assistant: ['Assistant', viewAssistant], settings: ['Settings', viewSettings] };
+const VIEWS = { home: ['Dashboard', viewHome], sales: ['Sales', viewSales], todo: ['Listings', viewTodo], bulk: ['Bulk Listing', bulk.view], inventory: ['Inventory', viewInventory], finder: ['Inventory Finder', viewFinder], money: ['Finances', viewMoney], subs: ['Subscriptions', subs.view], social: ['Social Media', social.view], insights: ['Analytics', viewInsights], auto: ['Automations', viewAuto], assistant: ['Assistant', viewAssistant], settings: ['Settings', viewSettings] };
 
-if (PHONE) { for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k]; VIEWS.write = ['Generate Listing', phone.write]; VIEWS.lists[1] = () => [phone.back(), ...finder.lists()]; }
+if (PHONE) { for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k]; VIEWS.write = ['Generate Listing', phone.write]; }
 
 const fastWatch = () => [state.nifty, state.mail].some((x) => x.on && x.status === 'ok');
 function watchText() {
@@ -1200,7 +1201,7 @@ function watchText() {
 }
 const needs = () => ({ sales: openCount(state), social: postsNeedingYou(state), todo: state.jobs.filter((j) => ['needs you', 'failed'].includes(j.status)).length });
 // Pages tucked under another one in the side menu. One drop-down is open at a time, and it follows the page you are on.
-const UNDER = { bulk: 'todo', lists: 'finder', subs: 'money' };
+const UNDER = { bulk: 'todo', subs: 'money' };
 let unfolded = '';
 // The red dot: a sale came in since you last opened Sales. Kept by id, because a sale can be found long after it happened.
 const sawSales = () => localStorage.setItem('seenSales', JSON.stringify(state.sales.map((x) => x.id)));

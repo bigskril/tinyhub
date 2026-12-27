@@ -111,7 +111,7 @@ function attention() {
     ...[['Nifty', state.nifty, 'nifty'], ['Gmail', state.mail, 'gmail']].map(([n, x, id]) => x.on && x.status !== 'ok' && x.detail && [`${n}: ${x.detail}`, 'Open settings', 'settings', id]),
     synced.error && !synced.offline && [`Phone and PC sync: ${synced.error}`, 'Open settings', 'settings', 'sync'],
     s.paused && ['Automations are paused', 'Open automations', 'auto'],
-    !PHONE && !s.paused && !s.auto && !fastWatch() && ['Nothing is watching for sales', 'Turn on', 'settings', 'checks'],
+    !PHONE && !s.paused && !slowWatch() && !fastWatch() && ['Nothing is watching for sales', 'Turn on', 'settings', 'checks'],
   ].filter(Boolean);
 }
 
@@ -341,10 +341,10 @@ function viewSales() {
     ...(saleTab === 'ship' ? viewShip() : [
     tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['Pending', open.length]]),
     today.unpriced > 0 && el('p', { class: 'muted' }, `${today.unpriced} of today’s sales ${today.unpriced > 1 ? 'have' : 'has'} no price yet. Open a sale to add it.`),
-    el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), PHONE ? null : !state.settings.paused && (state.settings.auto || fastWatch()) ? el('span', { class: 'state good', title: watchText() }, 'Live sync') : [el('span', { class: 'state off' }, 'Sync off'), button('Turn on', () => openSetting('checks'))]),
+    el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), PHONE ? null : !state.settings.paused && (slowWatch() || fastWatch()) ? el('span', { class: 'state good', title: watchText() }, 'Live sync') : [el('span', { class: 'state off' }, 'Sync off'), button('Turn on', () => openSetting('checks'))]),
     open.length + done.length ? el('div', { class: 'sales' }, [...open, ...shown].map(saleRow), done.length > 8 && button(showAll ? 'Show fewer' : `Show ${Math.min(done.length, 100) - 8} more`, () => { showAll = !showAll; render(); }, 'more')) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
-    ...(PHONE ? [] : [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Marketplace checks'), Object.values(state.checks).some((c) => c.seen) && button('Show check details', checkDetails, 'plain')),
-    el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, state.nifty.on && el('tr', {}, el('td', {}, 'Nifty'), el('td', {}, el('span', { class: `state ${state.nifty.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.nifty.status] || CHECK.error)), el('td', { class: 'muted' }, state.nifty.status === 'ok' ? 'Asked every minute for new sales on eBay, Poshmark, Mercari and Depop.' : state.nifty.detail)), state.mail.on && el('tr', {}, el('td', {}, 'Sale emails'), el('td', {}, el('span', { class: `state ${state.mail.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.mail.status] || CHECK.error)), el('td', { class: 'muted' }, state.mail.status === 'ok' ? 'Gmail is asked every minute for new sale emails.' : state.mail.detail)), MARKET_IDS.map((mp) => {
+    ...(PHONE ? [] : [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Marketplace checks'), state.settings.pages && Object.values(state.checks).some((c) => c.seen) && button('Show check details', checkDetails, 'plain')),
+    el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, state.nifty.on && el('tr', {}, el('td', {}, 'Nifty'), el('td', {}, el('span', { class: `state ${state.nifty.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.nifty.status] || CHECK.error)), el('td', { class: 'muted' }, state.nifty.status === 'ok' ? 'Asked every minute for new sales on eBay, Poshmark, Mercari and Depop.' : state.nifty.detail)), state.mail.on && el('tr', {}, el('td', {}, 'Sale emails'), el('td', {}, el('span', { class: `state ${state.mail.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.mail.status] || CHECK.error)), el('td', { class: 'muted' }, state.mail.status === 'ok' ? 'Gmail is asked every minute for new sale emails.' : state.mail.detail)), MARKET_IDS.filter(ownPage).map((mp) => {
       const c = state.checks[mp], on = state.settings.markets[mp].on;
       const tone = !c ? 'off' : c.status === 'ok' ? 'good' : c.status === 'none' ? 'off' : 'bad';
       return el('tr', {}, el('td', {}, name(mp)), el('td', {}, el('span', { class: `state ${tone}` }, c ? CHECK[c.status] : on ? 'Not checked yet' : 'Off')), el('td', { class: 'muted' }, c ? `${ago(c.at)} · ${c.detail || ''}` : ''));
@@ -1119,9 +1119,11 @@ function viewSettings() {
   };
   const save = (read) => (e) => { e.preventDefault(); act('saveSettings', { settings: read(e.target.elements) }, 'Settings saved.'); };
   const perMarket = (read) => Object.fromEntries(MARKET_IDS.map((m) => [m, read(m)]));
-  const saleChecks = el('form', { onsubmit: save((x) => ({ auto: x.auto.checked, interval: x.interval.value, markets: perMarket((m) => ({ on: x[`on.${m}`].checked, soldUrl: x[`sold.${m}`].value })) })) },
+  const saleChecks = el('form', { onsubmit: save((x) => ({ auto: x.auto.checked, pages: x.pages.checked, interval: x.interval.value, markets: perMarket((m) => ({ on: x[`on.${m}`].checked, soldUrl: x[`sold.${m}`].value })) })) },
     el('div', { class: 'row' }, check('auto', 'Check for sales automatically, every', s.auto), el('input', { name: 'interval', type: 'number', min: 5, max: 720, value: s.interval, style: 'width:80px', 'aria-label': 'Minutes' }), 'minutes'),
-    el('p', { class: 'muted' }, 'This timer is for opening your sold pages in TinyHub’s minimized window. The shortest is 5 minutes, and under 15 makes a human check or account limit more likely. Connected eBay is also asked every minute through its API, and connected Nifty and Gmail are asked every minute too, without opening pages.'),
+    el('p', { class: 'muted' }, 'Connected Nifty, Gmail and eBay are asked every minute in the background, without opening anything. Nifty covers eBay, Poshmark, Mercari and Depop. Vinted and Facebook need Gmail.'),
+    check('pages', 'Also open each site’s sold page on this timer (this uses a tab)', s.pages),
+    el('p', { class: 'muted' }, 'Only a backup for when Nifty and Gmail aren’t connected. The shortest is 5 minutes, and under 15 makes a human check or account limit more likely.'),
     el('fieldset', { style: 'margin:16px 0' }, el('legend', {}, 'Sites to check'), el('p', { class: 'muted' }, 'Turn off any site whose rules you’re unsure about.'), el('div', { class: 'grid' }, MARKET_IDS.map((m) => check(`on.${m}`, name(m), s.markets[m].on)))),
     el('details', {}, el('summary', {}, 'Sold page addresses'), el('div', { class: 'grid', style: 'margin-top:10px' }, MARKET_IDS.map((m) => field(name(m), el('input', { name: `sold.${m}`, type: 'url', value: s.markets[m].soldUrl }))))),
     el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save sale checks')));
@@ -1144,7 +1146,7 @@ function viewSettings() {
   } });
   return [
     el('div', { class: 'top' }, el('h1', {}, 'Settings')),
-    setting('checks', 'Sale checks', light(s.paused || (!s.auto && !fastWatch()) ? 'off' : 'good', watchText()), saleChecks),
+    setting('checks', 'Sale checks', light(s.paused || (!slowWatch() && !fastWatch()) ? 'off' : 'good', watchText()), saleChecks),
     setting('prices', 'Prices and listing pages', null, pricing),
     setting('nifty', 'Nifty', light(!state.nifty.on ? 'off' : state.nifty.status === 'ok' ? 'good' : 'bad', !state.nifty.on ? 'Not connected' : state.nifty.status === 'ok' ? 'Connected' : 'Needs you'), state.nifty.on ? el('p', { class: state.nifty.status === 'ok' ? 'good' : 'error' }, niftyLine()) : el('p', { class: 'muted' }, 'Not connected.'),
       el('p', { class: 'muted' }, 'Keeps TinyHub matched to Nifty while you use both. It copies your whole Nifty inventory three times a day, and asks for new sales every minute. TinyHub only reads from Nifty and never changes anything there.'),
@@ -1193,11 +1195,13 @@ const VIEWS = { home: ['Dashboard', viewHome], sales: ['Sales', viewSales], todo
 if (PHONE) { for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k]; VIEWS.write = ['Generate Listing', phone.write]; }
 
 const fastWatch = () => [state.nifty, state.mail].some((x) => x.on && x.status === 'ok');
+const ownPage = (mp) => state.settings.pages || (mp === 'ebay' && keys?.ebayRefresh); // checked by itself, not through Nifty or Gmail
+const slowWatch = () => state.settings.auto && MARKET_IDS.some((m) => state.settings.markets[m].on && ownPage(m));
 function watchText() {
   const s = state.settings, fast = fastWatch();
   if (PHONE) return 'Your PC watches for sales';
   if (s.paused) return 'Automations paused';
-  return fast ? 'Watching sales every minute' : s.auto ? `Checking sales every ${s.interval} min` : 'Automatic checks off';
+  return fast ? 'Watching sales every minute' : slowWatch() ? `Checking sales every ${s.interval} min` : 'Automatic checks off';
 }
 const needs = () => ({ sales: openCount(state), social: postsNeedingYou(state), todo: state.jobs.filter((j) => ['needs you', 'failed'].includes(j.status)).length });
 // Pages tucked under another one in the side menu. One drop-down is open at a time, and it follows the page you are on.

@@ -170,9 +170,9 @@ async function checkMarket(mp) {
 }
 
 async function checkSales(byHand) {
-  const { settings, checks } = await load();
+  const { settings, checks } = await load(), api = await ebay.connected();
   for (const mp of MARKET_IDS) {
-    if (!settings.markets[mp].on) continue;
+    if (!settings.markets[mp].on || !(settings.pages || (mp === 'ebay' && api))) continue; // no tabs unless you asked for them
     if (!byHand && checks[mp]?.status === 'blocked') continue; // stay away until you've dealt with the check
     await checkMarket(mp);
     await runJobs(Date.now() + 3 * 60000, 'delist'); // a sold item comes down before the next site is opened
@@ -1074,7 +1074,12 @@ const TASKS = {
   syncOff: () => devices.inLine(async () => { await ebay.secrets.set({ syncUrl: '' }); await devices.forget(); }),
   syncAllow: async () => { await chrome.storage.local.set({ syncAllow: true }); return syncDevices(); },
   syncBring: async () => { await devices.inLine(devices.forget); return syncDevices(); },
-  checkNow: async () => { await chrome.storage.session.remove(['niftyWait', 'mailWait']); watch().catch(() => {}); watchMail().catch(() => {}); (async () => { for (let i = 0; readingPost && i < 60; i++) await sleep(2000); await tick({ sales: true, rules: false }); })(); },
+  checkNow: async () => {
+    const { settings: s, nifty: n, mail: m } = await load();
+    if (!s.pages && s.paused) throw new Error('Automations are paused. Turn them back on to check for sales.');
+    if (!s.pages && !n.on && !m.on && !await ebay.connected()) throw new Error('Connect Nifty or Gmail in Settings first, so TinyHub can check without opening pages.');
+    await chrome.storage.session.remove(['niftyWait', 'mailWait']); watch().catch(() => {}); watchMail().catch(() => {}); (async () => { for (let i = 0; readingPost && i < 60; i++) await sleep(2000); await tick({ sales: true, rules: false }); })();
+  },
   niftyConnect: async () => {
     await nifty.connect();
     await chrome.storage.session.remove('niftyWait');

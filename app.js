@@ -44,10 +44,12 @@ const finder = finderPage({ act, toast, modal, closeModal: () => closeModal(), s
   redraw: async () => { await refresh(); if (['finder', 'lists'].includes(tab)) { const y = scrollY; render(); scrollTo(0, y); } } });
 
 const PHONE = !!globalThis.PHONE; // the web app on a phone, where nothing can open marketplace pages
-let finderTab = 'value';
-const value = valuePage({ act, toast, modal, closeModal: () => closeModal(), getState: () => state, openSetting: (id) => openSetting(id), addItem: (start) => editor(null, start),
+let finderTab = PHONE ? 'start' : 'value';
+const value = valuePage({ act, toast, modal, closeModal: () => closeModal(), getState: () => state, openSetting: (id) => openSetting(id), addItem: (start) => (PHONE ? phone.startWrite(start) : editor(null, start)),
   redraw: async () => { await refresh(); if (tab === 'finder' && finderTab === 'value') { const y = scrollY; render(); scrollTo(0, y); } } });
-const viewFinder = () => [segments('Inventory Finder', [['value', 'Identify & Value'], ['brands', 'Trending Brands'], ['lists', 'Sourcing Lists']], finderTab, (k) => { if (k === 'lists') return go('lists'); finderTab = k; render(); }), ...(finderTab === 'value' ? value : finder).view()];
+const phone = PHONE && (await import('./phone.js')).phonePages({ icons: ICONS, toast, modal, closeModal: () => closeModal(), getState: () => state, go: (id) => go(id), openSetting: (id) => openSetting(id), addItem: (start) => editor(null, start),
+  openFinder: (id) => { finderTab = id; go('finder'); }, redraw: () => { if (tab === 'write') render(); } });
+const viewFinder = () => (PHONE ? (finderTab === 'start' ? phone.start() : [phone.back(), ...(finderTab === 'value' ? value : finder).view()]) : [segments('Inventory Finder', [['value', 'Identify & Value'], ['brands', 'Trending Brands'], ['lists', 'Sourcing Lists']], finderTab, (k) => { if (k === 'lists') return go('lists'); finderTab = k; render(); }), ...(finderTab === 'value' ? value : finder).view()]);
 
 let toastTimer;
 function toast(text, bad) {
@@ -75,8 +77,8 @@ function modal(title, ...body) {
   d.scrollTop = 0;
   if (d.open) return;
   d.showModal();
-  // Start in the first box to fill in, not on the X.
-  ([...d.querySelectorAll('input, select, textarea')].find((x) => x.offsetParent) || head).focus({ preventScroll: true });
+  // Start in the first box to fill in, not on the X. On a phone that would bring up the keyboard.
+  ((!PHONE && [...d.querySelectorAll('input, select, textarea')].find((x) => x.offsetParent)) || head).focus({ preventScroll: true });
 }
 const closeModal = () => { guard = null; $('dialog').close(); };
 const leaveModal = () => { if (!guard || guard()) closeModal(); };
@@ -87,7 +89,7 @@ $('dialog').addEventListener('cancel', (e) => { if (guard && !guard()) e.prevent
 let period = '30';
 const whole = (n) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: n % 1 ? 2 : 0 });
 const checkSales = () => !PHONE && el('button', { type: 'button', class: 'primary', disabled: busy, onclick: () => act('checkNow', {}, 'Checking your marketplaces. This can take a minute.') }, busy ? 'Checking…' : 'Check sales');
-const tiles = (list) => el('div', { class: 'stats' }, list.map(([label, value, now, before]) => {
+const tiles = (list) => el('div', { class: `stats${list.length === 3 ? ' three' : ''}` }, list.map(([label, value, now, before]) => {
   const change = before > 0 && now != null ? Math.round(((now - before) / before) * 100) : null;
   return el('div', {}, el('span', { class: 'muted' }, label), el('b', {}, String(value)), change != null && el('span', { class: `change ${change < 0 ? 'down' : change ? 'up' : ''}`, title: 'Compared with the same length of time before' }, `${change < 0 ? '↓' : change ? '↑' : ''} ${Math.abs(change)}%`));
 }));
@@ -156,16 +158,19 @@ function viewHome() {
   const range = select('period', Object.entries(cat.PERIODS).map(([k, [l]]) => [k, l]), period);
   range.setAttribute('aria-label', 'Period'); range.onchange = () => { period = range.value; render(); };
   const recent = state.sales.filter((x) => ['open', 'review', 'done'].includes(x.state)).sort((a, b) => b.foundAt - a.foundAt).slice(0, 5);
+  const today = PHONE && cat.report(state, new Date().setHours(0, 0, 0, 0), Date.now() + 1);
+  const needsYou = [el('h2', {}, 'Needs you'),
+    todo.length ? el('div', { class: 'sales' }, todo.map(([text, label, to, part]) => el('div', { class: 'need' }, el('span', { class: 'grow' }, text), button(label, () => { if (to === 'social') social.show('waiting'); if (part) openSetting(part); else go(to); })))) : el('div', { class: 'panel' }, el('span', { class: 'state good' }, 'Nothing needs you right now.'))];
   return [
-    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, hour < 12 ? 'Good morning!' : hour < 18 ? 'Good afternoon!' : 'Good evening!'), el('p', { class: 'muted' }, 'Here’s how your business is doing.')), range, checkSales()),
+    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, hour < 12 ? 'Good morning!' : hour < 18 ? 'Good afternoon!' : 'Good evening!'), el('p', { class: 'muted' }, 'Here’s how your business is doing.')), !PHONE && range, checkSales()),
     subs.due(),
-    !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), el('p', { class: 'muted' }, 'Connect Nifty in Settings, or import a CSV in Inventory.'), el('div', { class: 'foot' }, button('Go to Settings', () => openSetting('nifty'), 'primary'), button('Go to Inventory', () => go('inventory')))),
+    ...(PHONE ? [tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['To ship', toShip(state).length]]), ...needsYou, el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'How you’re doing'), range)] : []),
+    !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), PHONE ? [el('p', { class: 'muted' }, 'Turn on Phone and PC sync to bring them over from your PC.'), button('Open sync', () => openSetting('sync'), 'primary')] : [el('p', { class: 'muted' }, 'Connect Nifty in Settings, or import a CSV in Inventory.'), el('div', { class: 'foot' }, button('Go to Settings', () => openSetting('nifty'), 'primary'), button('Go to Inventory', () => go('inventory')))]),
     tiles([['Total sales', usd(r.revenue), r.revenue, was?.revenue], ['Items sold', r.sales, r.sales, was?.sales], ['Profit', usd(r.profit), r.profit, was?.profit], ['Active items', state.items.filter((i) => i.status === 'active' && i.markets.length).length]]),
     gapsRow(r),
     ...goalsSection(),
     el('div', { class: 'panel', style: 'margin-top:12px' }, el('h3', {}, 'Revenue'), r.revenue > 0 ? revenueChart() : el('p', { class: 'empty' }, 'No priced sales in this period.')),
-    el('h2', {}, 'Needs you'),
-    todo.length ? el('div', { class: 'sales' }, todo.map(([text, label, to, part]) => el('div', { class: 'need' }, el('span', { class: 'grow' }, text), button(label, () => { if (to === 'social') social.show('waiting'); if (part) openSetting(part); else go(to); })))) : el('div', { class: 'panel' }, el('span', { class: 'state good' }, 'Nothing needs you right now.')),
+    ...(PHONE ? [] : needsYou),
     el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), recent.length > 0 && button('See all sales', () => go('sales'), 'plain')),
     recent.length ? el('div', { class: 'sales' }, recent.map(saleRow)) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
   ];
@@ -307,8 +312,8 @@ function parcel(s, sent) {
       !sent && by && el('span', { class: late ? 'error' : 'muted' }, `Ship by ${day(by)}`),
       (sent || no) && el('ol', { class: 'steps', 'aria-label': 'Where it is' }, STEPS.map(([k, l], n) => el('li', { class: n <= at ? 'on' : '', 'aria-current': n === at ? 'step' : null }, l))),
       no && el('span', { class: 'muted' }, ` ${no}`)),
-    el('div', { class: 'row' }, !sent && button('Already shipped', () => shipIt([s.id], { st: 'shipped' }, 'Marked as shipped.'), 'primary'), url && el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Track'),
-      dropdown(`ship-${s.id}`, 'More', [[no ? 'Change tracking number' : 'Add tracking number', () => trackForm(s)], sent && st !== 'delivered' && ['Mark as delivered', () => shipIt([s.id], { st: 'delivered' }, 'Marked as delivered.')], sent && ['Not shipped yet', () => shipIt([s.id], { st: '' }, 'Back under To ship.')],
+    el('div', { class: 'row' }, !sent && button('Already shipped', () => shipIt([s.id], { st: 'shipped' }, 'Marked as shipped.'), 'primary'), PHONE && !sent && button(no ? 'Change tracking' : 'Add tracking', () => trackForm(s)), url && el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Track'),
+      dropdown(`ship-${s.id}`, 'More', [(!PHONE || sent) && [no ? 'Change tracking number' : 'Add tracking number', () => trackForm(s)], sent && st !== 'delivered' && ['Mark as delivered', () => shipIt([s.id], { st: 'delivered' }, 'Marked as delivered.')], sent && ['Not shipped yet', () => shipIt([s.id], { st: '' }, 'Back under To ship.')],
         ['Open the order', () => open(s.orderUrl || state.settings.markets[s.mp].soldUrl, '_blank', 'noopener')]].filter(Boolean))));
 }
 function viewShip() {
@@ -335,14 +340,14 @@ function viewSales() {
     ...(saleTab === 'ship' ? viewShip() : [
     tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['Pending', open.length]]),
     today.unpriced > 0 && el('p', { class: 'muted' }, `${today.unpriced} of today’s sales ${today.unpriced > 1 ? 'have' : 'has'} no price yet. Open a sale to add it.`),
-    el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), !state.settings.paused && (state.settings.auto || fastWatch()) ? el('span', { class: 'state good', title: watchText() }, 'Live sync') : [el('span', { class: 'state off' }, 'Sync off'), button('Turn on', () => openSetting('checks'))]),
+    el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), PHONE ? null : !state.settings.paused && (state.settings.auto || fastWatch()) ? el('span', { class: 'state good', title: watchText() }, 'Live sync') : [el('span', { class: 'state off' }, 'Sync off'), button('Turn on', () => openSetting('checks'))]),
     open.length + done.length ? el('div', { class: 'sales' }, [...open, ...shown].map(saleRow), done.length > 8 && button(showAll ? 'Show fewer' : `Show ${Math.min(done.length, 100) - 8} more`, () => { showAll = !showAll; render(); }, 'more')) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
-    el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Marketplace checks'), Object.values(state.checks).some((c) => c.seen) && button('Show check details', checkDetails, 'plain')),
+    ...(PHONE ? [] : [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Marketplace checks'), Object.values(state.checks).some((c) => c.seen) && button('Show check details', checkDetails, 'plain')),
     el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, state.nifty.on && el('tr', {}, el('td', {}, 'Nifty'), el('td', {}, el('span', { class: `state ${state.nifty.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.nifty.status] || CHECK.error)), el('td', { class: 'muted' }, state.nifty.status === 'ok' ? 'Asked every minute for new sales on eBay, Poshmark, Mercari and Depop.' : state.nifty.detail)), state.mail.on && el('tr', {}, el('td', {}, 'Sale emails'), el('td', {}, el('span', { class: `state ${state.mail.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.mail.status] || CHECK.error)), el('td', { class: 'muted' }, state.mail.status === 'ok' ? 'Gmail is asked every minute for new sale emails.' : state.mail.detail)), MARKET_IDS.map((mp) => {
       const c = state.checks[mp], on = state.settings.markets[mp].on;
       const tone = !c ? 'off' : c.status === 'ok' ? 'good' : c.status === 'none' ? 'off' : 'bad';
       return el('tr', {}, el('td', {}, name(mp)), el('td', {}, el('span', { class: `state ${tone}` }, c ? CHECK[c.status] : on ? 'Not checked yet' : 'Off')), el('td', { class: 'muted' }, c ? `${ago(c.at)} · ${c.detail || ''}` : ''));
-    })))),
+    }))))]),
     ].flat()),
   ];
 }
@@ -393,12 +398,12 @@ const itemCard = (i) => el('div', { class: `card${stage(i) === 'draft' ? ' unlis
   el('div', { class: 'about' }, el('div', {}, nameOf(i)), el('div', { class: 'price' }, usd(i.d.price)), chipsOf(i), actsOf(i)));
 
 function itemTable() {
-  const list = shownItems(), { layout } = state.settings.look;
+  const list = shownItems(), layout = PHONE ? 'cards' : state.settings.look.layout;
   const ids = new Set(list.map((i) => i.id));
   for (const id of picked) if (!ids.has(id)) picked.delete(id);
   const all = el('input', { type: 'checkbox', 'aria-label': 'Select all', checked: list.length > 0 && picked.size === list.length, onchange: (e) => { picked.clear(); if (e.target.checked) list.forEach((i) => picked.add(i.id)); refreshTable(); } });
   return [
-    picked.size > 0 && el('div', { class: 'panel row' }, el('b', {}, `${picked.size} selected`), button('List on…', () => listDialog([...picked]), 'primary'), button('Remove from…', () => delistDialog([...picked])), button('Change price', priceDialog), button('Add label', labelDialog), button('Delete', () => deleteDialog([...picked]), 'danger push')),
+    picked.size > 0 && el('div', { class: 'panel row' }, el('b', {}, `${picked.size} selected`), !PHONE && [button('List on…', () => listDialog([...picked]), 'primary'), button('Remove from…', () => delistDialog([...picked]))], button('Change price', priceDialog), button('Add label', labelDialog), button('Delete', () => deleteDialog([...picked]), 'danger push')),
     list.length && layout === 'cards' ? [el('label', { class: 'check all' }, all, 'Select all'), el('div', { class: 'cards' }, list.slice(0, drawn).map(itemCard))]
       : list.length ? el('div', { class: `tablewrap ${layout}` }, el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, all), ['', 'Item', 'Marketplaces'].map((h) => el('th', {}, h)), el('th', { class: 'num' }, 'Price'), el('th', {}, ''))),
         el('tbody', {}, list.slice(0, drawn).map((i) => el('tr', { class: stage(i) === 'draft' && 'unlisted' }, el('td', {}, pickBox(i)),
@@ -432,11 +437,11 @@ function viewInventory() {
   } });
   return [
     el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Inventory'), state.nifty.on && el('p', { class: ['signin', 'error'].includes(state.nifty.status) ? 'error' : 'muted' }, niftyLine())), csv,
-      dropdown('files', niftyBusy ? 'Syncing…' : 'Sync and files', [state.nifty.on ? [niftyBusy ? 'Syncing Nifty…' : 'Sync Nifty now', niftySync, niftyBusy] : ['Connect Nifty', () => openSetting('nifty')], ['Import CSV', () => csv.click()], ['Export CSV', () => download(`tinyhub-items-${new Date().toLocaleDateString('en-CA')}.csv`, new Blob([itemsToCsv(state.items)], { type: 'text/csv' }))]]), button('Bulk add', () => go('bulk')), button('Add item', () => editor(), 'primary')),
+      dropdown('files', PHONE ? 'Files' : niftyBusy ? 'Syncing…' : 'Sync and files', [!PHONE && (state.nifty.on ? [niftyBusy ? 'Syncing Nifty…' : 'Sync Nifty now', niftySync, niftyBusy] : ['Connect Nifty', () => openSetting('nifty')]), ['Import CSV', () => csv.click()], ['Export CSV', () => download(`tinyhub-items-${new Date().toLocaleDateString('en-CA')}.csv`, new Blob([itemsToCsv(state.items)], { type: 'text/csv' }))]].filter(Boolean)), !PHONE && button('Bulk add', () => go('bulk')), button('Add item', () => editor(), 'primary')),
     dupes.length > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${dupes.length} possible duplicate${dupes.length > 1 ? 's' : ''}`), button('Review', () => dupeDialog())),
     noCost > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${plural(noCost, 'item')} ${noCost === 1 ? 'has' : 'have'} no cost yet`), button('Add costs', () => costDialog())),
-    el('div', { class: 'split-row' }, el('div', { id: 'stages' }, stageTabs()), el('div', { id: 'layouts' }, layoutTabs())),
-    el('div', { class: 'row', style: 'margin-bottom:12px' },
+    el('div', { class: 'split-row' }, el('div', { id: 'stages' }, stageTabs()), !PHONE && el('div', { id: 'layouts' }, layoutTabs())),
+    el('div', { class: 'row find', style: PHONE ? '' : 'margin-bottom:12px' },
       el('input', { type: 'search', class: 'grow', placeholder: 'Search title, SKU, brand or notes', 'aria-label': 'Search items', value: filter.q, oninput: (e) => { filter.q = e.target.value; drawn = PAGE; refreshTable(); } }),
       pick('mp', [['', 'Any marketplace'], ['!all', 'Not listed'], ...MARKET_IDS.map((m) => [m, `On ${name(m)}`]), ...MARKET_IDS.map((m) => [`!${m}`, `Not on ${name(m)}`])], 'Marketplace'),
       pick('sort', Object.entries(SORTS).map(([k, [l]]) => [k, l]), 'Sort by'),
@@ -658,7 +663,7 @@ function editor(item, start) {
   };
   const loadAspects = async (id) => { try { drawAspects(await send('ebayAspects', { id })); } catch (e) { toast(e.message, true); } };
   const picker = el('input', { type: 'file', accept: 'image/*', multiple: true, hidden: true, onchange: (e) => addPhotos(e.target.files) });
-  const drop = el('div', { class: 'drop', ondragover: (e) => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'), ondrop: (e) => { e.preventDefault(); drop.classList.remove('over'); addPhotos(e.dataTransfer.files); } }, 'Drop photos here or ', button('Choose photos', () => picker.click()), picker);
+  const drop = el('div', { class: 'drop', ondragover: (e) => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'), ondrop: (e) => { e.preventDefault(); drop.classList.remove('over'); addPhotos(e.dataTransfer.files); } }, PHONE ? '' : 'Drop photos here or ', button(PHONE ? 'Add photos' : 'Choose photos', () => picker.click()), picker);
 
   const ebay = el('div', {}, el('div', { class: 'row', style: 'margin-top:12px' }, field('Category number', input('ebayCategory', d.ebayCategory, { onchange: (e) => e.target.value && loadAspects(e.target.value) })),
     slow('Suggest from title', 'Looking…', async () => {
@@ -708,7 +713,7 @@ function editor(item, start) {
   const again = async (type, mp) => { if (await act(type, { id: item.id, mp })) { await refresh(); editor(cat.findItem(state, item.id)); } };
   sites = siteForms({ state: () => state, draft, item: () => item, ebay, ebayOn: () => !!keys.ebayRefresh, ticked: state.settings.listing.sites,
     actions: (mp, st) => item?.status === 'active' && [st === 'listed' ? button('I removed it', () => again('markDelisted', mp)) : button('I listed it', () => again('markListed', mp)),
-      st === 'listed' && mp !== 'ebay' && button('Relist', async () => { if (await save()) act('openFilled', { id: item.id, mp, relist: true }); })] });
+      !PHONE && st === 'listed' && mp !== 'ebay' && button('Relist', async () => { if (await save()) act('openFilled', { id: item.id, mp, relist: true }); })] });
   slot.replaceWith(sites.node);
   form.addEventListener('input', () => sites.refresh()); form.addEventListener('change', () => sites.refresh());
   async function save() {
@@ -720,6 +725,7 @@ function editor(item, start) {
   }
   modal(item ? 'Edit item' : 'New item', form);
   drawPhotos(); drawAspects(); title.oninput();
+  if (start?.unsure) unsure.append(toCheck(start.unsure) || el('p', { class: 'muted' }, 'Read it through before you list.'));
 }
 $('dialog').addEventListener('click', (e) => { if (e.target === $('dialog') && !$('dialog').querySelector('form')) closeModal(); });
 
@@ -1176,14 +1182,14 @@ function viewSettings() {
       el('div', { class: 'row', role: 'radiogroup', 'aria-label': 'Which AI to use', style: 'margin:10px 0' }, 'Write with', Object.entries(AIS).map(([id, a]) => el('label', { class: 'check' }, el('input', { type: 'radio', name: 'ai', value: id, checked: chosenAi(keys).id === id, style: 'padding:0' }), a.name))),
       el('p', { class: 'muted' }, 'You only need a key for the one you use. Create it at platform.claude.com or platform.openai.com. Usage is billed to that account, and a ChatGPT Plus plan doesn’t cover it. Photos, listing text and bank statements are sent only when you use an AI button. Keys are stored unencrypted in this browser profile, so don’t use this on a shared PC.'), el('div', { class: 'grid' }, secret('claude', 'Claude API key', keys.claude), secret('openai', 'OpenAI API key (for ChatGPT)', keys.openai)), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save')))),
     setting('dev', 'Developer', el('span', { class: 'muted' }, 'AI costs'), el('div', { id: 'dev' }, developer())),
-  ];
+  ].filter((x) => !PHONE || !['set-checks', 'set-nifty', 'set-ebay', 'set-gmail'].includes(x.id)); // those connections live on the PC
 }
 
 // ---------- Page ----------
 
 const VIEWS = { home: ['Dashboard', viewHome], sales: ['Sales', viewSales], todo: ['Listings', viewTodo], bulk: ['Bulk Listing', bulk.view], inventory: ['Inventory', viewInventory], finder: ['Inventory Finder', viewFinder], lists: ['Sourcing Lists', finder.lists], money: ['Finances', viewMoney], subs: ['Subscriptions', subs.view], social: ['Social Media', social.view], insights: ['Analytics', viewInsights], auto: ['Automations', viewAuto], assistant: ['Assistant', viewAssistant], settings: ['Settings', viewSettings] };
 
-if (PHONE) for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k];
+if (PHONE) { for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k]; VIEWS.write = ['Generate Listing', phone.write]; VIEWS.lists[1] = () => [phone.back(), ...finder.lists()]; }
 
 const fastWatch = () => [state.nifty, state.mail].some((x) => x.on && x.status === 'ok');
 function watchText() {
@@ -1202,7 +1208,7 @@ function newSale() { if (!localStorage.getItem('seenSales')) sawSales(); const s
 function renderNav() {
   const counts = needs(), ping = newSale();
   const tabButton = (id, cls) => el('button', { type: 'button', class: cls, 'aria-current': tab === id ? 'page' : null, onclick: () => go(id) }, ICONS[id] && icon(ICONS[id]), VIEWS[id][0], id === 'sales' && ping && el('span', { class: 'ping' }, el('span', { class: 'hush' }, 'New sale')), counts[id] > 0 && el('span', { class: 'count' }, String(counts[id])));
-  $('tabs').replaceChildren(...Object.keys(VIEWS).filter((id) => !UNDER[id]).map((id) => {
+  if (PHONE) phone.nav(tab, counts, ping); else $('tabs').replaceChildren(...Object.keys(VIEWS).filter((id) => !UNDER[id]).map((id) => {
     const inside = Object.keys(UNDER).filter((x) => UNDER[x] === id), open = unfolded === id;
     if (!inside.length) return tabButton(id, id === 'settings' ? 'last' : '');
     const fold = el('button', { type: 'button', class: 'fold', 'aria-expanded': String(open), 'aria-label': `More under ${VIEWS[id][0]}`, onclick: () => { unfolded = open ? '' : id; renderNav(); $('tabs').querySelector(`[data-fold=${id}]`).focus(); } }, icon('m9 6 6 6-6 6'));

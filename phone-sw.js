@@ -6,7 +6,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     const box = await caches.open('tinyhub');
     try {
-      const r = await fetch(e.request);
+      const r = await fetch(e.request.url, { cache: 'no-cache' }); // ask the site each time, or an update can take 10 minutes to show
       if (r.ok) e.waitUntil(box.put(e.request, r.clone()));
       return r;
     } catch (err) {

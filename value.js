@@ -8,6 +8,7 @@ import { send, el, button, link, field, select, icon, photo, usd, ago, toCheck }
 
 const PLUS = 'M12 5v14M5 12h14', X = 'M7 7l10 10M17 7 7 17', CAM = 'M4 8h3l2-3h6l2 3h3v11H4ZM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7Z';
 const dollars = (n) => usd(n).replace(/\.00$/, ''), range = (a, b) => (a === b ? dollars(a) : `${dollars(a)} – ${dollars(b)}`);
+const PHONE = !!globalThis.PHONE, thumbs = (list) => (PHONE ? el('div', {}, list) : list); // on a phone they scroll beside the big photo
 const START = () => ({ id: '', photos: [], hint: '', r: null, value: null, sold: [] });
 
 export function valuePage({ act, toast, modal, closeModal, getState, redraw, openSetting, addItem }) {
@@ -39,7 +40,7 @@ export function valuePage({ act, toast, modal, closeModal, getState, redraw, ope
   async function price(look) {
     step('Finding sold listings like it…');
     const { search, wider, brand } = look.r; let why = '';
-    if (!globalThis.PHONE) try { look.sold = await send('soldLike', { searches: [search, wider], brand }); } catch (e) { look.sold = []; why = e.message; }
+    if (!PHONE) try { look.sold = await send('soldLike', { searches: [search, wider], brand }); } catch (e) { look.sold = []; why = e.message; }
     look.value = v.valueOf(look.r, look.sold);
     if (why) toast(`Sold listings could not be read: ${why}`, true);
   }
@@ -75,15 +76,15 @@ export function valuePage({ act, toast, modal, closeModal, getState, redraw, ope
     const over = (on) => (e) => { e.preventDefault(); e.currentTarget.classList.toggle('over', on); };
     const box = { ondragover: over(true), ondragleave: over(false), ondrop: (e) => { e.preventDefault(); if (!busy) add(e.dataTransfer.files); } };
     const hint = el('input', { value: now.hint, maxLength: 300, placeholder: 'Anything you know, like “neck tag says Talon zip”', oninput: (e) => { now.hint = e.target.value; } });
-    return el('div', { class: 'vleft' },
-      n ? el('div', { class: 'vbig', ...box }, photo(now.photos[big], `Photo ${big + 1}`, true)) : el('div', { class: 'drop vbig', ...box }, icon(CAM), el('p', {}, 'Front, back, tags and any flaws work best')),
-      n > 0 && el('div', { class: 'vthumbs' }, now.photos.map((id, i) => el('span', { class: i === big ? 'on' : '' }, el('button', { type: 'button', 'aria-label': `Show photo ${i + 1}`, 'aria-pressed': String(i === big), onclick: () => { big = i; redraw(); } }, photo(id)),
-        !busy && el('button', { type: 'button', class: 'off', 'aria-label': `Remove photo ${i + 1}`, title: 'Remove', onclick: () => { now.photos = now.photos.filter((p) => p !== id); changedPhotos = true; forget([id]); redraw(); } }, icon(X))))),
-      chooser, el('p', { class: 'muted' }, `Up to ${v.MOST} photos, JPG or PNG. The AI looks at the first ${v.SENT}.`),
+    const shots = [n ? el('div', { class: 'vbig', ...box }, photo(now.photos[big], `Photo ${big + 1}`, true)) : el('div', { class: 'drop vbig', ...box }, icon(CAM), el('p', {}, 'Front, back, tags and any flaws work best')),
+      n > 0 && el('div', { class: 'vthumbs' }, thumbs(now.photos.map((id, i) => el('span', { class: i === big ? 'on' : '' }, el('button', { type: 'button', 'aria-label': `Show photo ${i + 1}`, 'aria-pressed': String(i === big), onclick: () => { big = i; redraw(); } }, photo(id)),
+        !busy && el('button', { type: 'button', class: 'off', 'aria-label': `Remove photo ${i + 1}`, title: 'Remove', onclick: () => { now.photos = now.photos.filter((p) => p !== id); changedPhotos = true; forget([id]); redraw(); } }, icon(X))))))];
+    const rest = [chooser, el('p', { class: 'muted' }, `Up to ${v.MOST} photos, JPG or PNG. The AI looks at the first ${v.SENT}.`),
       field('Hint for the AI (optional)', hint),
       el('button', { type: 'button', class: 'primary vgo', disabled: !n || !!busy, onclick: () => identify(false) }, busy ? 'Working…' : now.r ? 'Identify again' : 'Identify and value'),
       busy && el('p', { class: 'fsaid', id: 'vsaid', role: 'status' }, busy),
-      n > 0 && !busy && button('Start over', () => { const old = now.id ? [] : now.photos; now = START(); big = 0; forget(old); redraw(); }, 'plain'));
+      n > 0 && !busy && button('Start over', () => { const old = now.id ? [] : now.photos; now = START(); big = 0; forget(old); redraw(); }, 'plain')];
+    return PHONE ? [el('div', { class: `vshots${n ? ' many' : ''}` }, shots), el('div', { class: 'vleft' }, rest)] : [el('div', { class: 'vleft' }, shots, rest)];
   }
   const line = (l, x) => x && el('div', {}, el('span', { class: 'muted' }, l), el('b', {}, x));
   function idPanel() {
@@ -104,20 +105,22 @@ export function valuePage({ act, toast, modal, closeModal, getState, redraw, ope
       el('p', { class: 'muted' }, x.from === 'sold' ? `From ${x.n} sold Poshmark listings like it. An accepted offer can be lower than the price shown there.` : 'The AI’s own estimate: too few sold listings matched. Check the links before you buy.'));
   }
   const soldPanel = () => el('section', { class: 'panel' }, el('h2', {}, 'Sold listings like it'),
-    now.sold.length ? el('div', { class: 'vsold' }, now.sold.slice(0, 6).map((c) => el('a', { href: c.url, target: '_blank', rel: 'noopener' }, el('span', { class: 'shot' }, c.img && remote(c)), el('span', { class: 'vt' }, c.title), el('span', { class: 'row' }, el('b', {}, c.price), el('span', { class: 'chip sold' }, 'Sold'))))) : el('p', { class: 'muted' }, 'None were found that clearly match.'),
+    now.sold.length ? el('div', { class: 'vsold' }, now.sold.slice(0, 6).map((c) => el('a', { href: c.url, target: '_blank', rel: 'noopener' }, el('span', { class: 'shot' }, c.img && remote(c)), el('span', { class: 'vt' }, c.title), el('span', { class: 'row' }, el('b', {}, c.price), el('span', { class: 'chip sold' }, 'Sold'))))) : el('p', { class: 'muted' }, PHONE ? 'Your PC can read these for you. On your phone, use the links.' : 'None were found that clearly match.'),
     el('div', { class: 'row flinks' }, el('span', { class: 'muted' }, 'Look for yourself:'), v.valueLinks(now.r).map(([l, u]) => link(l, u))));
   const savedCard = (x) => el('div', { class: 'card vcard' }, el('button', { type: 'button', class: 'thumb', 'aria-label': `Open ${x.r.name}`, onclick: () => { if (busy) return; now = structuredClone(x); big = 0; changedPhotos = false; redraw(); scrollTo(0, 0); } }, x.photos[0] ? photo(x.photos[0], '', true) : icon(CAM)),
     el('div', { class: 'about' }, el('b', {}, x.r.name), el('span', { class: 'price' }, x.value ? range(x.value.low, x.value.high) : 'No price yet'), el('span', { class: 'muted' }, `${x.r.confidence}% sure · saved ${ago(x.at)}`),
-      el('div', { class: 'row' }, button('Add to inventory', () => toItem(x), 'primary'), button('Delete', async () => { if (confirm(`Delete “${x.r.name}” and its photos?`) && await act('dropLook', { id: x.id }, 'Deleted.') && now.id === x.id) now = START(); redraw(); }, 'plain'))));
+      el('div', { class: 'row' }, button(PHONE ? 'Create listing' : 'Add to inventory', () => toItem(x), 'primary'), button('Delete', async () => { if (confirm(`Delete “${x.r.name}” and its photos?`) && await act('dropLook', { id: x.id }, 'Deleted.') && now.id === x.id) now = START(); redraw(); }, 'plain'))));
 
   function view() {
-    const saved = getState().looks;
+    const saved = getState().looks, [shots, rest] = photosPanel();
+    const main = el('button', { type: 'button', class: 'primary', disabled: !!busy, onclick: () => toItem(now) }, PHONE ? 'Create listing' : 'Add to inventory now'), keep = el('button', { type: 'button', disabled: !!busy, onclick: later }, now.id ? 'Save changes' : PHONE ? 'Save' : 'Save for later');
+    const doing = now.r && el('div', { class: 'row even vdo' }, PHONE ? [keep, main] : [main, keep]);
+    const right = el('div', { class: 'vright' }, now.r ? [idPanel(), valuePanel(), PHONE ? [doing, soldPanel()] : [soldPanel(), doing],
+      el('p', { class: 'muted' }, `AI estimates are a guide. They don’t prove an item is real or promise a price.`)]
+      : el('div', { class: 'panel empty' }, 'Add photos and choose Identify and value. You’ll see what it is, how sure the AI is, and what similar items sold for.'));
     return [el('div', { id: 'value' },
-      el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Identify & Value an Item'), el('p', { class: 'muted' }, 'Upload photos to identify your find and estimate its resale potential.'))),
-      el('div', { class: 'vgrid' }, photosPanel(), el('div', { class: 'vright' }, now.r ? [idPanel(), valuePanel(), soldPanel(),
-        el('div', { class: 'row' }, el('button', { type: 'button', class: 'primary', disabled: !!busy, onclick: () => toItem(now) }, 'Add to inventory now'), el('button', { type: 'button', disabled: !!busy, onclick: later }, now.id ? 'Save changes' : 'Save for later')),
-        el('p', { class: 'muted' }, 'Add to inventory opens the item filled in, where you can add more photos and pick marketplaces. AI estimates are a guide. They don’t prove an item is real or promise a price.')]
-        : el('div', { class: 'panel empty' }, 'Add photos and choose Identify and value. You’ll see what it is, how sure the AI is, and what similar items sold for.'))),
+      el('div', { class: 'top' }, PHONE && el('span', { class: 'tile' }, icon(CAM)), el('div', { class: 'heading' }, el('h1', {}, PHONE ? 'Identify & Value' : 'Identify & Value an Item'), el('p', { class: 'muted' }, 'Upload photos to identify your find and estimate its resale potential.'))),
+      el('div', { class: 'vgrid' }, PHONE && now.r ? [shots, right, rest] : [shots, rest, right]),
       saved.length > 0 && [el('h2', {}, `Saved for later (${saved.length})`), el('div', { class: 'cards' }, saved.map(savedCard))])];
   }
   return { view };

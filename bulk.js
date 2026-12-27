@@ -15,8 +15,8 @@ const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const blank = () => ({ id: crypto.randomUUID(), photos: [], note: '', price: '', cost: '', sku: '', qty: '', weightOz: '', condition: '', out: null, error: '' });
 const start = () => { const rows = Array.from({ length: 10 }, blank); return { step: 1, at: rows[0].id, rows }; };
 
-// Every photo a page of unfinished rows is holding on to.
-export async function bulkPhotos() { return ((await chrome.storage.local.get('bulk')).bulk?.rows || []).flatMap((r) => r.photos); }
+// Every photo that unfinished rows are holding on to, here and in Quick Listing on the phone.
+export async function bulkPhotos() { const { bulk, quick } = await chrome.storage.local.get(['bulk', 'quick']); return [...(bulk?.rows || []), ...(quick ? [quick.now, ...quick.rows] : [])].flatMap((r) => r.photos); }
 
 export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, refresh, openSetting, spreadsheet, saved }) {
   let b = start(), drag = null, timer, running = false, stop = false;

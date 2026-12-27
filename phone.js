@@ -6,6 +6,7 @@ import { addFile, toBase64 } from './lib/photos.js';
 import { el, button, field, icon, photo } from './lib/ui.js';
 
 const I = {
+  bolt: 'M13 3 5 14h6l-1 7 8-11h-6Z',
   menu: 'M4 6h16M4 12h16M4 18h16', plus: 'M12 5v14M5 12h14', next: 'm9 6 6 6-6 6', tick: 'm5 12.500 4.500 4.500L19 7.500', pen: 'M4 20h4L19 9l-4-4L4 16ZM13 7l4 4',
   cam: 'M4 8h3l2-3h6l2 3h3v11H4ZM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7Z', spark: 'm11 4 2 6 6 2-6 2-2 6-2-6-6-2 6-2ZM19 3v4M17 5h4', flame: 'M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-2 1-3.500 2-4.500 0 2 1 3 2 3 0-4 0-6 2-9.500Z',
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', cal: 'M5 6h14v14H5ZM5 10h14M9 3v4M15 3v4', trend: 'm3 17 6-6 4 4 8-8M15 7h6v6',
@@ -26,6 +27,7 @@ export function phonePages({ icons, toast, modal, closeModal, getState, redraw, 
     [icons.money, 'Finances', 'Profit, expenses and bank statements', () => go('money')], [I.cal, 'Subscriptions', 'What renews and when', () => go('subs')], [icons.insights, 'Analytics', 'What sells, where and how fast', () => go('insights')],
     [icons.assistant, 'Assistant', 'Ask about your business', () => go('assistant')], [icons.settings, 'Settings', 'Sync, AI, appearance and backups', () => go('settings')]]);
   const add = () => sheet('Add', [
+    [I.bolt, 'Quick Listing', 'Photos of one item after another. AI writes them as you go', () => go('quick')],
     [I.cam, 'Identify & Value', 'Find out what it is and what it’s worth', () => openFinder('value')], [I.spark, 'Generate Listing', 'Let AI write it from your photos', () => { if (!busy) g = FRESH(); go('write'); }], [I.pen, 'Add item', 'Type in the details yourself', () => addItem()]]);
 
   // The logo on one line, and the menu button.

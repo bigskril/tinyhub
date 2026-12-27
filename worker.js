@@ -976,7 +976,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 // ---------- Phone and PC sync ----------
 
 async function forgetPhotos(ids) {
-  const { bulk } = await chrome.storage.local.get('bulk'), kept = new Set([...(bulk?.rows || []).flatMap((r) => r.photos), ...photosOf(await load())]);
+  const { bulk, quick } = await chrome.storage.local.get(['bulk', 'quick']), kept = new Set([...[...(bulk?.rows || []), ...(quick ? [quick.now, ...quick.rows] : [])].flatMap((r) => r.photos), ...photosOf(await load())]);
   for (const id of ids) if (!kept.has(id)) await Promise.all([id, ...copiesOf(id)].map(deletePhoto)).catch(() => {}); // and its smaller copies
 }
 const PHONE = !!globalThis.PHONE;

@@ -49,6 +49,8 @@ const value = valuePage({ act, toast, modal, closeModal: () => closeModal(), get
   redraw: async () => { await refresh(); if (tab === 'finder' && finderTab === 'value') { const y = scrollY; render(); scrollTo(0, y); } } });
 const phone = PHONE && (await import('./phone.js')).phonePages({ icons: ICONS, toast, modal, closeModal: () => closeModal(), getState: () => state, go: (id) => go(id), openSetting: (id) => openSetting(id), addItem: (start) => editor(null, start),
   openFinder: (id) => { finderTab = id; go('finder'); }, redraw: () => { if (tab === 'write') render(); } });
+const quick = PHONE && (await import('./quick.js')).quickPage({ toast, getState: () => state, showDrafts: () => showDrafts(), redraw: () => { if (tab === 'quick') { const y = scrollY; render(); scrollTo(0, y); } },
+  openItem: async (id) => { await refresh(); editor(cat.findItem(state, id)); } });
 const finderPart = () => (finderTab === 'value' ? value.view() : finderTab === 'lists' ? finder.lists() : finder.view());
 const viewFinder = () => (PHONE ? (finderTab === 'start' ? phone.start() : [phone.back(), ...finderPart()]) : [segments('Inventory Finder', [['value', 'Identify & Value'], ['brands', 'Trending Brands'], ['lists', 'Sourcing Lists']], finderTab, (k) => { finderTab = k; render(); }), ...finderPart()]);
 
@@ -1194,7 +1196,7 @@ function viewSettings() {
 
 const VIEWS = { home: ['Dashboard', viewHome], sales: ['Sales', viewSales], todo: ['Listings', viewTodo], bulk: ['Bulk Listing', bulk.view], inventory: ['Inventory', viewInventory], finder: ['Inventory Finder', viewFinder], money: ['Finances', viewMoney], subs: ['Subscriptions', subs.view], social: ['Social Media', social.view], insights: ['Analytics', viewInsights], auto: ['Automations', viewAuto], assistant: ['Assistant', viewAssistant], settings: ['Settings', viewSettings] };
 
-if (PHONE) { for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k]; VIEWS.write = ['Generate Listing', phone.write]; }
+if (PHONE) { for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k]; VIEWS.write = ['Generate Listing', phone.write]; VIEWS.quick = ['Quick Listing', quick.view]; }
 
 const fastWatch = () => [state.nifty, state.mail].some((x) => x.on && x.status === 'ok');
 const ownPage = (mp) => state.settings.pages || (mp === 'ebay' && keys?.ebayRefresh); // checked by itself, not through Nifty or Gmail
@@ -1259,4 +1261,5 @@ await refresh();
 await startLog(state.finds); aiLog = await readLog();
 keys = await secrets.get();
 await bulk.load();
+if (PHONE) await quick.load();
 go(Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'home');

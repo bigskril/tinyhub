@@ -1315,6 +1315,7 @@ const EDITS = {
   addPosted: (s, m) => social.addPosted(s, m.posts),
   socialAuto: (s, m) => { s.settings.social.daily = !!m.on; s.settings.social.wait = {}; },
   editPosted: (s, m) => social.editPosted(s, m.id, m.target, m.edit),
+  saveShipped: (s, m) => places.saveShipped(s, m.rows),
   saveGoal: (s, m) => cat.saveGoal(s, m.goal),
   deleteGoal: (s, m) => cat.deleteGoal(s, m.id),
   addReview: (s, m) => statements.addReview(s, m.review),

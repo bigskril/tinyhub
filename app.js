@@ -869,25 +869,41 @@ function daysPicker() {
 
 let place = ''; // the state picked on the map
 function shippedMap() {
-  const p = byPlace(state, ...span()), most = Math.max(1, ...p.states.map((x) => x.revenue)), at = p.states.find((x) => x.st === place);
-  if (!p.total) return [];
+  const p = byPlace(state, ...span()), by = p.states.some((x) => x.revenue) ? 'revenue' : 'sales', most = Math.max(1, ...p.states.map((x) => x[by])), at = p.states.find((x) => x.st === place);
   const pick = (st) => { place = st === place ? '' : st; const y = scrollY; render(); scrollTo(0, y); document.querySelector(`.usmap [data-st="${st}"]`)?.focus({ preventScroll: true }); };
-  const sums = (x) => `${usd(x.revenue)} · ${x.sales} sold`;
+  const sums = (x) => (x.revenue ? `${usd(x.revenue)} · ${x.sales} sold` : `${x.sales} sold`);
   const tile = ([st, [full, col, row]]) => {
     const x = p.states.find((y) => y.st === st), spot = `grid-area:${row} / ${col}`;
     if (!x) return el('span', { style: spot, title: full }, st);
-    const share = Math.round(45 + (x.revenue / most) * 55); // even the smallest stands out from a state with none
-    const b = el('button', { type: 'button', 'aria-pressed': String(st === place), 'aria-label': `${full}: ${x.sales} sold, ${usd(x.revenue)}`, title: `${full}: ${sums(x)}`, style: `${spot};--share:${share}%`, onclick: () => pick(st) }, st, el('b', {}, x.sales));
+    const share = Math.round(45 + (x[by] / most) * 55); // even the smallest stands out from a state with none
+    const b = el('button', { type: 'button', 'aria-pressed': String(st === place), 'aria-label': `${full}: ${sums(x)}`, title: `${full}: ${sums(x)}`, style: `${spot};--share:${share}%`, onclick: () => pick(st) }, st, el('b', {}, x.sales));
     b.dataset.st = st; return b;
   };
   const missing = p.total - p.known;
   return [el('h2', {}, 'Where your sales shipped'), el('section', { class: 'panel' },
-    p.known > 0 && [el('p', { class: 'muted' }, 'Each number is items sold. A stronger color means more money. Pick a state to see its cities.'),
+    p.states.length > 0 && [el('p', { class: 'muted' }, `Each number is items sold. A stronger color means more ${by === 'revenue' ? 'money' : 'items'}. Pick a state to see its cities.`),
       el('div', { class: 'shipped' }, el('div', { class: 'usmap', role: 'group', 'aria-label': 'Sales by state' }, Object.entries(STATES).map(tile)),
         el('div', { class: 'spots' }, el('div', { class: 'row' }, el('h3', { class: 'grow' }, at ? at.name : 'All states'), at && button('All states', () => pick(at.st), 'plain')), at && el('p', { class: 'muted' }, sums(at)),
-          bars((at ? at.cities : p.states).map((x) => [x.name, x.revenue, sums(x)]))))],
-    missing > 0 && el('div', { class: 'row', style: p.known ? 'margin-top:14px' : '' }, el('span', { class: 'muted grow' }, `${p.known ? `${p.known} of ${p.total} sales are on the map.` : 'No locations yet.'} Cities and states come from ${TELLS.map(name).join(' and ')} sale emails. Other marketplaces leave them out.`),
-      !WEB && state.mail.on && slow('Find past locations', 'Reading emails…', async () => { const n = await send('findPlaces'); toast(n ? `Found where ${plural(n, 'sale')} went.` : 'No new locations found in your emails.'); await refresh(); render(); })))];
+          bars((at ? at.cities : p.states).map((x) => [x.name, x[by], sums(x)]))))],
+    missing > 0 && el('div', { class: 'row', style: p.states.length ? 'margin-top:14px' : '' }, el('span', { class: 'muted grow' }, `${p.known ? `${p.known} of ${p.total} sales are on the map.` : 'No locations found yet.'} Cities and states come from ${TELLS.map(name).join(' and ')} sale emails. Other marketplaces leave them out.`),
+      !WEB && state.mail.on && slow('Find past locations', 'Reading emails…', async () => { const n = await send('findPlaces'); toast(n ? `Found where ${plural(n, 'sale')} went.` : 'No new locations found in your emails.'); await refresh(); render(); })),
+    el('div', { class: 'row', style: p.states.length || missing ? 'margin-top:14px' : '' }, el('span', { class: 'muted grow' }, !p.typed ? 'You can also type in what you shipped to each state.' : days === '0' ? `Includes ${plural(p.typed, 'item')} you typed in.` : `The ${plural(p.typed, 'item')} you typed in have no dates, so they only show under All time.`),
+      p.typed > 0 && days !== '0' && button('Show all time', () => { days = '0'; render(); }, 'plain'), button(p.typed ? 'Edit what I typed' : 'Type in states', shippedDialog)))];
+}
+function shippedDialog() {
+  const found = new Map(byPlace({ ...state, shipped: [] }, 0, Infinity).states.map((x) => [x.st, x.sales])), typed = new Map(state.shipped.map((x) => [x.id, x]));
+  let edited = false;
+  const box = (st, key, label, props) => el('input', { type: 'number', name: `${st}.${key}`, min: 0, value: typed.get(st)?.[key] || '', 'aria-label': `${STATES[st][0]}, ${label}`, ...props });
+  const f = el('form', { oninput: () => { edited = true; }, onsubmit: async (e) => {
+    e.preventDefault(); const x = f.elements;
+    if (!await act('saveShipped', { rows: Object.keys(STATES).map((id) => ({ id, sales: x[`${id}.sales`].value, revenue: x[`${id}.revenue`].value })) }, 'Map saved.')) return;
+    closeModal(); days = '0'; await refresh(); render();
+  } },
+  el('p', { class: 'muted' }, 'Fill in the states you want and leave the rest empty. These are added to what TinyHub found by itself, so leave those out. Only this map changes, not your sales or Finances.'),
+  el('div', { class: 'typed' }, el('b', {}, 'State'), el('b', {}, 'Items'), el('b', {}, 'Money ($)'),
+    Object.entries(STATES).sort((a, b) => a[1][0].localeCompare(b[1][0])).map(([st, [full]]) => [el('span', {}, full, found.has(st) && el('small', { class: 'muted' }, `${found.get(st)} found`)), box(st, 'sales', 'items shipped', { step: 1, inputmode: 'numeric' }), box(st, 'revenue', 'money, optional', { step: 0.01, inputmode: 'decimal', placeholder: 'Optional' })])),
+  el('div', { class: 'foot stay' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', () => leaveModal())));
+  modal('Where you shipped', f); guard = () => !edited || confirm('Close without saving what you typed?');
 }
 
 function viewInsights() {

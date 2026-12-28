@@ -548,11 +548,13 @@ async function watchRoutes(request, env, path, id) {
   return reply({ sent: await alertPhones(env, id, { title: 'Alerts are on', body: 'TinyHub will tell you here when something sells.' }) > 0 });
 }
 
+const LINKS = { '/download': 'https://github.com/bigskril/tinyhub/archive/refs/heads/main.zip', '/help': 'https://github.com/bigskril/tinyhub/issues' }; // so people see tinyhub.us
 async function answer(request, env) {
   const url = new URL(request.url), { pathname } = url, google = !!(env.GOOGLE_ID && env.GOOGLE_SECRET), day = new Date().toISOString().slice(0, 10), month = day.slice(0, 7), ai = Object.hasOwn(AIS, pathname) && AIS[pathname];
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   if (pathname === '/' && /^(www\.)?tinyhub\.us$/.test(url.hostname)) return website(url, env);
   if (pathname === '/') return reply({ tinyhub: 'ai', working: true });
+  if (Object.hasOwn(LINKS, pathname)) return Response.redirect(LINKS[pathname], 302);
   if (pathname === '/google/back') return googleBack(url);
   if (!env.DB) return no('The AI server has no database yet. Add the DB binding in Cloudflare.', 501);
   await setUp(env.DB);

@@ -1123,7 +1123,7 @@ const PHONE_APP = 'https://tinyhub.us/', OLD_ADDRESS = WEB && location.hostname 
 // Data stays with the address it was saved under, so a device that has some syncs, then opens the new address with a one-time code.
 const moving = () => OLD_ADDRESS && el('div', { class: 'panel row' }, el('div', { class: 'grow' }, el('b', {}, 'TinyHub has moved to tinyhub.us'), el('p', { class: 'muted' }, canPair() ? 'Your items come along. Afterwards, add the new page to your home screen and remove the old icon.' : 'Sign in with your account here first, so your items can come along.')),
   canPair() && slow('Move this device', 'Moving…', async () => { const info = await send('syncNow'); if (info?.error || info?.ask) throw new Error(info.error || 'Sync has a question for you first. Open Settings > Phone and PC sync.'); location.assign(`${PHONE_APP}#connect=${await send('makePair')}`); }, 'primary'));
-const PC_STEPS = ['Open https://github.com/bigskril/tinyhub, choose Code, then Download ZIP.', 'Unzip it into a folder you will keep, like Documents.', 'Open your browser’s extensions page and turn on Developer mode.', 'Choose Load unpacked and pick the unzipped folder that has manifest.json in it.',
+const PC_STEPS = [`Open ${PHONE_APP}download. It saves a ZIP file.`, 'Unzip it into a folder you will keep, like Documents.', 'Open your browser’s extensions page and turn on Developer mode.', 'Choose Load unpacked and pick the unzipped folder that has manifest.json in it.',
   SHARED_AI ? 'Open TinyHub and create your account. That turns on AI.' : 'Open TinyHub. If I gave you an AI code, paste it in Settings > AI.', 'In My Account, connect your first store.'];
 const SHARE = `TinyHub helps you run your reselling business. Your copy starts empty and is only yours.
 
@@ -1131,7 +1131,7 @@ Try it on a phone or computer: open ${PHONE_APP} and sign up. On a phone, add it
 
 To connect your stores, add it to your browser on a PC (Chrome, Brave, Edge or Opera):
 ${PC_STEPS.map((x, n) => `${n + 1}. ${x}`).join('\n')}`;
-const getExtension = () => modal('Get the TinyHub extension', el('p', { class: 'muted' }, 'For Chrome, Brave, Edge or Opera on a PC.'), el('ol', {}, PC_STEPS.map((x) => el('li', {}, x))), el('div', { class: 'foot' }, el('a', { class: 'btn', href: 'https://github.com/bigskril/tinyhub', target: '_blank', rel: 'noopener' }, 'Open the download page')));
+const getExtension = () => modal('Get the TinyHub extension', el('p', { class: 'muted' }, 'For Chrome, Brave, Edge or Opera on a PC.'), el('ol', {}, PC_STEPS.map((x) => el('li', {}, x))), el('div', { class: 'foot' }, el('a', { class: 'btn', href: `${PHONE_APP}download`, target: '_blank', rel: 'noopener' }, 'Download')));
 // Fills the shape from the middle of the picture, small enough to save with your settings.
 async function cropPhoto(file, width, height) {
   const m = await createImageBitmap(file), scale = Math.max(width / m.width, height / m.height), w = width / scale, h = height / scale, c = Object.assign(document.createElement('canvas'), { width, height });

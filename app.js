@@ -339,9 +339,9 @@ function viewShip() {
     way.length > 0 && [el('h2', {}, `Shipped (${way.length})`), el('div', { class: 'sales parcels' }, way.map((s) => parcel(s, true)))],
     !WEB && state.mail.on && noQr(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(noQr(state).length, 'order')} without a QR code yet. New ones come in with the sale emails.`),
       slow('Find QR codes', 'Reading emails…', async () => { const n = await send('findQr'); await refresh(); render(); toast(n ? `Found ${plural(n, 'QR code')}.` : 'No QR codes in your emails for these orders.'); })),
-    !WEB && untracked(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(untracked(state).length, 'order')} without a tracking number. TinyHub looks on the order pages by itself every 3 hours, out of sight.`),
+    !WEB && untracked(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(untracked(state).length, 'order')} without a tracking number. Look now reads the order pages in a minimized window.`),
       slow('Look now', 'Reading order pages…', async () => { const { found, left, why } = await send('findTracking'); await refresh(); render(); toast(`${found ? `Found ${plural(found, 'tracking number')}.` : 'No new tracking numbers.'}${why ? ` ${why}` : left ? ` ${plural(left, 'order')} ${left === 1 ? 'doesn’t' : 'don’t'} show one yet.` : ''}`, !!why && !found); })),
-    el('p', { class: 'muted' }, 'Updated with every sales check, from your sold pages and from marketplace emails when Gmail is connected. If a site doesn’t say an order was shipped, choose Already shipped. Add the tracking number for a direct link to the carrier. Sales in person don’t show here.'),
+    el('p', { class: 'muted' }, 'Updated with every sales check, and from marketplace emails when Gmail is connected. If a site doesn’t say an order was shipped, choose Already shipped. Add the tracking number for a direct link to the carrier. Sales in person don’t show here.'),
   ].flat();
 }
 
@@ -361,7 +361,7 @@ function viewSales() {
     today.unpriced > 0 && el('p', { class: 'muted' }, `${today.unpriced} of today’s sales ${today.unpriced > 1 ? 'have' : 'has'} no price yet. Open a sale to add it.`),
     el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), WEB ? null : !state.settings.paused && (slowWatch() || fastWatch()) ? el('span', { class: 'state good', title: watchText() }, 'Live sync') : [el('span', { class: 'state off' }, 'Sync off'), button('Turn on', () => openSetting('checks'))]),
     open.length + done.length ? el('div', { class: 'sales' }, [...open, ...shown].map(saleRow), done.length > 8 && button(showAll ? 'Show fewer' : `Show ${Math.min(done.length, 100) - 8} more`, () => { showAll = !showAll; render(); }, 'more')) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
-    ...(WEB ? [] : [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Marketplace checks'), state.settings.pages && Object.values(state.checks).some((c) => c.seen) && button('Show check details', checkDetails, 'plain')),
+    ...(WEB ? [] : [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Marketplace checks'), Object.values(state.checks).some((c) => c.seen) && button('Show check details', checkDetails, 'plain')),
     el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, state.nifty.on && el('tr', {}, el('td', {}, 'Nifty'), el('td', {}, el('span', { class: `state ${state.nifty.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.nifty.status] || CHECK.error)), el('td', { class: 'muted' }, state.nifty.status === 'ok' ? 'Asked every minute for new sales on eBay, Poshmark, Mercari and Depop.' : state.nifty.detail)), state.mail.on && el('tr', {}, el('td', {}, 'Sale emails'), el('td', {}, el('span', { class: `state ${state.mail.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.mail.status] || CHECK.error)), el('td', { class: 'muted' }, state.mail.status === 'ok' ? 'Gmail is asked every minute for new sale emails.' : state.mail.detail)), MARKET_IDS.filter(ownPage).map((mp) => {
       const c = state.checks[mp], on = state.settings.markets[mp].on;
       const tone = !c ? 'off' : c.status === 'ok' ? 'good' : c.status === 'none' ? 'off' : 'bad';
@@ -1440,11 +1440,9 @@ function settingParts() {
   });
   const save = (read) => (e) => { e.preventDefault(); act('saveSettings', { settings: read(e.target.elements) }, 'Settings saved.'); };
   const perMarket = (read) => Object.fromEntries(MARKET_IDS.map((m) => [m, read(m)]));
-  const saleChecks = el('form', { onsubmit: save((x) => ({ auto: x.auto.checked, pages: x.pages.checked, interval: x.interval.value, markets: perMarket((m) => ({ on: x[`on.${m}`].checked })) })) },
+  const saleChecks = el('form', { onsubmit: save((x) => ({ auto: x.auto.checked, interval: x.interval.value, markets: perMarket((m) => ({ on: x[`on.${m}`].checked })) })) },
     el('div', { class: 'row' }, check('auto', 'Check for sales automatically, every', s.auto), el('input', { name: 'interval', type: 'number', min: 5, max: 720, value: s.interval, style: 'width:80px', 'aria-label': 'Minutes' }), 'minutes'),
     el('p', { class: 'muted' }, 'Connected Nifty, Gmail and eBay are asked every 30 seconds in the background, without opening anything. Nifty covers eBay, Poshmark, Mercari and Depop. Vinted and Facebook need Gmail.'),
-    check('pages', 'Also open each site’s sold page on this timer (this uses a tab)', s.pages),
-    el('p', { class: 'muted' }, 'Only a backup for when Nifty and Gmail aren’t connected. The shortest is 5 minutes, and under 15 makes a human check or account limit more likely.'),
     el('fieldset', { style: 'margin:16px 0' }, el('legend', {}, 'Sites to check'), el('p', { class: 'muted' }, 'Turn off any site whose rules you’re unsure about.'), el('div', { class: 'grid' }, MARKET_IDS.map((m) => check(`on.${m}`, name(m), s.markets[m].on)))),
     el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save sale checks')));
   const pricing = el('form', { onsubmit: save((x) => ({ pricing: perMarket((m) => ({ percent: x[`pct.${m}`].value, end99: x[`end.${m}`].checked })) })) },
@@ -1528,7 +1526,7 @@ if (WEB) for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k];
 if (PHONE) { VIEWS.write = ['Generate Listing', phone.write]; VIEWS.quick = ['Quick Listing', quick.view]; }
 
 const fastWatch = () => [state.nifty, state.mail].some((x) => x.on && x.status === 'ok');
-const ownPage = (mp) => state.settings.pages || (mp === 'ebay' && keys?.ebayRefresh); // checked by itself, not through Nifty or Gmail
+const ownPage = (mp) => mp === 'ebay' && keys?.ebayRefresh; // checked by itself, not through Nifty or Gmail
 const slowWatch = () => state.settings.auto && MARKET_IDS.some((m) => state.settings.markets[m].on && ownPage(m));
 function watchText() {
   const s = state.settings, fast = fastWatch();
@@ -1584,7 +1582,8 @@ async function changed() {
   if (tab === 'social') { renderNav(); social.refresh(); return; } // the composer stays exactly as you left it
   if (tab === 'inventory' && typing) { renderNav(); refreshTable(); } else if (typing || (tab === 'finder' && document.querySelector('#finder select:focus')) || ['auto', 'settings', 'account', 'assistant', 'bulk'].includes(tab)) renderNav(); else render();
 }
-chrome.storage.onChanged.addListener((c) => { if (c.state || c.busy || c.niftyBusy) changed();
+let soon = 0; // changes that come together are drawn together
+chrome.storage.onChanged.addListener((c) => { if (c.state || c.busy || c.niftyBusy) soon ||= setTimeout(() => { soon = 0; changed(); }, 150);
   if (c.updateReady && !WEB) $('update').hidden = false;
   if (c.syncInfo) { synced = c.syncInfo.newValue || {}; showSync(); }
   if (c.aiLog) { aiLog = c.aiLog.newValue || null; $('dev')?.replaceChildren(...developer()); } });

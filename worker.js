@@ -37,15 +37,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- Saved data ----------
 
-const load = async () => social.upgradePosts(cat.upgrade((await chrome.storage.local.get('state')).state));
+const saved = async () => (await chrome.storage.local.get('state')).state, ready = (state) => social.upgradePosts(cat.upgrade(state));
+const load = async () => ready(await saved());
 
 // One change at a time, so background work can't overwrite something you just clicked.
 let queue = Promise.resolve();
 function change(fn) {
   const run = queue.then(async () => {
-    const state = await load();
-    const result = await fn(state);
-    await chrome.storage.local.set({ state });
+    const was = await saved(), before = JSON.stringify(was), state = ready(was), result = await fn(state);
+    if (JSON.stringify(state) !== before) await chrome.storage.local.set({ state }); // saving makes every open page redraw and sync
     await badge(state);
     return result;
   });
@@ -75,7 +75,8 @@ async function helper() {
     if (!all.length) throw new Error('Open a browser window so TinyHub can work.');
     const [left] = await chrome.tabs.query({ url: HELPER }); // the browser brought it back after a restart
     let id = left?.windowId;
-    if (!id) try {
+    if (id) await chrome.windows.update(id, { state: 'minimized' }).catch(() => {}); // it comes back at full size
+    else try {
       const front = all.find((w) => w.focused);
       id = (await chrome.windows.create({ url: HELPER, width: 1280, height: 900, focused: false })).id;
       await chrome.windows.update(id, { state: 'minimized' });
@@ -87,8 +88,10 @@ async function helper() {
 }
 // Always a background tab: making it the active one in a minimized window takes its size away.
 async function openQuiet(url) {
-  const tab = await chrome.tabs.create({ url: 'about:blank', active: false, windowId: await helper() });
+  const windowId = await helper(), hidden = (await chrome.windows.get(windowId)).state === 'minimized';
+  const tab = await chrome.tabs.create({ url: 'about:blank', active: false, windowId });
   await chrome.tabs.update(tab.id, { url, muted: true });
+  if (hidden && (await chrome.windows.get(windowId)).state !== 'minimized') await putAway(); // Opera can bring a window up when it gets a new tab
   return tab;
 }
 async function bringUp(tabId) {
@@ -174,14 +177,9 @@ async function checkMarket(mp) {
   } catch (e) { await problem(mp, e.message); }
 }
 
-async function checkSales(byHand) {
-  const { settings, checks } = await load(), api = await ebay.connected();
-  for (const mp of MARKET_IDS) {
-    if (!settings.markets[mp].on || !(settings.pages || (mp === 'ebay' && api))) continue; // no tabs unless you asked for them
-    if (!byHand && checks[mp]?.status === 'blocked') continue; // stay away until you've dealt with the check
-    await checkMarket(mp);
-    await runJobs(Date.now() + 3 * 60000, 'delist'); // a sold item comes down before the next site is opened
-  }
+// Sales come from Nifty, Gmail and eBay's own connection. A marketplace page is never opened to look for them.
+async function checkSales() {
+  if ((await load()).settings.markets.ebay.on && await ebay.connected()) await checkMarket('ebay');
   await chrome.storage.local.set({ lastCheck: Date.now() });
 }
 
@@ -197,25 +195,13 @@ async function alone(fn) {
 
 // ---------- Tracking numbers ----------
 
-// Marketplaces show the number only on the order's own page. Opened out of sight: by itself for each new order, then every 3 hours until it has a number, or when you ask.
-const TRACK_AGAIN = 3 * 3600000;
-async function autoTracking(now = Date.now()) {
-  const s = await load();
-  if (WEB || working || s.settings.paused) return;
-  const { tracked = {} } = await chrome.storage.local.get('tracked'), open = ship.untracked(s, now);
-  const due = open.filter((x) => now - (tracked[x.id] || 0) >= TRACK_AGAIN && now - x.foundAt > 10 * 60000 // by then Nifty knows the order number
-    && s.settings.markets[x.mp].on && !['signin', 'blocked'].includes(s.checks[x.mp]?.status) && (ship.orderPage(x) || (x.mp === 'depop' && s.nifty.on))).slice(0, 5);
-  if (!due.length) return;
-  // Noted first, so a page that fails can't be opened again every minute. Finished orders drop out.
-  await chrome.storage.local.set({ tracked: Object.fromEntries(open.map((x) => [x.id, due.includes(x) ? now : tracked[x.id]]).filter(([, at]) => at)) });
-  await findTracking(due.map((x) => x.id));
-}
-const findTracking = (only) => alone(async () => {
+// Some marketplaces show the number only on the order's own page. Those are opened only when you press Look now.
+const findTracking = () => alone(async () => {
   const lost = (s) => ship.untracked(s).filter((x) => !ship.orderPage(x)), stop = new Map();
   let s = await load(), found = 0;
   if (s.nifty.on && lost(s).some((x) => x.mp === 'depop')) try { const orders = await nifty.latestOrders(); await change((now) => sync.linkOrders(now, orders)); s = await load(); } catch { /* The sold page can still tell. */ }
-  if (!only) for (const mp of new Set(lost(s).map((x) => x.mp))) if (s.settings.markets[mp].on && s.checks[mp]?.status !== 'blocked') await checkMarket(mp);
-  for (const x of ship.untracked(await load()).filter((x) => ship.orderPage(x) && (!only || only.includes(x.id))).slice(0, 15)) {
+  for (const mp of new Set(lost(s).map((x) => x.mp))) if (s.settings.markets[mp].on && s.checks[mp]?.status !== 'blocked') await checkMarket(mp);
+  for (const x of ship.untracked(await load()).filter((x) => ship.orderPage(x)).slice(0, 15)) {
     if (stop.has(x.mp)) continue;
     const url = ship.orderPage(x);
     try {
@@ -1046,7 +1032,7 @@ async function tick({ sales = false, rules = true } = {}) {
     if (!checkDue && !rulesDue && (settings.paused || !cat.nextJob(state))) return {};
     await closeLeftoverTab();
     await chrome.storage.session.set({ busy: now, ...(rulesDue && { rulesAt: now }) });
-    if (checkDue) await checkSales(sales);
+    if (checkDue) await checkSales();
     await runJobs(Date.now() + 3 * 60000);
     if (rulesDue) await runRules();
   } finally {
@@ -1067,6 +1053,7 @@ async function watchSubs() {
 async function startUp() {
   await chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
   await closeLeftoverTab();
+  if ((await chrome.tabs.query({ url: HELPER })).length) await helper().catch(() => {}); // the browser brought the window back: out of sight again
   // A job cut off by a restart may have half-finished. Removing is safe to repeat; listing is for you to check.
   await change((s) => {
     for (const j of s.jobs) if (j.status === 'running') {
@@ -1086,7 +1073,7 @@ async function reopen() {
   if (update?.reopen) { await chrome.storage.local.set({ update: { ...update, reopen: false } }); await openApp(); }
 }
 chrome.runtime.onStartup.addListener(startUp);
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'between') return Promise.all([watch(), watchMail()]); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {}).then(() => autoTracking()).catch(() => {}).then(selfUpdate).catch(() => {})); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'between') return Promise.all([watch(), watchMail()]); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {}).then(selfUpdate).catch(() => {})); });
 
 async function openApp() {
   const [tab] = await chrome.tabs.query({ url: `${APP}*` });
@@ -1241,7 +1228,7 @@ const EDITS = {
   cancelJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j && j.status !== 'running') { shut(j.tab); j.status = 'cancelled'; } },
   addItems: (s, m) => cat.addItems(s, m.items),
   addPosted: (s, m) => social.addPosted(s, m.posts),
-  socialAuto: (s, m) => { s.settings.social.auto = !!m.on; s.settings.social.wait = {}; },
+  socialAuto: (s, m) => { s.settings.social.daily = !!m.on; s.settings.social.wait = {}; },
   editPosted: (s, m) => social.editPosted(s, m.id, m.target, m.edit),
   saveGoal: (s, m) => cat.saveGoal(s, m.goal),
   deleteGoal: (s, m) => cat.deleteGoal(s, m.id),
@@ -1283,8 +1270,8 @@ const TASKS = {
   syncBring: async () => { await devices.inLine(devices.forget); return syncDevices(); },
   checkNow: async () => {
     const { settings: s, nifty: n, mail: m } = await load();
-    if (!s.pages && s.paused) throw new Error('Automations are paused. Turn them back on to check for sales.');
-    if (!s.pages && !n.on && !m.on && !await ebay.connected()) throw new Error('Connect Nifty or Gmail in Settings first, so TinyHub can check without opening pages.');
+    if (s.paused) throw new Error('Automations are paused. Turn them back on to check for sales.');
+    if (!n.on && !m.on && !await ebay.connected()) throw new Error('Connect Nifty or Gmail in Settings first, so TinyHub can check for sales.');
     await chrome.storage.session.remove(['niftyWait', 'mailWait']); watch().catch(() => {}); watchMail().catch(() => {}); (async () => { for (let i = 0; readingPost && i < 60; i++) await sleep(2000); await tick({ sales: true, rules: false }); })();
   },
   niftyConnect: async () => {

@@ -55,6 +55,7 @@ const finder = finderPage({ act, toast, modal, closeModal: () => closeModal(), s
   redraw: async () => { await refresh(); if (tab === 'finder') { const y = scrollY; render(); scrollTo(0, y); } } });
 
 const PHONE = !!globalThis.PHONE, WEB = !!globalThis.WEB; // the phone look, and the web app, where nothing can open marketplace pages
+const TEST_SITE = WEB && location.hostname === 'test.tinyhub.us', TESTER = TEST_SITE && localStorage.tester === '1'; // TESTER: looking around with made-up items and no account
 let finderTab = PHONE ? 'start' : 'value';
 const value = valuePage({ act, toast, modal, closeModal: () => closeModal(), getState: () => state, openSetting: (id) => openSetting(id), addItem: (start) => (PHONE ? phone.startWrite(start) : editor(null, start)),
   redraw: async () => { await refresh(); if (tab === 'finder' && finderTab === 'value') { const y = scrollY; render(); scrollTo(0, y); } } });
@@ -1353,7 +1354,18 @@ const viewSignUp = () => [
     el('p', { class: 'pitch' }, 'Identify items, find profitable inventory, create listings and manage your business, all in one place.'),
     el('ul', { class: 'features' }, FEATURES.map(([pic, title, text]) => el('li', {}, icon(pic), el('div', {}, el('b', {}, title), el('span', {}, text))))),
     el('ul', { class: 'works', 'aria-label': 'Works with' }, MARKET_IDS.map((mp) => el('li', { class: mp }, name(mp))))),
-  el('section', { class: 'signup-card' }, signForm('h1'))];
+  el('section', { class: 'signup-card' }, signForm('h1'), TEST_SITE && el('div', { class: 'signform' }, slow('Skip sign-in and try it', 'Opening…', skipSignIn), el('p', { class: 'muted' }, 'Test version only. Uses made-up items on this device, with no account.')))];
+async function skipSignIn() {
+  await send('addItems', { items: [['Carhartt Detroit Jacket Brown L', 85, 12], ['Levis 501 Jeans Blue 32x32', 40, 8], ['Patagonia Synchilla Fleece Green M', 70, 15], ['Nike Windbreaker Black XL', 35, 6], ['Coach Leather Crossbody Bag Tan', 95, 20], ['Vans Old Skool Shoes Size 10', 30, 7]].map(([title, price, cost], n) => ({ title, sku: `T-${1001 + n}`, d: { price, cost } })) });
+  await refresh();
+  for (const [n, mp] of ['depop', 'ebay'].entries()) await send('markSold', { id: state.items.find((i) => i.sku === `T-${1001 + n}`).id, mp });
+  await send('saveSettings', { settings: { me: { name: 'Tester' } } });
+  localStorage.tester = '1'; location.reload();
+}
+async function endTest() {
+  if (!confirm('End the test? Everything you added on this device while testing is deleted, and the sign-in page comes back.')) return;
+  await chrome.storage.local.remove(['state', 'secrets', 'aiLog']); delete localStorage.tester; location.reload();
+}
 /** Opened from a reset link made in Developer > People. */
 async function resetForm(code) {
   try {
@@ -1819,7 +1831,7 @@ const back = WEB && location.hash.startsWith('#google&') && new URLSearchParams(
 const RESET = /^#reset=([0-9a-f]{43})$/, resetting = RESET.exec(location.hash)?.[1];
 const pairing = /^#connect=/i.test(location.hash) && cleanPair(location.hash);
 go(Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'home');
-if (WEB && location.hostname === 'test.tinyhub.us') document.body.append(el('div', { class: 'testbar' }, 'Test version', slow('Put to live', 'Checking…', liveDialog, 'primary')));
+if (TEST_SITE) document.body.append(el('div', { class: 'testbar' }, 'Test version', TESTER ? button('End test', endTest, 'primary') : slow('Put to live', 'Checking…', liveDialog, 'primary')));
 sendProfile();
 if (back) { toast('Signing in…'); try { await signIn({ how: 'google', google: webAnswer(back) }); } catch (err) { toast(err.message, true); } }
 // Opened from a Connect my phone link.

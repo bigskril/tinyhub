@@ -1193,18 +1193,27 @@ function signForm() {
     making && el('p', { class: 'muted' }, 'Whoever runs this TinyHub sees your name, email, shop name, pictures and credits used. Your items are locked on their server, though they could technically unlock them. ', link('Privacy policy', 'privacy.html')),
     el('div', { class: 'foot' }, el('button', { class: 'primary' }, adding ? 'Add sign-in' : making ? 'Create account' : 'Sign in'))),
     !adding && el('p', { class: 'swap' }, making ? 'Already have an account?' : 'New here?', ' ', button(making ? 'Sign in' : 'Create an account', () => { signing = making; render(); }, 'plain')),
+    !making && el('p', { class: 'muted' }, 'Forgot your password? Ask whoever shared TinyHub with you for a reset link.'),
     !making && WEB && el('details', {}, el('summary', {}, 'Have a code from your other device?'), pairForm()));
 }
 // The only screen a new person sees. Anyone who already has items or sync is never stopped by it.
 const newHere = () => canJoin(keys) && !state.items.length && !keys.syncKey && !state.settings.me.name;
 const viewSignUp = () => el('section', { class: 'panel signup-card' }, el('h1', {}, signing ? 'Sign in' : 'Create your account'), el('p', { class: 'muted' }, 'Run your reselling business from one place.'), signForm());
+/** Opened from a reset link made in Developer > People. */
+async function resetForm(code) {
+  try {
+    const { email } = await send('resetPassword', { code });
+    modal('New password', el('p', { class: 'muted' }, `For ${email}. Every device signed in to it is signed out.`), el('form', { onsubmit: async (e) => { e.preventDefault(); if (await act('resetPassword', { code, email, pass: e.target.elements.pass.value }, 'Password changed. Sign in with it now.')) { closeModal(); signing = true; render(); } } }, password('pass', 'New password', 'new-password', 'At least 8 characters.'), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save password'))));
+  } catch (err) { toast(err.message, true); }
+}
 /** How you sign in to this account, once the server has said. */
 function signInPanel() {
   const out = el('section', { class: 'panel' }, el('h2', {}, 'Sign-in'), el('p', { class: 'muted' }, 'Checking…'));
-  const leave = button('Sign out', async () => { if (confirm('Sign out on this device? What is on it now stays here, but stops updating.') && await act('logOut', {}, 'Signed out.')) { keys = await secrets.get(); await refresh(); render(); } });
+  const again = async (done) => { if (await act('logOut', {}, done)) { signing = true; keys = await secrets.get(); await refresh(); render(); } };
+  const leave = button('Sign out', () => confirm('Sign out on this device? What is on it now stays here, but stops updating.') && again('Signed out.'));
   const change = (email) => button('Change password', () => modal('New password', el('p', { class: 'muted' }, 'Your other devices are signed out.'), el('form', { onsubmit: async (e) => { e.preventDefault(); if (await act('newPassword', { email, pass: e.target.elements.pass.value }, 'Password changed.')) closeModal(); } }, password('pass', 'New password', 'new-password', 'At least 8 characters.'), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save password')))));
   creditsLeft(keys).then((r) => out.lastChild.replaceWith(el('div', {}, r.email ? el('p', {}, `Signed in as ${r.email}`) : [el('p', { class: 'muted' }, 'Add a sign-in, so you can open this account on other devices.'), signForm()], el('div', { class: 'foot' }, r.password && change(r.password), leave))),
-    (err) => { out.lastChild.replaceWith(el('div', {}, el('p', { class: 'muted' }, err instanceof TypeError ? 'You’re offline.' : err.message), el('div', { class: 'foot' }, leave))); });
+    (err) => { out.lastChild.replaceWith(el('div', {}, el('p', { class: 'muted' }, err instanceof TypeError ? 'You’re offline.' : err.message), el('div', { class: 'foot' }, err instanceof TypeError ? leave : button('Sign in again', () => again(), 'primary')))); });
   return out;
 }
 function viewAccount() {
@@ -1346,6 +1355,12 @@ function personRow(p) {
     el('div', { class: 'grow' }, el('b', {}, p.name), ' ', p.stopped ? light('bad', 'Stopped') : null, el('br'), p.shop && [el('span', {}, p.shop), el('br')], p.email && [el('span', {}, p.email), el('br')], el('span', { class: 'muted' }, [p.day && `Joined ${new Date(`${p.day}T12:00`).toLocaleDateString()}`, p.tail && `code ends in ${p.tail}`, `${p.used} used this month`].filter(Boolean).join(' · '))),
     el('label', { class: 'row' }, most, 'credits a month'), button('Save', () => change('PATCH', { most: Number(most.value), stopped: p.stopped }, `${p.name}’s limit saved.`)),
     button(p.stopped ? 'Turn on' : 'Stop', () => change('PATCH', { most: p.most, stopped: !p.stopped }, p.stopped ? `${p.name} can use AI again.` : `${p.name}’s AI is off.`)),
+    !!p.password && button('Reset password', async () => {
+      try {
+        const url = `${PHONE_APP}#reset=${(await aiServer('POST', `/people/${p.id}/reset`, {})).code}`;
+        modal('Reset link', el('p', {}, `Send this only to ${p.name}. Anyone who has it can open the account. It works once, for 24 hours.`), el('code', { class: 'aicode' }, url), el('div', { class: 'foot' }, button('Copy link', () => copyText(url, 'Link copied.'), 'primary'), button('Done', closeModal)));
+      } catch (err) { toast(err.message, true); }
+    }),
     !!p.stopped && button('Remove', () => { if (confirm(`Remove ${p.name}? Their code stops for good and their synced copy on your server is deleted. Their devices keep everything. If new accounts are open, they could join again.`)) change('DELETE', null, `${p.name} removed.`); }, 'plain'));
 }
 function invitesBody() {
@@ -1560,6 +1575,7 @@ keys = await secrets.get();
 await bulk.load();
 if (PHONE) await quick.load();
 const back = WEB && location.hash.startsWith('#google&') && new URLSearchParams(location.hash.slice(8)); // Google sends the web version back here
+const RESET = /^#reset=([0-9a-f]{43})$/, resetting = RESET.exec(location.hash)?.[1];
 const pairing = /^#connect=/i.test(location.hash) && cleanPair(location.hash);
 go(Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'home');
 sendProfile();
@@ -1567,4 +1583,5 @@ if (back) { toast('Signing in…'); try { await signIn({ how: 'google', google: 
 // Opened from a Connect my phone link.
 async function follow(code) { toast('Connecting…'); try { await connect(code); } catch (err) { toast(err.message, true); } }
 if (pairing) follow(pairing);
-addEventListener('hashchange', () => { if (/^#connect=/i.test(location.hash)) { const code = cleanPair(location.hash); go('home'); follow(code); } });
+if (resetting) resetForm(resetting);
+addEventListener('hashchange', () => { const reset = RESET.exec(location.hash)?.[1]; if (reset) { go('home'); resetForm(reset); } if (/^#connect=/i.test(location.hash)) { const code = cleanPair(location.hash); go('home'); follow(code); } });

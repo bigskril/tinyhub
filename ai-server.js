@@ -116,11 +116,31 @@ async function enter(env, account) {
 const OFF = 'This account is turned off. Ask whoever shared TinyHub with you.';
 /** A new password signs out every other device. */
 async function newPass(request, env, account, session) {
-  const { pass } = await request.json().catch(() => ({})), salt = newCode();
-  if (!isPass(pass)) return no('Enter a new password.', 400);
+  const { pass } = await request.json().catch(() => ({}));
+  return isPass(pass) ? setPass(env, account, pass, session) : no('Enter a new password.', 400);
+}
+async function setPass(env, account, pass, session) {
+  const salt = newCode();
   if (!await env.DB.prepare("UPDATE logins SET salt = ?2, pass = ?3 WHERE account = ?1 AND id LIKE 'e:%' RETURNING id").bind(account, salt, await locked(salt, pass)).first()) return no('This account signs in with Google, so it has no password.', 400);
   await env.DB.prepare('DELETE FROM sessions WHERE account = ?1 AND id <> ?2').bind(account, session).run();
   return reply({ ok: true });
+}
+/** The owner makes a link for someone who forgot their password. It works once, for a day, and a newer one replaces it. */
+async function resetLink(env, account) {
+  if (!await env.DB.prepare("SELECT id FROM logins WHERE account = ?1 AND id LIKE 'e:%'").bind(account).first()) return no('This account has no password to reset.', 400);
+  const code = newCode(), data = `reset|${account}`;
+  await env.DB.prepare('DELETE FROM pairs WHERE data = ?1').bind(data).run();
+  await env.DB.prepare('INSERT INTO pairs (id, data, until) VALUES (?1, ?2, ?3)').bind(await hash(`reset|${code}`), data, Date.now() + 86400000).run();
+  return reply({ code });
+}
+/** Without a password it only says whose link it is. With one, the link is used up. */
+async function useReset(request, env) {
+  const { code, pass } = await request.json().catch(() => null) || {}, id = await hash(`reset|${code}`), now = Date.now();
+  if (pass !== undefined && !isPass(pass)) return no('Enter a new password.', 400);
+  const found = await env.DB.prepare(pass ? 'DELETE FROM pairs WHERE id = ?1 AND until > ?2 RETURNING data' : 'SELECT data FROM pairs WHERE id = ?1 AND until > ?2').bind(id, now).first();
+  const account = found?.data.slice(6), who = account && await env.DB.prepare("SELECT email FROM logins WHERE account = ?1 AND id LIKE 'e:%'").bind(account).first();
+  if (!who) return no('This link was already used or is too old. Ask for a new one.', 404);
+  return pass ? setPass(env, account, pass, '') : reply(who);
 }
 /** The first device decides the key. Every other one gets that same key. */
 async function syncKey(request, env, account) {
@@ -143,13 +163,14 @@ async function owner(request, env, path, month, day) {
     await env.DB.prepare('INSERT INTO accounts (id, name, most, month, used, tail, day) VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)').bind(await hash(code), name, body.most, month, code.slice(-4), day).run();
     return reply({ code });
   }
+  if (method === 'POST' && id.endsWith('/reset')) return resetLink(env, id.slice(0, -6));
   if (id && method === 'PATCH') {
     if (!prompts(body.most)) return no('Enter a whole number from 0 to 100,000.', 400);
     await env.DB.prepare('UPDATE accounts SET most = ?2, stopped = ?3 WHERE id = ?1').bind(id, body.most, body.stopped ? 1 : 0).run(); return reply({ ok: true });
   }
   if (id && method === 'DELETE') { await wipe(env, id); await env.DB.batch(['DELETE FROM profiles WHERE id = ?1', 'DELETE FROM logins WHERE account = ?1', 'DELETE FROM sessions WHERE account = ?1', 'DELETE FROM sync_keys WHERE account = ?1'].map((q) => env.DB.prepare(q).bind(id))); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
   if (path !== '/people' || method !== 'GET') return no('Not found.', 404);
-  const { results } = await env.DB.prepare('SELECT accounts.id, name, most, month, used, stopped, tail, day, shop, photo, banner, (SELECT MIN(email) FROM logins WHERE account = accounts.id) AS email FROM accounts LEFT JOIN profiles ON profiles.id = accounts.id ORDER BY day DESC, name').all();
+  const { results } = await env.DB.prepare("SELECT accounts.id, name, most, month, used, stopped, tail, day, shop, photo, banner, (SELECT MIN(email) FROM logins WHERE account = accounts.id) AS email, EXISTS (SELECT 1 FROM logins WHERE account = accounts.id AND id LIKE 'e:%') AS password FROM accounts LEFT JOIN profiles ON profiles.id = accounts.id ORDER BY day DESC, name").all();
   return reply({ people: results.map(({ month: m, ...p }) => ({ ...p, used: m === month ? p.used : 0 })), limits: await env.DB.prepare('SELECT open, each, total FROM limits').first(), claude: !!env.CLAUDE_KEY, openai: !!env.OPENAI_KEY, google: !!(env.GOOGLE_ID && env.GOOGLE_SECRET) });
 }
 
@@ -267,6 +288,7 @@ async function answer(request, env) {
   if (!env.DB) return no('The AI server has no database yet. Add the DB binding in Cloudflare.', 501);
   await setUp(env.DB);
   if (/^\/(people(\/|$)|limits$)/.test(pathname)) return owner(request, env, pathname, month, day);
+  if (pathname === '/reset' && request.method === 'POST') return useReset(request, env);
   if (pathname === '/pair/take' && request.method === 'POST') return takePair(request, env);
   if (pathname === '/pair' && request.method === 'POST' && request.headers.get('authorization') === `Bearer ${TOKEN}`) return leavePair(request, env); // your own devices
   const signing = ['/login', '/login/new', '/login/google'].includes(pathname), synced = /^\/(rows$|photos$|photo\/)/.test(pathname);

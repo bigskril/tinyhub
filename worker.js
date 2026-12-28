@@ -1276,6 +1276,7 @@ const TASKS = {
   logIn: (m) => logIn(m),
   logOut: () => logOut(),
   newPassword: async (m) => { const { token } = await onServer(); await cloud.account(SHARED_AI, 'PUT', '/password', token, { pass: await print(m.pass, `tinyhub-login|${m.email}`) }); },
+  resetPassword: async ({ code, email, pass }) => cloud.account(SHARED_AI, 'POST', '/reset', '', { code, ...(pass && { pass: await print(pass, `tinyhub-login|${email}`) }) }),
   usePair: (m) => usePair(m.code),
   syncOff: () => devices.inLine(async () => { await ebay.secrets.set({ syncUrl: '' }); await devices.forget(); }),
   syncAllow: async () => { await chrome.storage.local.set({ syncAllow: true }); return syncDevices(); },

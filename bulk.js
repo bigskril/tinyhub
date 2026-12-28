@@ -162,7 +162,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
   }
   async function writeAll() {
     await readAi();
-    if (!ai.key) { toast(`Add your ${AIS[ai.id].name} API key in Settings first.`, true); return openSetting('ai'); }
+    if (!ai.key) { toast(`Add an AI code or your ${AIS[ai.id].name} API key in Settings first.`, true); return openSetting('ai'); }
     const todo = used().filter((r) => !r.out);
     running = true; stop = false; draw();
     // Three at a time. A bad key or an empty balance would fail them all, so the first failure of each three ends the run.
@@ -180,7 +180,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
     if (o) { title = el('input', { value: o.title, maxLength: 140, oninput: () => { o.title = title.value; tally(); keep(); } }); tally(); }
     return el('div', { class: 'panel blist' }, el('div', { class: 'row' }, el('h3', { class: 'grow' }, `Item ${numberOf(r)}`),
       r.writing ? el('span', { class: 'state wait', role: 'status' }, 'Writing') : r.error ? el('span', { class: 'state bad' }, 'Not written') : o ? el('span', { class: 'state good' }, 'Ready') : el('span', { class: 'state off' }, 'Waiting'),
-      !r.writing && !running && (o || r.error) && button(o ? 'Write again' : 'Try again', async () => { await readAi(); if (!ai.key) return toast(`Add your ${AIS[ai.id].name} API key in Settings first.`, true); await write(r); foot(); }, 'plain'), !o && !r.writing && button('Write it myself', () => byHand(r), 'plain')),
+      !r.writing && !running && (o || r.error) && button(o ? 'Write again' : 'Try again', async () => { await readAi(); if (!ai.key) return toast(`Add an AI code or your ${AIS[ai.id].name} API key in Settings first.`, true); await write(r); foot(); }, 'plain'), !o && !r.writing && button('Write it myself', () => byHand(r), 'plain')),
     strip(r), r.error && el('p', { class: 'error' }, r.error),
     o && [toCheck(o.unsure),
       el('div', { class: 'grid' }, el('div', { class: 'wide' }, field('Title', title), count), el('div', { class: 'wide' }, field('Description', el('textarea', { value: o.description, oninput: (e) => { o.description = e.target.value; keep(); } }))),
@@ -224,7 +224,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
       await secrets.set({ ai: x.ai.value });
       if (await act('saveSettings', { settings: { writing: { length: x.length.value, tone: x.tone.value, photos: x.photos.value, tags: x.tags.checked, always: x.always.value } } }, 'AI settings saved.')) { await refresh(); closeModal(); draw(); }
     } },
-    el('fieldset', {}, el('legend', {}, 'Write with'), el('div', { class: 'spans' }, Object.entries(AIS).map(([id, a]) => el('label', {}, el('input', { type: 'radio', name: 'ai', value: id, checked: ai.id === id }), `${a.name}${keys[id] ? '' : ' (no key yet)'}`)))),
+    el('fieldset', {}, el('legend', {}, 'Write with'), el('div', { class: 'spans' }, Object.entries(AIS).map(([id, a]) => el('label', {}, el('input', { type: 'radio', name: 'ai', value: id, checked: ai.id === id }), `${a.name}${keys[id] || keys.aiCode ? '' : ' (no key yet)'}`)))),
     el('div', { class: 'grid' }, field('Description length', select('length', Object.entries(cat.LENGTHS), w.length)), field('Style', select('tone', Object.entries(cat.TONES), w.tone)), field('Photos sent for each item', el('input', { name: 'photos', type: 'number', min: 1, max: MOST, required: true, value: w.photos }), 'More photos cost a little more.')),
     el('div', { style: 'margin:16px 0' }, check('tags', 'End descriptions with 3 to 5 hashtags', w.tags)),
     field('Always tell the AI', el('textarea', { name: 'always', maxLength: 600, value: w.always, placeholder: 'Mention that the item comes from a smoke-free home. List measurements in inches.', style: 'min-height:80px' })),

@@ -25,7 +25,7 @@ export function phonePages({ icons, toast, modal, closeModal, getState, redraw, 
 
   const menu = () => sheet('Menu', [
     [icons.money, 'Finances', 'Profit, expenses and bank statements', () => go('money')], [I.cal, 'Subscriptions', 'What renews and when', () => go('subs')], [icons.insights, 'Analytics', 'What sells, where and how fast', () => go('insights')],
-    [icons.assistant, 'Assistant', 'Ask about your business', () => go('assistant')], [icons.account, 'My Account', 'Your name, photo and sharing', () => go('account')], [icons.settings, 'Settings', 'Appearance, prices, sync, AI and backups', () => go('settings')]]);
+    [icons.assistant, getState().settings.me.helper || 'Assistant', 'Ask about your business', () => go('assistant')], [icons.account, 'My Account', 'Your name, photo and sharing', () => go('account')], [icons.settings, 'Settings', 'Appearance, prices, sync and AI', () => go('settings')], [icons.developer, 'Developer', 'AI keys, backups and AI costs', () => go('developer')]]);
   const add = () => sheet('Add', [
     [I.bolt, 'Quick Listing', 'Photos of one item after another. AI writes them as you go', () => go('quick')],
     [I.cam, 'Identify & Value', 'Find out what it is and what it’s worth', () => openFinder('value')], [I.spark, 'Generate Listing', 'Let AI write it from your photos', () => { if (!busy) g = FRESH(); go('write'); }], [I.pen, 'Add item', 'Type in the details yourself', () => addItem()]]);
@@ -57,7 +57,7 @@ export function phonePages({ icons, toast, modal, closeModal, getState, redraw, 
   async function generate() {
     if (busy) return;
     const from = g, ai = chosenAi(await secrets.get()), style = getState().settings.writing;
-    if (!ai.key) { toast(`Add your ${AIS[ai.id].name} API key first.`, true); return openSetting('ai'); }
+    if (!ai.key) { toast(`Add an AI code or your ${AIS[ai.id].name} API key first.`, true); return openSetting('ai'); }
     busy = true; redraw();
     try {
       const r = await writeListing({ ai, style, images: await Promise.all(from.photos.slice(0, style.photos).map((p) => toBase64(p))), hints: [from.title && `It was identified as: ${from.title}`, from.hint].filter(Boolean).join('. ') });

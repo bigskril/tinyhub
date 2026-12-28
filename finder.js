@@ -26,7 +26,7 @@ export function finderPage({ act, toast, modal, closeModal, slow, getState, setG
     if (running) return;
     if (filling) return toast('Pictures are still being added to your last search. Try again when that is done.', true);
     const now = chosenAi(await secrets.get());
-    if (!now.key) { toast(`Add your ${AIS[now.id].name} API key first.`, true); return openSetting('ai'); }
+    if (!now.key) { toast(`Add an AI code or your ${AIS[now.id].name} API key first.`, true); return openSetting('ai'); }
     running = new AbortController(); began = Date.now(); progress('Starting the search…'); redraw();
     try {
       const find = await f.findBrands({ ai: now, options: form, step: progress, signal: running.signal });

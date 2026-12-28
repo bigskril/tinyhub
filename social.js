@@ -125,7 +125,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
     const about = el('input', { class: 'grow', placeholder: 'What’s it about? (optional)', 'aria-label': 'What the post is about' });
     const ai = slow('Write with AI', 'Writing…', async () => {
       const using = chosenAi(await secrets.get());
-      if (!using.key) throw new Error(`Add your ${AIS[using.id].name} API key in Settings first.`);
+      if (!using.key) throw new Error(`Add an AI code or your ${AIS[using.id].name} API key in Settings first.`);
       if (!d.file && !d.videoId && !d.photos.length) throw new Error('Add a video or photos first.');
       if (reading) await reading;
       const pics = d.photos.length ? (await Promise.all(d.photos.slice(0, 8).map(async (id) => await getCover(id) || getVideo(id)))).filter(Boolean) : null;

@@ -57,7 +57,7 @@ export function quickPage({ toast, getState, redraw, openItem, showDrafts }) {
     const pick = () => waiting().find((r) => all || q.auto || r.id === one);
     if (writing || !pick()) return;
     const ai = chosenAi(await secrets.get());
-    if (!ai.key) { toast(`Add your ${AIS[ai.id].name} API key in Settings, and these will be written.`, true); return; }
+    if (!ai.key) { toast(`Add an AI code or your ${AIS[ai.id].name} API key in Settings, and these will be written.`, true); return; }
     let bad = 0;
     // Two failures in a row usually means the key or the connection, so the rest wait.
     while (!writing && navigator.onLine && bad < 2) {

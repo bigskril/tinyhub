@@ -492,7 +492,9 @@ const refreshTable = () => { $('items')?.replaceChildren(...itemTable()); $('sta
 
 // A button that opens a short menu. It stays open through a redraw, and closes when you click elsewhere or press Esc.
 let menuOpen = '';
-const dropdown = (id, label, options) => el('details', { class: 'menu', open: menuOpen === id, ontoggle: (e) => { if (e.target.isConnected) menuOpen = e.target.open ? id : menuOpen === id ? '' : menuOpen; } }, el('summary', {}, label, icon('m6 9 6 6 6-6')),
+// Moves an open menu sideways when part of it would be off the screen.
+const keepOnScreen = (list) => { list.style.translate = ''; const r = list.getBoundingClientRect(), w = document.documentElement.clientWidth; list.style.translate = `${Math.max(8 - r.left, Math.min(0, w - 8 - r.right))}px`; };
+const dropdown = (id, label, options) => el('details', { class: 'menu', open: menuOpen === id, ontoggle: (e) => { if (e.target.open) keepOnScreen(e.target.lastElementChild); if (e.target.isConnected) menuOpen = e.target.open ? id : menuOpen === id ? '' : menuOpen; } }, el('summary', {}, label, icon('m6 9 6 6 6-6')),
   el('div', { class: 'menulist' }, options.map(([l, fn, off]) => el('button', { type: 'button', disabled: !!off, onclick: (e) => { menuOpen = ''; e.target.closest('details').open = false; fn(); } }, l))));
 document.addEventListener('click', (e) => { for (const d of document.querySelectorAll('details.menu[open]')) if (!d.contains(e.target)) d.open = false; });
 document.addEventListener('keydown', (e) => { const d = e.key === 'Escape' && document.querySelector('details.menu[open]'); if (d) { d.open = false; d.querySelector('summary').focus(); } });

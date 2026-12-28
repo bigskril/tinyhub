@@ -1,0 +1,5 @@
+.*
+node_modules
+wrangler.toml
+ai-server.js
+README.md

@@ -2,8 +2,15 @@
 name = "tinyhub-ai"
 main = "ai-server.js"
 compatibility_date = "2026-12-01"
-workers_dev = true
+workers_dev = true # TinyHub on every device talks to the server at this address
+routes = [{ pattern = "tinyhub.us", custom_domain = true }, { pattern = "www.tinyhub.us", custom_domain = true }]
 keep_vars = true
+
+# The website is this folder. .assetsignore lists what stays out of it.
+[assets]
+directory = "."
+binding = "ASSETS"
+html_handling = "none"
 
 # No names or ids on purpose: Cloudflare then keeps the database and photo storage the Worker already has.
 [[d1_databases]]

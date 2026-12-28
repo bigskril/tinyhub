@@ -13,6 +13,7 @@ import { fillForm, followSteps, repeatClicks, pageGone, pressList, listedYet } f
 import { SITES, sitePicks } from './lib/forms.js';
 import { normalize } from './lib/match.js';
 import * as quiet from './lib/quiet.js';
+import * as receipts from './lib/receipts.js';
 import { DELIST, LIST, OFFER, SHARE, FOLLOW, editPage } from './lib/recipes.js';
 import { toBase64, addFile, getPhoto, hasPhoto, allPhotoIds, getThumb, deletePhoto, copiesOf } from './lib/photos.js';
 import * as cloud from './lib/cloud.js';
@@ -1322,6 +1323,7 @@ const EDITS = {
   askAgain: (s) => { s.notSubs = []; },
   seenReminders: (s, m) => subs.seenReminders(s, m.ids),
   addExpense: (s, m) => cat.addExpense(s, m.expense),
+  addReceipt: (s, m) => receipts.addReceipt(s, m.receipt),
   deleteExpense: (s, m) => { cat.deleteExpense(s, m.id); statements.forgetExpense(s, m.id); },
   saveSettings: (s, m) => { cat.saveSettings(s, m.settings); if (m.settings.ebay) s.settings.ebay = { ...s.settings.ebay, ...m.settings.ebay }; },
 };

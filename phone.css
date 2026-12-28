@@ -70,3 +70,5 @@
 .phone .pricer .vworth > div.best { order: -1; } .phone .pricer .vworth > div:last-child { grid-column: auto; order: 0; }
 .phone .account { padding-top: 76px; }
 .phone .account > .banner { height: 110px; }
+.phone .supplies thead { display: none; } .phone .supplies tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 12px 14px; border-bottom: 1px solid var(--line); } .phone .supplies tr:last-child { border: 0; } .phone .supplies td { padding: 0; border: 0; } .phone .supplies td:first-child { flex: 1 0 100%; } .phone .supplies td:last-child { margin-left: auto; }
+.phone .receipt { display: grid; grid-template-columns: auto 1.5fr 1fr 1fr; gap: 8px; } .phone .receipt > .grow { grid-column: 2 / -1; min-width: 0; } .phone .receipt > .field:nth-child(3) { grid-column: 1 / 3; } .phone .receipt > .field { min-width: 0; } .phone .receipt input:not([type=checkbox]), .phone .receipt select { width: 100%; min-width: 0; }

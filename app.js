@@ -13,6 +13,7 @@ import { SENDERS } from './lib/sale-words.js';
 import { reportLine, mailWorks } from './lib/quiet.js';
 import { STORES } from './lib/store.js';
 import { secrets } from './lib/ebay.js';
+import { readReceipt, sameAs, supplies, SUPPLY } from './lib/receipts.js';
 import { GROUPS, SPENDING, LEFT_OUT, readStatement, joinStatements, statementTotals, reviewStatements, planBooks, mustAsk } from './lib/statements.js';
 import { postsNeedingYou, upgradePosts, posted, finished } from './lib/social.js';
 import { socialPage } from './social.js';
@@ -1062,13 +1063,65 @@ function reviewDialog(id) {
   $('dialog').className = 'wide'; $('dialog').querySelector('h1').focus({ preventScroll: true }); $('dialog').scrollTop = 0;
 }
 
+// ---------- Receipts and supplies ----------
+
+const apiece = (n) => (n < 1 ? `${(n * 100).toFixed(1).replace(/\.0$/, '')}¢` : usd(n));
+function receiptDialog() {
+  const ai = chosenAi(keys), file = el('input', { type: 'file', accept: 'image/*,.pdf', required: true }), said = el('p', { class: 'muted', role: 'status' }), read = el('button', { class: 'primary' }, 'Read it');
+  let working = false, stopped = false;
+  modal('Add a receipt', el('form', { onsubmit: async (e) => {
+    e.preventDefault(); if (working) return;
+    working = true; read.disabled = true; said.textContent = 'Reading your receipt…';
+    try {
+      const now = chosenAi(await secrets.get()); if (!now.key) throw new Error(noAi(now));
+      const r = await readReceipt({ ai: now, file: file.files[0], known: supplies(state).map((x) => x.name) });
+      working = false; if (!stopped) checkReceipt(r);
+    } catch (err) { if (!stopped) { toast(err.message, true); said.textContent = ''; } } finally { working = false; read.disabled = false; }
+  } }, field('Receipt', file, 'A photo or PDF. Get the whole receipt in, flat and sharp.'),
+  el('p', { class: 'muted' }, `The receipt goes to ${AIS[ai.id].name} ${viaAi(ai)}, and that account is billed. TinyHub keeps the lines, not the picture, so keep your receipt.`), said, el('div', { class: 'foot' }, read, button('Cancel', leaveModal))));
+  guard = () => { if (working && !confirm('Stop reading this receipt?')) return false; stopped = true; return true; };
+}
+/** Shows what was read, so nothing lands in Finances unseen. */
+function checkReceipt(r) {
+  const shop = el('input', { value: r.shop }), date = el('input', { type: 'date', value: r.date, required: true }), total = el('b'), again = el('div');
+  const rows = r.lines.map((l) => {
+    const keep = el('input', { type: 'checkbox', checked: l.type !== 'Personal', 'aria-label': `Add ${l.name}` }), what = el('input', { value: l.name, required: true, maxLength: 60 }), type = select('type', cat.EXPENSE_TYPES.map((t) => [t, t]), l.type === 'Personal' ? 'Other' : l.type);
+    const qty = el('input', { type: 'number', min: 1, step: 1, value: l.qty, required: true }), amount = el('input', { type: 'number', min: 0.01, step: 0.01, value: l.amount, required: true });
+    return { keep, value: () => ({ name: what.value.trim(), type: type.value, qty: qty.value, amount: Number(amount.value) }), node: el('div', { class: 'row receipt' }, keep, el('div', { class: 'grow' }, field('Item', what)), field('Type', type), field('How many', qty), field('Paid', amount)) };
+  });
+  const kept = () => rows.filter((x) => x.keep.checked).map((x) => x.value()), replace = el('input', { type: 'checkbox', checked: true });
+  const count = () => {
+    const sum = kept().reduce((n, l) => n + l.amount, 0), old = date.value && sameAs(state, { date: date.value, paid: r.paid });
+    total.textContent = `${usd(sum)} of ${usd(r.paid)} goes into Finances.`;
+    again.replaceChildren(...(old ? [el('label', { class: 'check' }, replace, ` Replace the ${usd(old.amount)} already in Finances (${old.note || old.type}, ${old.date}), so it isn’t counted twice`)] : []));
+    again.hidden = !old;
+  };
+  const f = el('form', { oninput: count, onsubmit: async (e) => { e.preventDefault(); if (await act('addReceipt', { receipt: { shop: shop.value, date: date.value, paid: r.paid, lines: kept(), replace: !again.hidden && replace.checked } }, 'Receipt added.')) { closeModal(); await refresh(); render(); } } },
+    !r.ok && el('p', { class: 'error' }, 'The lines didn’t add up to the total, so check them against the receipt.'), el('div', { class: 'row' }, el('div', { class: 'grow' }, field('Shop', shop)), field('Date', date, r.date ? '' : 'Not found on the receipt.')),
+    ...rows.map((x) => x.node), el('p', {}, total), el('p', { class: 'muted' }, `Tax, shipping and discounts are shared over the lines. ${SUPPLY} also go in your supplies list. If you already type in what an item cost, untick Inventory lines, or they count twice.`), again,
+    el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Add to Finances'), button('Cancel', closeModal)));
+  count(); modal('Check your receipt', f);
+}
+function supplyDialog(x = {}) {
+  const f = el('form', { onsubmit: async (e) => { e.preventDefault(); const v = Object.fromEntries(new FormData(f)); if (await act('addExpense', { expense: { ...v, type: SUPPLY, note: [v.shop.trim(), v.supply.trim()].filter(Boolean).join(': ') } }, 'Supply added.')) { closeModal(); await refresh(); render(); } } },
+    field('What did you buy?', el('input', { name: 'supply', value: x.name || '', required: true, maxLength: 60, placeholder: 'Poly mailers 10x13', list: 'supplynames' })), el('datalist', { id: 'supplynames' }, supplies(state).map((s) => el('option', { value: s.name }))),
+    el('div', { class: 'grid' }, field('How many', el('input', { name: 'qty', type: 'number', min: 1, step: 1, value: x.qty || 1, required: true })), field('Paid in total', el('input', { name: 'amount', type: 'number', min: 0.01, step: 0.01, required: true })), field('Date', el('input', { name: 'date', type: 'date', value: new Date().toLocaleDateString('en-CA'), required: true })), field('Shop', el('input', { name: 'shop', value: x.shop || '' }))),
+    el('p', { class: 'muted' }, 'This also goes into Finances as an expense.'), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Add'), button('Cancel', closeModal)));
+  modal('Add a supply', f);
+}
+function suppliesSection() {
+  const list = supplies(state);
+  return [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Supplies'), button('Add a supply', () => supplyDialog())),
+    list.length ? el('div', { class: 'tablewrap supplies' }, el('table', {}, el('thead', {}, el('tr', {}, ['Item', 'Last bought', 'Paid', 'Each', ''].map((h) => el('th', {}, h)))), el('tbody', {}, list.map((x) => el('tr', {}, el('td', {}, x.name, el('div', { class: 'muted' }, `${x.shop ? `${x.shop} · ` : ''}bought ${x.times === 1 ? 'once' : `${x.times} times`}`)), el('td', {}, x.date), el('td', {}, `${usd(x.amount)} for ${x.qty}`), el('td', {}, apiece(x.each), x.was != null && apiece(x.was) !== apiece(x.each) && el('div', { class: 'muted' }, `was ${apiece(x.was)}`)), el('td', {}, button('Bought again', () => supplyDialog(x)))))))) : el('div', { class: 'panel empty' }, 'Labels, mailers, boxes and tape appear here, with when you last bought them and what you paid. Add a receipt or type one in.')];
+}
+
 function viewMoney() {
   const r = moneyReport();
   const today = new Date().toLocaleDateString('en-CA');
   const f = el('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); act('addExpense', { expense: Object.fromEntries(new FormData(f)) }, 'Expense added.'); } },
     field('Date', el('input', { type: 'date', name: 'date', value: today, required: true })), field('Type', select('type', cat.EXPENSE_TYPES.map((t) => [t, t]))), field('Amount', el('input', { type: 'number', name: 'amount', min: 0.01, step: 0.01, required: true })), el('div', { class: 'grow' }, field('Note', el('input', { name: 'note' }))), el('button', { class: 'primary', style: 'align-self:end' }, 'Add'));
   return [
-    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Finances'), el('p', { class: 'muted' }, 'Sales, fees, expenses and profit')), daysPicker(), button('Update finances', updateFinances, 'primary'), button('Export sales', () => {
+    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Finances'), el('p', { class: 'muted' }, 'Sales, fees, expenses and profit')), daysPicker(), button('Add a receipt', receiptDialog), button('Update finances', updateFinances, 'primary'), button('Export sales', () => {
       const q = (v) => { let t = String(v ?? ''); if (/^[=+\-@\t]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
       const rows = state.sales.filter((s) => s.kind === 'sale' && ['open', 'done'].includes(s.state)).map((s) => [new Date(s.foundAt).toLocaleDateString('en-CA'), name(s.mp), s.sku, s.title, s.price, s.fee, s.shipping, cat.findItem(state, s.itemId)?.d.cost]);
       download('tinyhub-sales.csv', new Blob([`\uFEFF${[['date', 'marketplace', 'sku', 'title', 'sold for', 'fees', 'postage', 'cost'], ...rows].map((x) => x.map(q).join(',')).join('\r\n')}`], { type: 'text/csv' }));
@@ -1080,6 +1133,7 @@ function viewMoney() {
     ...moneyCharts(r),
     el('h2', {}, 'Profit and loss'), el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, [['Revenue', r.revenue], ['Marketplace fees', -r.fees], ['Postage', -r.shipping], ['Cost of items sold', -r.cost], ...Object.entries(r.byExpense).map(([k, v]) => [`Expense: ${k}`, -v]), ['Net profit', r.profit]].map(([l, v]) => el('tr', {}, el('td', {}, l), el('td', { class: 'num' }, usd(v || 0))))))),
     el('p', { class: 'muted' }, 'Don’t also add an item’s cost as an Inventory expense, or it counts twice.'),
+    ...suppliesSection(),
     el('h2', {}, 'Add an expense'), el('div', { class: 'panel' }, f),
     state.expenses.length > 0 && el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, [...state.expenses].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 200).map((e) => el('tr', {}, el('td', {}, e.date), el('td', {}, e.type), el('td', {}, e.note), el('td', { class: 'num' }, usd(e.amount)), el('td', {}, button('Delete', () => act('deleteExpense', { id: e.id })))))))),
   ].flat();

@@ -2,8 +2,8 @@
 // Don't copy this file by hand. TinyHub > Settings > Developer copies it with your own token filled in.
 // Bindings: DB (a D1 database), and the secrets CLAUDE_KEY and OPENAI_KEY (one is enough). GOOGLE_ID and GOOGLE_SECRET add Sign in with Google.
 // For phone and PC sync: photos need a third binding, PHOTOS (an R2 bucket used for nothing else).
-// Prompts pass straight through. Kept are each person's name, shop name, profile picture and banner, their code's fingerprint and last 4 characters, when they joined and how many prompts they sent.
-// Synced items and photos arrive encrypted by that person's devices. The key never comes here, so they can't be read here.
+// Prompts pass straight through. Kept are each person's name, email, shop name, profile picture and banner, when they joined and how many prompts they sent. Passwords arrive already scrambled and are scrambled again.
+// Synced items and photos arrive encrypted. The key is kept here too, so that they appear when someone signs in on a new device: whoever runs this server could unlock them.
 const TOKEN = '__TOKEN__';
 
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type, x-api-key, anthropic-version, anthropic-beta, anthropic-dangerous-direct-browser-access', 'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE', 'access-control-max-age': '86400' };
@@ -38,6 +38,12 @@ const setUp = (db) => (ready ||= db.batch([
   'CREATE TABLE IF NOT EXISTS shared (space TEXT NOT NULL, id TEXT NOT NULL, rev INTEGER NOT NULL, base INTEGER NOT NULL, data TEXT, PRIMARY KEY (space, id))',
   'CREATE INDEX IF NOT EXISTS shared_rev ON shared (space, rev)',
   'CREATE TABLE IF NOT EXISTS pairs (id TEXT PRIMARY KEY, data TEXT NOT NULL, until INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS logins (id TEXT PRIMARY KEY, account TEXT NOT NULL, email TEXT NOT NULL, salt TEXT NOT NULL, pass TEXT NOT NULL)', // id: g:Google's number for the person, or e:email
+  'CREATE INDEX IF NOT EXISTS logins_email ON logins (email)',
+  'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, account TEXT NOT NULL)', // one per signed-in device
+  // shortcut: sync keys sit beside the data they lock. Keep them in a separate store if TinyHub grows beyond people you know.
+  'CREATE TABLE IF NOT EXISTS sync_keys (account TEXT PRIMARY KEY, key TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS tries (id TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL)',
   `INSERT OR IGNORE INTO limits (id, open, each, total) VALUES (1, ${LIMITS.open}, ${LIMITS.each}, ${LIMITS.total})`,
 ].map((q) => db.prepare(q))).catch((e) => { ready = null; throw e; }));
 // Each of these checks and saves in one step, so requests at the same moment can't slip past a limit.
@@ -51,14 +57,77 @@ const newCode = () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) =>
 const cleanName = (v) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
 const prompts = (n) => Number.isInteger(n) && n >= 0 && n <= 100000;
 
-async function join(request, env, month, day) {
-  const name = cleanName((await request.json().catch(() => ({})))?.name), code = newCode();
-  if (!name) return no('Enter your name first.', 400);
+// ---------- Signing in ----------
+
+const QUARTER = 900000; // 15 minutes
+async function mayTry(env, what, most) {
+  const { n } = await env.DB.prepare('INSERT INTO tries (id, n, until) VALUES (?1, 1, ?2) ON CONFLICT (id) DO UPDATE SET n = n + 1 RETURNING n').bind(await hash(`${what}|${Math.floor(Date.now() / QUARTER)}`), Date.now() + QUARTER).first();
+  return n <= most;
+}
+const locked = (salt, pass) => hash(`${salt}|${pass}`); // pass is already the slow fingerprint made on the person's device
+const cleanEmail = (v) => { const t = String(v ?? '').trim().toLowerCase(); return t.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t) ? t : ''; };
+const isPass = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
+
+/** /login signs in, /login/new makes an account, /login/google does either. me: the account this device already has, which then gets this way to sign in. */
+async function login(request, env, url, month, day, me) {
+  const b = await request.json().catch(() => null) || {}, google = url.pathname === '/login/google', making = url.pathname === '/login/new';
   // The address is mixed with the day and your token, so it can't be read back or followed to another day.
   const origin = await hash(`${TOKEN}|${day}|${request.headers.get('cf-connecting-ip') || ''}`);
-  if (await env.DB.prepare(JOIN).bind(await hash(code), name, month, code.slice(-4), day, origin).first()) return reply({ code });
-  const { open } = await env.DB.prepare('SELECT open FROM limits').first();
-  return open ? no('Too many new accounts today. Try again tomorrow.', 429) : no('New accounts are closed right now, so AI isn’t on yet.', 403);
+  let email = cleanEmail(b.email), id = `e:${email}`, name = cleanName(b.name);
+  await env.DB.prepare('DELETE FROM tries WHERE until < ?1').bind(Date.now()).run();
+  if (!await mayTry(env, `from|${origin}`, 30) || (!google && !await mayTry(env, `to|${email}`, 15))) return no('Too many tries. Wait 15 minutes, then try again.', 429);
+  if (google) {
+    const who = await googlePerson(b, env, url.origin);
+    if (!who) return no('Google sign-in didn’t work. Try again.', 400);
+    email = who.email; id = `g:${who.sub}`; name = cleanName(who.name) || cleanName(email.split('@')[0]);
+  } else if (!email || !isPass(b.pass)) return no('Enter your email and password.', 400);
+  const known = await env.DB.prepare('SELECT account, salt, pass FROM logins WHERE id = ?1').bind(id).first();
+  if (!google && !making) return known && await locked(known.salt, b.pass) === known.pass ? enter(env, known.account) : no('That email and password don’t match.', 401);
+  if (known) {
+    if (making) return no('There is already an account with this email. Sign in instead.', 409);
+    return me && me.id !== known.account ? no('That Google account already has its own TinyHub account. Sign out here first.', 409) : enter(env, known.account);
+  }
+  // Nobody has proved an email with a password is theirs, so Google never opens an account just because the email is the same.
+  const other = await env.DB.prepare('SELECT id, account FROM logins WHERE email = ?1 AND account <> ?2').bind(email, me?.id || '').first();
+  if (other) return no(`There is already an account with this email. ${other.id.startsWith('g:') ? 'Use Continue with Google.' : 'Sign in with its password.'}`, 409);
+  if (!name) return no('Enter your name first.', 400);
+  let account = me?.id;
+  if (!account) {
+    account = await hash(newCode());
+    if (!await env.DB.prepare(JOIN).bind(account, name, month, '', day, origin).first()) {
+      const { open } = await env.DB.prepare('SELECT open FROM limits').first();
+      return open ? no('Too many new accounts today. Try again tomorrow.', 429) : no('New accounts are closed right now. Ask whoever shared TinyHub with you.', 403);
+    }
+  }
+  const salt = newCode();
+  if (!await env.DB.prepare('INSERT INTO logins (id, account, email, salt, pass) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (id) DO NOTHING RETURNING id').bind(id, account, email, salt, google ? '' : await locked(salt, b.pass)).first()) {
+    if (!me) await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(account).run(); // someone was a moment earlier
+    return no('There is already an account with this email. Sign in instead.', 409);
+  }
+  return enter(env, account);
+}
+async function enter(env, account) {
+  const who = await env.DB.prepare('SELECT name, stopped, shop, photo, banner FROM accounts LEFT JOIN profiles ON profiles.id = accounts.id WHERE accounts.id = ?1').bind(account).first();
+  if (!who || who.stopped) return no(OFF, 401);
+  const code = newCode();
+  await env.DB.prepare('INSERT INTO sessions (id, account) VALUES (?1, ?2)').bind(await hash(code), account).run();
+  return reply({ code, name: who.name, shop: who.shop || '', photo: who.photo || '', banner: who.banner || '' });
+}
+const OFF = 'This account is turned off. Ask whoever shared TinyHub with you.';
+/** A new password signs out every other device. */
+async function newPass(request, env, account, session) {
+  const { pass } = await request.json().catch(() => ({})), salt = newCode();
+  if (!isPass(pass)) return no('Enter a new password.', 400);
+  if (!await env.DB.prepare("UPDATE logins SET salt = ?2, pass = ?3 WHERE account = ?1 AND id LIKE 'e:%' RETURNING id").bind(account, salt, await locked(salt, pass)).first()) return no('This account signs in with Google, so it has no password.', 400);
+  await env.DB.prepare('DELETE FROM sessions WHERE account = ?1 AND id <> ?2').bind(account, session).run();
+  return reply({ ok: true });
+}
+/** The first device decides the key. Every other one gets that same key. */
+async function syncKey(request, env, account) {
+  const { key } = await request.json().catch(() => ({}));
+  if (typeof key !== 'string' || !/^[\w-]{43}$/.test(key)) return no('Sync could not start. Try again.', 400);
+  await env.DB.prepare('INSERT OR IGNORE INTO sync_keys (account, key) VALUES (?1, ?2)').bind(account, key).run();
+  return reply(await env.DB.prepare('SELECT key FROM sync_keys WHERE account = ?1').bind(account).first());
 }
 
 async function owner(request, env, path, month, day) {
@@ -78,9 +147,9 @@ async function owner(request, env, path, month, day) {
     if (!prompts(body.most)) return no('Enter a whole number from 0 to 100,000.', 400);
     await env.DB.prepare('UPDATE accounts SET most = ?2, stopped = ?3 WHERE id = ?1').bind(id, body.most, body.stopped ? 1 : 0).run(); return reply({ ok: true });
   }
-  if (id && method === 'DELETE') { await wipe(env, id); await env.DB.prepare('DELETE FROM profiles WHERE id = ?1').bind(id).run(); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
+  if (id && method === 'DELETE') { await wipe(env, id); await env.DB.batch(['DELETE FROM profiles WHERE id = ?1', 'DELETE FROM logins WHERE account = ?1', 'DELETE FROM sessions WHERE account = ?1', 'DELETE FROM sync_keys WHERE account = ?1'].map((q) => env.DB.prepare(q).bind(id))); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
   if (path !== '/people' || method !== 'GET') return no('Not found.', 404);
-  const { results } = await env.DB.prepare('SELECT accounts.id, name, most, month, used, stopped, tail, day, shop, photo, banner FROM accounts LEFT JOIN profiles ON profiles.id = accounts.id ORDER BY day DESC, name').all();
+  const { results } = await env.DB.prepare('SELECT accounts.id, name, most, month, used, stopped, tail, day, shop, photo, banner, (SELECT MIN(email) FROM logins WHERE account = accounts.id) AS email FROM accounts LEFT JOIN profiles ON profiles.id = accounts.id ORDER BY day DESC, name').all();
   return reply({ people: results.map(({ month: m, ...p }) => ({ ...p, used: m === month ? p.used : 0 })), limits: await env.DB.prepare('SELECT open, each, total FROM limits').first(), claude: !!env.CLAUDE_KEY, openai: !!env.OPENAI_KEY, google: !!(env.GOOGLE_ID && env.GOOGLE_SECRET) });
 }
 
@@ -113,7 +182,7 @@ async function wipe(env, account) {
   for (let more = !!env.PHOTOS; more;) { const page = await env.PHOTOS.list({ prefix: `${old.id}/` }); if (page.objects.length) await env.PHOTOS.delete(page.objects.map((o) => o.key)); more = page.truncated; }
   await env.DB.prepare('DELETE FROM spaces WHERE id = ?1').bind(old.id).run();
 }
-/** Gives an account its space. The token comes from a key only its devices have. A new key starts an empty one. */
+/** Gives an account its space. The token comes from its key. A new key starts an empty one. */
 async function openSpace(request, env, account) {
   const { token } = await request.json().catch(() => ({}));
   if (!/^[0-9a-f]{64}$/.test(token)) return no('Sync could not start. Try again.', 400);
@@ -121,10 +190,9 @@ async function openSpace(request, env, account) {
   if (old?.id !== id) { await wipe(env, account); await env.DB.prepare('INSERT INTO spaces (id, account) VALUES (?1, ?2)').bind(id, account).run(); }
   return reply({ ok: true });
 }
-async function space(request, env, { pathname, searchParams }) {
-  const { method } = request, me = await hash((request.headers.get('authorization') || '').slice(7));
-  const who = await env.DB.prepare('SELECT accounts.stopped FROM spaces JOIN accounts ON accounts.id = spaces.account WHERE spaces.id = ?1').bind(me).first();
-  if (!who || who.stopped) return reply({ error: who ? 'stopped' : 'token' }, 401);
+async function space(request, env, { pathname, searchParams }, account) {
+  const { method } = request, me = (await env.DB.prepare('SELECT id FROM spaces WHERE account = ?1').bind(account).first())?.id;
+  if (!me) return no('Sync isn’t on for this account yet.', 409);
   if (pathname === '/rows') {
     if (method === 'POST') {
       const text = await request.text(), { size } = await env.DB.prepare('SELECT COALESCE(SUM(LENGTH(data)), 0) AS size FROM shared WHERE space = ?1').bind(me).first();
@@ -169,15 +237,26 @@ async function takePair(request, env) {
 // ---------- Sign in with Google ----------
 // Google sends people back here, because every copy of TinyHub has its own address and Google only accepts ones it knows.
 // This server adds the secret to the exchange. Sign-ins pass through and are never kept, and emails never come here.
+const WEB_APP = 'https://bigskril.github.io/tinyhub/phone.html'; // where the web version lives
 function googleBack(url) {
-  const id = /^[\w-]+\.([a-p]{32})$/.exec(url.searchParams.get('state') || '')?.[1]; // only ever to a browser extension
+  const id = /^[\w-]+\.([a-p]{32}|web)$/.exec(url.searchParams.get('state') || '')?.[1]; // only ever to a browser extension or the web version
+  if (id === 'web') return Response.redirect(`${WEB_APP}#google&${url.searchParams}`, 302);
   return id ? Response.redirect(`https://${id}.chromiumapp.org/gmail?${url.searchParams}`, 302) : no('This Google sign-in didn’t come from TinyHub.', 400);
 }
 async function googleToken(request, env, origin) {
   const b = await request.json(), pick = b.grant_type === 'authorization_code' ? { code: b.code, code_verifier: b.code_verifier, redirect_uri: `${origin}/google/back` } : { refresh_token: b.refresh_token };
   if (!['authorization_code', 'refresh_token'].includes(b.grant_type) || Object.values(pick).some((v) => typeof v !== 'string')) return no('Google sign-in is missing something. Try again.', 400);
-  const res = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', body: new URLSearchParams({ client_id: env.GOOGLE_ID, client_secret: env.GOOGLE_SECRET, grant_type: b.grant_type, ...pick }) });
+  const res = await askGoogle(env, { grant_type: b.grant_type, ...pick });
   return reply(await res.json().catch(() => ({})), res.status);
+}
+const askGoogle = (env, params) => fetch('https://oauth2.googleapis.com/token', { method: 'POST', body: new URLSearchParams({ client_id: env.GOOGLE_ID, client_secret: env.GOOGLE_SECRET, ...params }) });
+/** Who just signed in. The answer comes straight from Google over https, so its signature needs no separate check. */
+async function googlePerson({ code, code_verifier }, env, origin) {
+  if (!env.GOOGLE_ID || !env.GOOGLE_SECRET || typeof code !== 'string' || typeof code_verifier !== 'string') return null;
+  const { id_token = '' } = await (await askGoogle(env, { grant_type: 'authorization_code', code, code_verifier, redirect_uri: `${origin}/google/back` })).json().catch(() => ({}));
+  let p; try { p = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(id_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)))); } catch { return null; }
+  const email = cleanEmail(p.email);
+  return p.aud === env.GOOGLE_ID && /^(https:\/\/)?accounts\.google\.com$/.test(p.iss) && p.exp * 1000 > Date.now() && p.sub && p.email_verified && email ? { sub: String(p.sub), email, name: p.name } : null;
 }
 
 async function answer(request, env) {
@@ -187,25 +266,33 @@ async function answer(request, env) {
   if (pathname === '/google/back') return googleBack(url);
   if (!env.DB) return no('The AI server has no database yet. Add the DB binding in Cloudflare.', 501);
   await setUp(env.DB);
-  if (pathname === '/join' && request.method === 'POST') return join(request, env, month, day);
   if (/^\/(people(\/|$)|limits$)/.test(pathname)) return owner(request, env, pathname, month, day);
-  if (/^\/(rows$|photos$|photo\/)/.test(pathname)) return space(request, env, url);
   if (pathname === '/pair/take' && request.method === 'POST') return takePair(request, env);
   if (pathname === '/pair' && request.method === 'POST' && request.headers.get('authorization') === `Bearer ${TOKEN}`) return leavePair(request, env); // your own devices
-  const mine = { '/pair': 'POST', '/sync': 'POST', '/profile': 'PUT' }[pathname] === request.method;
-  if (!mine && !['/me', '/google', '/google/token'].includes(pathname) && (!ai || request.method !== 'POST')) return no('Not found.', 404);
+  const signing = ['/login', '/login/new', '/login/google'].includes(pathname), synced = /^\/(rows$|photos$|photo\/)/.test(pathname);
+  if (pathname === '/login' && request.method === 'GET') return reply({ google: google ? env.GOOGLE_ID : '' });
+  if (signing && request.method !== 'POST') return no('Not found.', 404);
+  const mine = { '/pair': 'POST', '/sync': 'POST', '/profile': 'PUT', '/key': 'POST', '/password': 'PUT' }[pathname] === request.method;
+  if (signing && !request.headers.get('authorization')) return login(request, env, url, month, day, null);
+  if (!mine && !signing && !synced && !['/me', '/google', '/google/token'].includes(pathname) && (!ai || request.method !== 'POST')) return no('Not found.', 404);
 
-  const id = await hash(request.headers.get('x-api-key') || (request.headers.get('authorization') || '').slice(7));
-  const who = await env.DB.prepare('SELECT stopped, most, month, used FROM accounts WHERE id = ?1').bind(id).first();
-  if (!who || who.stopped) return no('This account is turned off. Ask whoever shared TinyHub with you.', 401);
-  if (mine) return { '/pair': leavePair, '/sync': openSpace, '/profile': profile }[pathname](request, env, id);
+  const code = await hash(request.headers.get('x-api-key') || (request.headers.get('authorization') || '').slice(7));
+  // A code is one signed-in device's, or one you made by hand for an account.
+  const who = await env.DB.prepare('SELECT id, stopped, most, month, used FROM accounts WHERE id = ?1 OR id = (SELECT account FROM sessions WHERE id = ?1)').bind(code).first();
+  if (!who) return no('This device is signed out, or its account was removed. Sign in again in My Account.', 401);
+  if (who.stopped) return no(OFF, 401);
+  const { id } = who;
+  if (signing) return login(request, env, url, month, day, who);
+  if (synced) return space(request, env, url, id);
+  if (mine) return { '/pair': leavePair, '/sync': openSpace, '/profile': profile, '/key': syncKey, '/password': newPass }[pathname](request, env, id, code);
   if (pathname.startsWith('/google')) {
     if (!google) return no('Google sign-in isn’t set up on the server yet.', 501);
     return pathname === '/google' ? reply({ id: env.GOOGLE_ID }) : googleToken(request, env, url.origin);
   }
   if (!ai) { // how many credits are left: your own, or what everyone together has left if that is less
     const { total, all } = await env.DB.prepare('SELECT total, (SELECT COALESCE(SUM(used), 0) FROM accounts WHERE month = ?1) AS "all" FROM limits').bind(month).first();
-    return reply({ most: who.most, left: Math.max(0, Math.min(who.most - (who.month === month ? who.used : 0), total - all)) });
+    const { results: ways } = await env.DB.prepare('SELECT id, email FROM logins WHERE account = ?1').bind(id).all();
+    return reply({ email: ways[0]?.email || '', password: ways.find((w) => w.id.startsWith('e:'))?.email || '', most: who.most, left: Math.max(0, Math.min(who.most - (who.month === month ? who.used : 0), total - all)) });
   }
   if (!env[ai.key]) return no('This AI isn’t set up on the shared server. Pick the other one in Settings > AI.', 501);
   const body = await request.text();

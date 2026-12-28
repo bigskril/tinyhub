@@ -16,6 +16,7 @@ import { DELIST, LIST, OFFER, SHARE, FOLLOW, editPage } from './lib/recipes.js';
 import { toBase64, addFile, getPhoto, hasPhoto, allPhotoIds, getThumb, deletePhoto, copiesOf } from './lib/photos.js';
 import * as cloud from './lib/cloud.js';
 import { SHARED_AI } from './lib/ai.js';
+import { print } from './lib/lock.js';
 import { deviceSync, photosOf } from './lib/device-sync.js';
 import * as subs from './lib/subscriptions.js';
 import * as social from './lib/social.js';
@@ -1151,15 +1152,32 @@ async function onServer() {
   if (!SHARED_AI || !token) throw new Error('Create your account in My Account first.');
   return { s, token };
 }
+/** Every device signed in to an account shares one key and one space, so items appear by themselves. Your own sync server, if you have one, stays as it is. */
+async function startSync() {
+  const { s, token } = await onServer(), here = s.syncUrl === SHARED_AI;
+  if (!s.aiCode || (s.syncUrl && !here)) return;
+  const { key } = await cloud.account(SHARED_AI, 'POST', '/key', token, { key: (here && s.syncKey) || cloud.newKey() });
+  await cloud.account(SHARED_AI, 'POST', '/sync', token, { token: (await cloud.keysFor('', key)).token });
+  if (!here || s.syncKey !== key) await Promise.race([joinSync({ url: SHARED_AI, key, over: true }), sleep(20000)]); // items go first. Photos can take longer and carry on by themselves
+}
+/** how: 'in', 'new' or 'google'. Signed in already without a login: this account gets one. */
+async function logIn({ how, email = '', pass = '', name = '', shop = '', google }) {
+  const { aiCode = '' } = await ebay.secrets.get(), token = aiCode.startsWith(`${SHARED_AI}#`) ? aiCode.split('#')[1] : '';
+  const proof = how === 'google' ? google || await gmail.whoAmI(SHARED_AI) : { email, name, pass: await print(pass, `tinyhub-login|${email.trim().toLowerCase()}`) };
+  if (!proof) return { leaving: true };
+  const r = await cloud.account(SHARED_AI, 'POST', { in: '/login', new: '/login/new', google: '/login/google' }[how], token, proof);
+  await ebay.secrets.set({ aiCode: `${SHARED_AI}#${r.code}` });
+  await change((s) => { const { me } = s.settings; cat.saveSettings(s, { me: { name: r.name || me.name, shop: r.shop || shop || me.shop, photo: r.photo || me.photo, banner: r.banner || me.banner } }); });
+  try { await startSync(); return {}; } catch (e) { return { problem: e.message }; }
+}
+async function logOut() {
+  const s = await ebay.secrets.get();
+  await ebay.secrets.set({ aiCode: '' });
+  if (s.syncUrl === SHARED_AI) await devices.inLine(async () => { await ebay.secrets.set({ syncUrl: '', syncKey: '' }); await devices.forget(); });
+}
 async function makePair() {
   let { s, token } = await onServer();
-  if (!s.syncUrl || !s.syncKey) {
-    if (!s.aiCode) throw new Error('Turn on Phone and PC sync in Settings first.');
-    const key = s.syncKey || cloud.newKey();
-    await cloud.account(SHARED_AI, 'POST', '/sync', token, { token: (await cloud.keysFor('', key)).token });
-    await Promise.race([joinSync({ url: SHARED_AI, key }), sleep(20000)]); // items go first. Photos can take longer and carry on by themselves
-    s = await ebay.secrets.get();
-  }
+  if (!s.syncUrl || !s.syncKey) { await startSync(); s = await ebay.secrets.get(); }
   return cloud.leavePair(SHARED_AI, token, { url: s.syncUrl, key: s.syncKey, aiCode: s.aiCode || '', name: (await load()).settings.me.name });
 }
 async function usePair(code) {
@@ -1170,7 +1188,7 @@ async function usePair(code) {
 }
 async function joinSync({ code, url, key, over = !!code }) {
   const to = code ? cloud.readCode(code) : { url: cloud.cleanUrl(url), key };
-  const { top } = await cloud.readRows(await cloud.keysFor(to.url, to.key), 0);
+  const { top } = await cloud.readRows(await cloud.keysFor(to.url, to.key, (await ebay.secrets.get()).aiCode), 0);
   if (code && !top) throw new Error('There is nothing on the sync server yet. Turn sync on on your PC first and let it finish.');
   await devices.inLine(async () => { await devices.forget(); await ebay.secrets.set({ syncUrl: to.url, syncKey: to.key }); if (over) await chrome.storage.local.set({ syncTake: true }); });
   return syncDevices();
@@ -1255,6 +1273,9 @@ const TASKS = {
   syncOn: (m) => joinSync(m),
   syncNow: () => syncDevices(),
   makePair: () => makePair(),
+  logIn: (m) => logIn(m),
+  logOut: () => logOut(),
+  newPassword: async (m) => { const { token } = await onServer(); await cloud.account(SHARED_AI, 'PUT', '/password', token, { pass: await print(m.pass, `tinyhub-login|${m.email}`) }); },
   usePair: (m) => usePair(m.code),
   syncOff: () => devices.inLine(async () => { await ebay.secrets.set({ syncUrl: '' }); await devices.forget(); }),
   syncAllow: async () => { await chrome.storage.local.set({ syncAllow: true }); return syncDevices(); },

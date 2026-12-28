@@ -278,7 +278,27 @@ function checkDetails() {
 /** Tries reading every sold page without showing it, and says what came back. */
 async function quietTest() {
   const all = await send('quietTest');
-  report('Quiet check test', 'Nothing was booked or changed. Counts and address shapes only, without names, titles or sign-ins. Copy this and paste it to Claude.', all.map((r) => [name(r.mp), r.page ? `  Page: ${reportLine(r.page)}` : '', ...r.data.slice(0, 8).map((d) => `  Data: ${reportLine(d)}`), r.why && `  Stopped: ${r.why}`].filter(Boolean).join('\n')));
+  report('Quiet check test', 'Nothing was booked or changed. Counts and address shapes only, without names, titles or sign-ins. Copy this and paste it to Claude.', all.map((r) => [name(r.mp), r.page ? `  Page: ${reportLine(r.page)}` : '', ...r.data.slice(0, 8).map((d) => `  Data: ${reportLine(d)}`), r.ready ? '  Ready: turn it on under Frequent checks.' : '  Not ready: no list with only sold items was found.', r.why && `  Stopped: ${r.why}`].filter(Boolean).join('\n')));
+}
+const STOPPED = { signin: 'Signed out. Sign in to it in this browser, then turn this on again.', blocked: 'The shop refused, so checks stopped. Open its site yourself first, then turn this on again.', changed: 'The sold page changed, so checks stopped. Press Test quiet checks again.', empty: 'The page came back blank, so checks stopped. Press Test quiet checks again.', moved: 'The sold page moved, so checks stopped. Press Test quiet checks again.' };
+/** Says what could go wrong before anything is switched on. */
+function askRisk(title, points, label, fn) {
+  const go = slow(label, 'One moment…', async () => { await fn(); closeModal(); toast('Done.'); render(); }, 'primary');
+  modal(title, el('ul', {}, points.map((p) => el('li', {}, p))), el('div', { class: 'foot' }, go, button('Cancel', closeModal)));
+}
+function quietRow([mp, w]) {
+  const shop = name(mp), set = (data) => act('quietSet', { mp, ...data }, 'Done.');
+  const turnOn = () => askRisk(`Check ${shop} often?`, [`TinyHub reads your ${shop} sold list about every 3 minutes with this browser’s own sign-in, while the browser is open. No tab opens.`,
+    `${shop} may not allow automated reading. It could limit or close your account. That risk is yours.`, 'If the shop refuses or asks for a human check, TinyHub stops and tells you. You can turn this off at any time.'], 'I accept the risk, turn on', () => send('quietSet', { mp, on: true }));
+  const connect = () => askRisk(`Check ${shop} with your PC off?`, [`Your ${shop} sign-in is copied to the TinyHub server and kept there locked. Your password is not. Whoever holds a sign-in can act as you on ${shop}, so only do this if you trust the person who runs this server.`,
+    `The server only reads your sold list, about every 5 minutes. It also keeps the titles of your ${shop} listings, to name what sold.`, `${shop} may not allow this, and will see visits from a new place. It could sign you out, or limit or close your account. That risk is yours.`,
+    'You get a phone alert for each sale. Items come down from other shops when your PC is on. Turning this off deletes the sign-in from the server.'], 'I accept the risk, connect', async () => {
+    if (!await chrome.permissions.request({ permissions: ['cookies'] })) throw new Error('The browser needs your OK to share that sign-in. Nothing was sent.');
+    await send('quietSet', { mp, server: true });
+  });
+  return el('tr', {}, el('td', {}, shop), el('td', {}, el('span', { class: `state ${!w.on ? 'off' : w.status ? 'bad' : 'good'}` }, !w.on ? 'Ready' : w.status ? 'Stopped' : 'Watching')),
+    el('td', { class: 'muted' }, !w.on ? 'Tested. Turn it on to look for sales every 3 minutes.' : STOPPED[w.status] || `${w.ok ? `Last look ${ago(w.ok)}` : 'First look coming up'}.${w.server ? ' Also checked with your PC off.' : ''}`),
+    el('td', {}, el('div', { class: 'foot' }, !w.on || w.status ? button('Turn on', turnOn) : null, w.on && !w.status && !w.server && ['poshmark', 'mercari'].includes(mp) && button('Connect for PC off', connect), w.server && button('Stop PC-off checks', () => set({ server: false })), w.on && button('Turn off', () => set({ on: false })))));
 }
 function report(title, note, lines) {
   const box = el('textarea', { readOnly: true, value: lines.join('\n\n'), style: 'min-height:340px;font-family:ui-monospace,Consolas,monospace;font-size:13px', 'aria-label': title });
@@ -377,7 +397,8 @@ function viewSales() {
       const c = state.checks[mp], on = state.settings.markets[mp].on;
       const tone = !c ? 'off' : c.status === 'ok' ? 'good' : c.status === 'none' ? 'off' : 'bad';
       return el('tr', {}, el('td', {}, name(mp)), el('td', {}, el('span', { class: `state ${tone}` }, c ? CHECK[c.status] : on ? 'Not checked yet' : 'Off')), el('td', { class: 'muted' }, c ? `${ago(c.at)} · ${c.detail || ''}` : ''));
-    }))))]),
+    })))),
+    Object.keys(quietShops).length > 0 && [el('h2', {}, 'Frequent checks'), el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, Object.entries(quietShops).map(quietRow))))]].flat()),
     ].flat()),
   ];
 }
@@ -1275,6 +1296,7 @@ function watchPanel() {
     out.lastChild.replaceWith(el('div', {},
       el('p', { class: !r.on ? 'muted' : r.status || late ? 'error' : 'good' }, !r.on ? 'Off.' : r.status ? 'Nifty needs you to connect again on your PC.' : late ? `On, but Nifty isn’t answering. ${r.ok ? `The last check that worked was ${ago(r.ok)}. ` : ''}It keeps trying.` : `On. Last checked ${ago(r.ok)}.`),
       el('p', { class: 'muted' }, 'Your TinyHub server asks Nifty for new sales every 2 minutes, even with your PC off, and sends an alert to your phone. The server keeps its own Nifty sign-in for this, which can only read. TinyHub takes sold items down from other shops when your PC is on, so keep Nifty’s auto-delist on.'),
+      (r.shops || []).map((x) => el('div', { class: 'row' }, el('p', { class: x.status ? 'error grow' : 'grow' }, `${name(x.mp)}: ${x.status ? 'stopped. Connect it again on your PC, under Sales.' : `checked with your sign-in. Last worked ${ago(x.ok)}.`}`), does('Turn off', 'One moment…', () => (WEB ? watchCall('DELETE', '/watch/shop', { mp: x.mp }) : send('quietSet', { mp: x.mp, server: false })), `${name(x.mp)} is off. Its sign-in was deleted from the server.`))),
       el('p', {}, r.phones.length ? `Alerts go to ${plural(r.phones.length, 'device')}${mine ? ', this one included' : ''}.` : WEB ? 'No phone gets alerts yet.' : 'No phone gets alerts yet. Open TinyHub on your phone, sign in to this account, and turn them on here in My Account.'),
       el('div', { class: 'foot' },
         !WEB && (!r.on || r.status) && does(r.on ? 'Connect Nifty again' : 'Turn on', 'Waiting for Nifty…', () => send('watchOn'), 'Online sale checks are on.', 'primary'),
@@ -1346,7 +1368,7 @@ function appearance() {
 }
 // ---------- Developer: what the AI costs ----------
 
-let aiLog = null;
+let aiLog = null, quietShops = {};
 const cost = (n) => `$${n.toFixed(n > 0 && n < 0.1 ? 3 : 2)}`;
 function developer() {
   const id = chosenAi(keys).id, log = aiLog || { totals: {}, recent: [] }, month = monthOf(Date.now()), used = Object.entries(log.totals), sum = (key) => used.reduce((n, [, t]) => n + key(t), 0);
@@ -1633,7 +1655,7 @@ function go(id) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } tab = i
 
 async function refresh() {
   state = upgradePosts(cat.upgrade((await chrome.storage.local.get('state')).state));
-  aiLog = await readLog();
+  aiLog = await readLog(); quietShops = (await chrome.storage.local.get('quiet')).quiet || {};
   synced = (await chrome.storage.local.get('syncInfo')).syncInfo || {};
   applyLook(state.settings.look); VIEWS.assistant[0] = state.settings.me.helper || 'Assistant';
   const s = await chrome.storage.session.get(['busy', 'niftyBusy', 'updateReady']);
@@ -1653,7 +1675,7 @@ async function changed() {
   if (tab === 'inventory' && typing) { renderNav(); refreshTable(); } else if (typing || (tab === 'finder' && document.querySelector('#finder select:focus')) || ['auto', 'settings', 'account', 'assistant', 'bulk'].includes(tab)) renderNav(); else render();
 }
 let soon = 0; // changes that come together are drawn together
-chrome.storage.onChanged.addListener((c) => { if (c.state || c.busy || c.niftyBusy) soon ||= setTimeout(() => { soon = 0; changed(); }, 150);
+chrome.storage.onChanged.addListener((c) => { if (c.state || c.busy || c.niftyBusy || c.quiet) soon ||= setTimeout(() => { soon = 0; changed(); }, 150);
   if (c.updateReady && !WEB) $('update').hidden = false;
   if (c.syncInfo) { synced = c.syncInfo.newValue || {}; showSync(); }
   if (c.aiLog) { aiLog = c.aiLog.newValue || null; $('dev')?.replaceChildren(...developer()); } });

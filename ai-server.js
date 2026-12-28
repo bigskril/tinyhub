@@ -4,6 +4,7 @@
 // EMAIL (wrangler.toml) and the secret OWNER_EMAIL let the Developer password ask for a code by email.
 // For phone and PC sync: photos need a third binding, PHOTOS (an R2 bucket used for nothing else).
 // The timer in wrangler.toml runs online sale checks for people who turned them on. For those, a Nifty sign-in that can only read is kept here, locked with TOKEN.
+// Shop sign-ins that people connect for sale checks are kept the same way: locked with TOKEN, and deleted when turned off.
 // Prompts pass straight through. Kept are each person's name, email, shop name, profile picture and banner, when they joined and how many prompts they sent. Passwords arrive already scrambled and are scrambled again.
 // Synced items and photos arrive encrypted. The key is kept here too, so that they appear when someone signs in on a new device: whoever runs this server could unlock them.
 import { SENDERS, kindOf } from './lib/sale-words.js';
@@ -49,6 +50,7 @@ const setUp = (db) => (ready ||= db.batch([
   'CREATE TABLE IF NOT EXISTS watches (account TEXT PRIMARY KEY, secret TEXT NOT NULL, seen TEXT, checked INTEGER NOT NULL, ok INTEGER NOT NULL, status TEXT NOT NULL)', // online sale checks
   'CREATE TABLE IF NOT EXISTS phones (id TEXT PRIMARY KEY, account TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL)', // where alerts go
   'CREATE TABLE IF NOT EXISTS inboxes (id TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE, code TEXT NOT NULL, at INTEGER NOT NULL)', // the private address sale emails are forwarded to
+  'CREATE TABLE IF NOT EXISTS shops (account TEXT NOT NULL, mp TEXT NOT NULL, secret TEXT NOT NULL, checked INTEGER NOT NULL, ok INTEGER NOT NULL, status TEXT NOT NULL, PRIMARY KEY (account, mp))', // shop sign-ins people connected, locked
   'CREATE TABLE IF NOT EXISTS kept (id TEXT PRIMARY KEY, value TEXT NOT NULL)', // this server's own key for alerts
   'CREATE TABLE IF NOT EXISTS tries (id TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL)',
   `INSERT OR IGNORE INTO limits (id, open, each, total) VALUES (1, ${LIMITS.open}, ${LIMITS.each}, ${LIMITS.total})`,
@@ -193,7 +195,7 @@ async function owner(request, env, path, month, day) {
     if (!prompts(body.most)) return no('Enter a whole number from 0 to 100,000.', 400);
     await env.DB.prepare('UPDATE accounts SET most = ?2, stopped = ?3 WHERE id = ?1').bind(id, body.most, body.stopped ? 1 : 0).run(); return reply({ ok: true });
   }
-  if (id && method === 'DELETE') { await wipe(env, id); await stopWatch(env, id); await env.DB.batch(['DELETE FROM phones WHERE account = ?1', 'DELETE FROM inboxes WHERE account = ?1', 'DELETE FROM profiles WHERE id = ?1', 'DELETE FROM logins WHERE account = ?1', 'DELETE FROM sessions WHERE account = ?1', 'DELETE FROM sync_keys WHERE account = ?1'].map((q) => env.DB.prepare(q).bind(id))); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
+  if (id && method === 'DELETE') { await wipe(env, id); await stopWatch(env, id); await env.DB.batch(['DELETE FROM phones WHERE account = ?1', 'DELETE FROM inboxes WHERE account = ?1', 'DELETE FROM shops WHERE account = ?1', 'DELETE FROM profiles WHERE id = ?1', 'DELETE FROM logins WHERE account = ?1', 'DELETE FROM sessions WHERE account = ?1', 'DELETE FROM sync_keys WHERE account = ?1'].map((q) => env.DB.prepare(q).bind(id))); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
   if (path !== '/people' || method !== 'GET') return no('Not found.', 404);
   const { results } = await env.DB.prepare("SELECT accounts.id, name, most, month, used, stopped, tail, day, shop, photo, banner, (SELECT MIN(email) FROM logins WHERE account = accounts.id) AS email, EXISTS (SELECT 1 FROM logins WHERE account = accounts.id AND id LIKE 'e:%') AS password FROM accounts LEFT JOIN profiles ON profiles.id = accounts.id ORDER BY day DESC, name").all();
   return reply({ people: results.map(({ month: m, ...p }) => ({ ...p, used: m === month ? p.used : 0 })), limits: await env.DB.prepare('SELECT open, each, total FROM limits').first(), claude: !!env.CLAUDE_KEY, openai: !!env.OPENAI_KEY, google: !!(env.GOOGLE_ID && env.GOOGLE_SECRET) });
@@ -387,7 +389,57 @@ async function checkAll(env) {
   await setUp(env.DB);
   // Taking a turn and saving that is one step, so two runs never renew the same sign-in.
   const { results } = await env.DB.prepare("UPDATE watches SET checked = ?1 WHERE account IN (SELECT watches.account FROM watches JOIN accounts ON accounts.id = watches.account WHERE stopped = 0 AND status = '' AND checked < ?1 - 60000 ORDER BY checked LIMIT ?2) RETURNING account, secret, seen").bind(Date.now(), AT_ONCE).all();
-  await Promise.all(results.map((w) => checkSales(env, w)));
+  const shops = await env.DB.prepare("UPDATE shops SET checked = ?1 WHERE (account, mp) IN (SELECT shops.account, mp FROM shops JOIN accounts ON accounts.id = shops.account WHERE stopped = 0 AND status = '' AND checked < ?1 - ?3 ORDER BY checked LIMIT ?2) RETURNING account, mp, secret").bind(Date.now(), SHOPS_AT_ONCE, SHOP_GAP - 30000).all();
+  await Promise.all([...results.map((w) => checkSales(env, w)), ...shops.results.map((w) => checkShop(env, w))]);
+}
+
+// ---------- Shop sign-ins: the sold list, read with a sign-in the person chose to connect ----------
+// It only ever asks for the one address, with no disguise. If the shop refuses, checking stops and the person is told.
+
+const SHOP_IDS = { poshmark: ['poshmark.com', /[0-9a-f]{24}/g], mercari: ['mercari.com', /m\d{8,}/g] }, SHOP_GAP = 5 * 60000;
+// shortcut: 2 shops a run, so about 5 connections get a look every 5 minutes. Raise it on the paid plan.
+const SHOPS_AT_ONCE = 2;
+/** Which listed items show up among the sold ones. A place that shows no known sale, or too many at once, proves nothing. */
+async function askShop(mp, k) {
+  const res = await fetch(k.url, { redirect: 'manual', headers: { cookie: k.cookies, accept: 'application/json, text/html' }, signal: AbortSignal.timeout(20000) }); // a redirect could carry the sign-in elsewhere
+  if (res.status >= 500) throw new Error(`${mp} returned an error (${res.status}).`);
+  if (res.status === 401 || (res.status >= 300 && res.status < 400)) return { bad: 'signin' };
+  if (!res.ok) return { bad: 'blocked' };
+  const here = new Set((await res.text()).match(SHOP_IDS[mp][1]) || []), sales = Object.keys(k.live).filter((id) => here.has(id) && !k.told.includes(id));
+  return !k.sold.some((id) => here.has(id)) || sales.length > 3 ? { bad: 'changed' } : { sales };
+}
+async function checkShop(env, w) {
+  const set = (sql, ...v) => env.DB.prepare(`UPDATE shops SET ${sql} WHERE account = ?1 AND mp = ?2`).bind(w.account, w.mp, ...v).run();
+  try {
+    let k; try { k = await unlock(env, w.secret); } catch { k = null; }
+    const r = k ? await askShop(w.mp, k) : { bad: 'signin' };
+    if (r.bad) { await set('status = ?3', r.bad); await alertPhones(env, w.account, { title: `${SHOPS[w.mp]} needs you`, body: 'Its online checks have stopped. Open Sales in TinyHub on your PC and connect it again.' }); return; }
+    if (r.sales.length) {
+      // Saved first, and only if nothing changed meanwhile, so one sale alerts once.
+      const saved = await env.DB.prepare('UPDATE shops SET secret = ?3 WHERE account = ?1 AND mp = ?2 AND secret = ?4 RETURNING mp').bind(w.account, w.mp, await lock(env, { ...k, told: [...k.told, ...r.sales].slice(-200) }), w.secret).first();
+      if (saved) await alertPhones(env, w.account, { title: `Sold on ${SHOPS[w.mp]}`, body: r.sales.map((id) => k.live[id]).join('\n') });
+    }
+    await set('ok = ?3', Date.now());
+  } catch (e) { console.log(e.message); } // may pass by itself
+}
+async function shopRoutes(env, id, method, body) {
+  const [host] = SHOP_IDS[Object.hasOwn(SHOP_IDS, body.mp) ? body.mp : ''] || [], old = host && await env.DB.prepare('SELECT secret, status FROM shops WHERE account = ?1 AND mp = ?2').bind(id, body.mp).first();
+  if (!host || !['PUT', 'DELETE'].includes(method)) return no('Not found.', 404);
+  if (method === 'DELETE') { await env.DB.prepare('DELETE FROM shops WHERE account = ?1 AND mp = ?2').bind(id, body.mp).run(); return reply({ ok: true }); }
+  const list = (v, most) => Array.isArray(v) && v.length <= most && v.every((x) => typeof x === 'string' && x.length < 60), live = body.live;
+  if (!env.TOKEN || !live || typeof live !== 'object' || !list(Object.keys(live), 3000) || !Object.values(live).every((t) => typeof t === 'string' && t.length <= 80) || !list(body.sold, 200)) return no('That could not be read.', 400);
+  let k = null; if (old) try { k = await unlock(env, old.secret); } catch { /* Connected again below. */ }
+  if (!body.cookies) {
+    if (!k) return no('Connect this shop again.', 400);
+    const saved = await env.DB.prepare('UPDATE shops SET secret = ?3 WHERE account = ?1 AND mp = ?2 AND secret = ?4 RETURNING mp').bind(id, body.mp, await lock(env, { ...k, live, sold: body.sold }), old.secret).first();
+    return saved ? reply({ ok: true }) : no('Try again in a moment.', 409); // a check just saved something, which must not be undone
+  }
+  let url; try { url = new URL(body.url); } catch { /* Refused below. */ }
+  if (url?.protocol !== 'https:' || url.port || !(url.hostname === host || url.hostname.endsWith(`.${host}`)) || typeof body.cookies !== 'string' || body.cookies.length > 16000 || /[\r\n]/.test(body.cookies)) return no('That could not be read.', 400);
+  const now = { url: url.href, cookies: body.cookies, live, sold: body.sold, told: k?.told || [] }, r = await askShop(body.mp, now).catch(() => ({ bad: 'blocked' }));
+  if (r.bad || r.sales.length) return no({ signin: `${SHOPS[body.mp]} didn’t accept your sign-in from the server. Nothing was saved.`, blocked: `${SHOPS[body.mp]} refused the TinyHub server. Nothing was saved. It is still checked from this browser while your PC is on.` }[r.bad] || 'The server got a different page than this browser does. Nothing was saved.', 400);
+  await env.DB.prepare("INSERT INTO shops (account, mp, secret, checked, ok, status) VALUES (?1, ?2, ?3, ?4, ?4, '') ON CONFLICT (account, mp) DO UPDATE SET secret = excluded.secret, checked = excluded.checked, ok = excluded.ok, status = ''").bind(id, body.mp, await lock(env, now), Date.now()).run();
+  return reply({ ok: true });
 }
 
 // ---------- Sale emails, forwarded by the person's own Gmail filter ----------
@@ -466,7 +518,7 @@ async function watchRoutes(request, env, path, id) {
   const { method } = request, body = method === 'GET' ? {} : await request.json().catch(() => null) || {}, text = (v, most) => typeof v === 'string' && v.length > 0 && v.length <= most;
   if (path === '/watch' && method === 'GET') {
     const w = await env.DB.prepare('SELECT status, ok FROM watches WHERE account = ?1').bind(id).first(), { results } = await env.DB.prepare('SELECT endpoint FROM phones WHERE account = ?1').bind(id).all();
-    return reply({ on: !!w, status: w?.status || '', ok: w?.ok || 0, phones: results.map((p) => p.endpoint), key: (await pushKey(env)).open, mail: await env.DB.prepare('SELECT id, code, at FROM inboxes WHERE account = ?1').bind(id).first() });
+    return reply({ on: !!w, status: w?.status || '', ok: w?.ok || 0, phones: results.map((p) => p.endpoint), key: (await pushKey(env)).open, mail: await env.DB.prepare('SELECT id, code, at FROM inboxes WHERE account = ?1').bind(id).first(), shops: (await env.DB.prepare('SELECT mp, status, ok FROM shops WHERE account = ?1').bind(id).all()).results });
   }
   if (path === '/watch' && method === 'PUT') {
     if (!env.TOKEN || !text(body.client, 500) || !text(body.refresh, 4000)) return no('Nifty did not allow a lasting connection. Try again.', 400);
@@ -477,6 +529,7 @@ async function watchRoutes(request, env, path, id) {
     return reply({ ok: true });
   }
   if (path === '/watch' && method === 'DELETE') { await stopWatch(env, id); return reply({ ok: true }); }
+  if (path === '/watch/shop') return shopRoutes(env, id, method, body);
   if (path === '/watch/mail') {
     if (!['POST', 'DELETE'].includes(method)) return no('Not found.', 404);
     await env.DB.prepare('DELETE FROM inboxes WHERE account = ?1').bind(id).run();
@@ -504,7 +557,7 @@ async function answer(request, env) {
   if (pathname === '/reset' && request.method === 'POST') return useReset(request, env);
   if (pathname === '/pair/take' && request.method === 'POST') return takePair(request, env);
   if (pathname === '/pair' && request.method === 'POST' && isOwner(request, env)) return leavePair(request, env); // your own devices
-  const signing = ['/login', '/login/new', '/login/google'].includes(pathname), synced = /^\/(rows$|photos$|photo\/)/.test(pathname), watching = /^\/watch(\/(phone|mail))?$/.test(pathname);
+  const signing = ['/login', '/login/new', '/login/google'].includes(pathname), synced = /^\/(rows$|photos$|photo\/)/.test(pathname), watching = /^\/watch(\/(phone|mail|shop))?$/.test(pathname);
   if (pathname === '/login' && request.method === 'GET') return reply({ google: google ? env.GOOGLE_ID : '' });
   if (signing && request.method !== 'POST') return no('Not found.', 404);
   const mine = { '/pair': 'POST', '/sync': 'POST', '/profile': 'PUT', '/key': 'POST', '/password': 'PUT' }[pathname] === request.method;

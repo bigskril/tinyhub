@@ -185,6 +185,9 @@ async function checkSales() {
 }
 
 // Only when you press Test quiet checks. Asks with this browser's own sign-in, which never leaves it.
+const SERVER_SHOPS = ['poshmark', 'mercari'], QUIET_GAP = 3 * 60000;
+const quietNow = async () => (await chrome.storage.local.get('quiet')).quiet || {};
+const saveQuiet = async (mp, patch) => { const all = await quietNow(); all[mp] = patch && { ...all[mp], ...patch }; if (!patch) delete all[mp]; await chrome.storage.local.set({ quiet: all }); };
 const askShop = async (url) => { const r = await fetch(url, { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(30000) }); return { url: r.url, status: r.status, raw: await r.text() }; };
 const quietTest = () => alone(async () => {
   const s = await load(), out = [];
@@ -193,12 +196,14 @@ const quietTest = () => alone(async () => {
     out.push(found);
     try {
       found.page = quiet.judge(s, mp, await askShop(soldUrl), soldUrl);
-      if (found.page.sold || ['signin', 'blocked'].includes(found.page.state)) continue; // a refusal is an answer: it is not asked again
+      if (quiet.proven(found.page)) { found.ready = true; await saveQuiet(mp, { url: soldUrl, status: '', seen: [] }); continue; }
+      if (['signin', 'blocked'].includes(found.page.state)) continue; // a refusal is an answer: it is not asked again
       const urls = await withTab(soldUrl, async (id) => { await sleep(5000); return inPage(id, () => performance.getEntriesByType('resource').filter((e) => ['fetch', 'xmlhttprequest'].includes(e.initiatorType)).map((e) => e.name)); });
       for (const url of quiet.worthAsking(mp, urls)) {
         await sleep(400);
         const r = await askShop(url).then((a) => quiet.judge(s, mp, a)).catch(() => null);
         if (r) found.data.push(r);
+        if (quiet.proven(r)) { found.ready = true; await saveQuiet(mp, { url, status: '', seen: [] }); break; }
         if ([403, 429].includes(r?.status)) break;
       }
       found.data.sort((a, b) => b.sold - a.sold);
@@ -206,6 +211,49 @@ const quietTest = () => alone(async () => {
   }
   return out;
 });
+
+/** Every 3 minutes for each shop you turned on. Stops by itself when a shop refuses, signs you out or changes its page. */
+async function watchQuiet() {
+  for (const [mp, w] of Object.entries(await quietNow())) {
+    const s = await load();
+    if (!w.on || w.status || !s.settings.markets[mp].on || Date.now() - (w.at || 0) < QUIET_GAP) continue;
+    await saveQuiet(mp, { at: Date.now() });
+    let got; try { got = await askShop(w.url); } catch { continue; } // offline: the next look tries again
+    if (got.status >= 500) continue;
+    const r = quiet.look(s, mp, quiet.judge(s, mp, got, w.url === s.settings.markets[mp].soldUrl ? w.url : null), got.raw, w.seen);
+    if (r.bad) {
+      const bad = r.bad === 'signin' || r.bad === 'blocked' ? 5 : (w.bad || 0) + 1; // a blank or odd answer may pass
+      await saveQuiet(mp, { bad, seen: [], ...(bad >= 5 && { status: r.bad }) });
+      if (bad >= 5) await chrome.notifications.create(`quiet-${mp}`, { type: 'basic', iconUrl: 'icons/128.png', title: `${MARKETS[mp].name} checks stopped`, message: 'Open Sales in TinyHub to see why.' });
+      continue;
+    }
+    if (r.sales.length) await recordSold(mp, { url: s.settings.markets[mp].soldUrl, textLength: 999, rows: r.sales.map((id) => ({ texts: [], hrefs: [listingUrl(mp, id)], context: 'Sold' })) });
+    await saveQuiet(mp, { bad: 0, ok: Date.now(), seen: r.seen });
+    if (w.server) await tellServer(mp).catch(() => {});
+  }
+}
+// The server needs to know which listings to look for. Sent again only when they change.
+async function tellServer(mp, extra) {
+  const s = await load(), { sold, live } = quiet.idsOf(s, mp), title = new Map(s.items.map((i) => [i.links[mp]?.id, i.title.slice(0, 80)])), listed = Object.fromEntries(live.slice(0, 3000).map((id) => [id, title.get(id)]));
+  const sign = JSON.stringify([listed, sold]), { quietSent = {} } = await chrome.storage.session.get('quietSent');
+  if (!extra && quietSent[mp] === sign) return;
+  await cloud.account(SHARED_AI, 'PUT', '/watch/shop', (await onServer()).token, { mp, live: listed, sold: sold.slice(0, 200), ...extra });
+  await chrome.storage.session.set({ quietSent: { ...quietSent, [mp]: sign } });
+}
+async function quietSet({ mp, on, server }) {
+  const w = (await quietNow())[mp];
+  if (!w) throw new Error('Set up frequent checks first.');
+  if (server) {
+    if (!SERVER_SHOPS.includes(mp)) throw new Error('This shop can only be checked from this browser.');
+    // Only this shop's own cookies, and only after the browser asked you.
+    const jar = await chrome.cookies.getAll({ url: w.url }), cookies = jar.map((c) => `${c.name}=${c.value}`).join('; ');
+    if (!cookies) throw new Error(`Sign in to ${MARKETS[mp].name} in this browser first.`);
+    await tellServer(mp, { url: w.url, cookies });
+    return saveQuiet(mp, { server: true });
+  }
+  if (w.server && (server === false || !on)) await cloud.account(SHARED_AI, 'DELETE', '/watch/shop', (await onServer()).token, { mp });
+  await saveQuiet(mp, server === false ? { server: false } : { on, server: on && !!w.server, status: '', bad: 0, at: 0, seen: [] });
+}
 
 // Waits its turn, so two things never open pages at once.
 async function alone(fn) {
@@ -461,6 +509,7 @@ async function watch() {
     if (state.settings.paused) return;
     const { niftyWait = 0 } = await chrome.storage.session.get('niftyWait');
     if (state.nifty.on && state.nifty.status !== 'signin' && Date.now() > niftyWait) try { await watchNifty(state); } catch (e) { if (!syncing) await niftyFailed(e); }
+    await watchQuiet().catch(() => {});
     if (state.settings.auto && state.settings.markets.ebay.on && await ebay.connected()) try { await watchEbay(); } catch (e) { await problem('ebay', e.message); }
   } finally { watching = false; }
 }
@@ -1327,6 +1376,7 @@ const TASKS = {
   },
   runNow: async () => { tick({ rules: false }); },
   quietTest,
+  quietSet,
   brandPhotos: (m) => brandPhotos(m.brand, m.item),
   soldLike: (m) => soldLike(m),
   saveLook: (m) => listEdit((s) => value.saveLook(s, m.look)),

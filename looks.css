@@ -96,3 +96,23 @@
   dialog { border-color: var(--accent); border-radius: 8px 28px 8px 28px; } &.phone dialog { border-radius: 24px 24px 0 0; } &.phone #tabs button.add { background: var(--accent-deep); }
   &:not(.phone) nav { border-right-color: var(--edge); } &:not(.phone) #tabs button { border: 1px solid transparent; } &:not(.phone) #tabs button[aria-current=page] { background: var(--hover); border-color: var(--accent); box-shadow: var(--glow); }
 }
+
+/* ---------- Easy mode (Settings > Appearance): everything a quarter bigger, stronger contrast, and nothing that moves. ---------- */
+:root[data-easy] { --z: 1.25; zoom: 1.25; } :root.phone[data-easy] { --z: 1.15; zoom: 1.15; }
+:root:root:root:root[data-easy] { --soft: color-mix(in srgb, var(--ink) 88%, var(--bg)); --faint: color-mix(in srgb, var(--ink) 82%, var(--bg)); --line: color-mix(in srgb, var(--ink) 30%, var(--bg)); --edge: color-mix(in srgb, var(--ink) 55%, var(--bg)); --dash: color-mix(in srgb, var(--ink) 70%, var(--bg)); --rim: var(--edge); }
+[data-easy] *, [data-easy] *::before, [data-easy] *::after { animation: none !important; transition: none !important; }
+[data-easy] :focus-visible { outline: 3px solid var(--ink) !important; outline-offset: 2px; }
+:where([data-easy]) :is(button, .btn, select, input:not([type=checkbox], [type=radio]), .menu summary) { min-height: 44px; }
+[data-easy] :is(.muted, small, .state, .chip, .change, .field > span) { font-size: 14px; } [data-easy] main a { text-decoration: underline; }
+[data-easy] input:is([type=checkbox], [type=radio]):not(.switch) { width: 22px; height: 22px; }
+[data-easy] input.switch { flex: none; width: 56px; height: 32px; } [data-easy] input.switch::after { width: 26px; height: 26px; } [data-easy] input.switch:checked::after { transform: translateX(24px); }
+[data-easy]:not(.phone) #tabs button { min-height: 48px; font-size: 16px; } [data-easy]:not(.phone) #tabs svg { width: 22px; height: 22px; } [data-easy].phone #tabs button:not(.fold) { font-size: 13px; }
+[data-easy] :is(.sale, .parcel) .thumb { width: 84px; height: 84px; border-radius: 12px; } [data-easy] .sale .thumb svg { width: 34px; height: 34px; }
+[data-easy] .sale summary { grid-template-columns: 84px minmax(0, 1fr) auto; row-gap: 4px; } [data-easy] .sale summary .thumb { grid-row: 1 / 3; } [data-easy] .sale summary .state { grid-column: 2; } [data-easy] .sale summary .sync { grid-column: 3; } [data-easy] .sale .name b { white-space: normal; font-size: 16px; }
+[data-easy] .parcel { grid-template-columns: 84px minmax(0, 1fr); } [data-easy] .parcel > .row { grid-column: 1 / -1; }
+[data-easy] .cards { grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); } [data-easy] .card .title { font-size: 17px; } [data-easy] .card .price { font-size: 24px; } [data-easy] .card > .check { width: 44px; height: 44px; }
+[data-easy] .tuck { margin: 12px 0; } [data-easy] .tuck .row + .row { margin-top: 10px; } [data-easy] dialog button[aria-label=Close] { width: 44px; height: 44px; } [data-easy] .sales + .panel { margin-top: 12px; } [data-easy] #tabs .more svg { stroke-width: 4; }
+.newsale { position: fixed; z-index: 8; right: 20px; bottom: 20px; display: flex; align-items: center; gap: 12px; max-width: calc(100vw / var(--z) - 24px); padding: 14px 20px; border: 3px solid #fff; border-radius: 14px; background: #146c3e; color: #fff; font-size: 17px; font-weight: 700; white-space: normal; text-align: left; box-shadow: 0 8px 30px #0008; } .newsale:hover { background: #0f5530; } .phone .newsale { left: 12px; right: 12px; bottom: calc(96px + env(safe-area-inset-bottom)); }
+
+/* Its switch */
+.easyset { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; padding: 14px; border: 1px solid var(--edge); border-radius: 12px; cursor: pointer; } .easyset b, .easyset .muted { display: block; }

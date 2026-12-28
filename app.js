@@ -27,7 +27,7 @@ import { cleanUrl, keysFor, makeCode, newKey, readCode } from './lib/cloud.js';
 import { STATES, TELLS, byPlace } from './lib/places.js';
 import { USES, monthOf, readLog, startLog } from './lib/usage.js';
 import { siteForms } from './sites.js';
-import { MODES, SCHEMES, LAYOUTS, applyLook, watchPc } from './lib/look.js';
+import { MODES, SCHEMES, LAYOUTS, applyLook, shownMode, watchPc } from './lib/look.js';
 import { lineChart, columnChart, splitBar, bars } from './lib/chart.js';
 import { send, el, button, link, field, select, check, usd, ago, photo, download, icon, segments, toCheck, catchUp } from './lib/ui.js';
 
@@ -65,13 +65,21 @@ const quick = PHONE && (await import('./quick.js')).quickPage({ toast, getState:
 const finderPart = () => (finderTab === 'value' ? value.view() : finderTab === 'lists' ? finder.lists() : finder.view());
 const viewFinder = () => (PHONE ? (finderTab === 'start' ? phone.start() : [phone.back(), ...finderPart()]) : [segments('Inventory Finder', [['value', 'Identify & Value'], ['brands', 'Trending Brands'], ['lists', 'Sourcing Lists']], finderTab, (k) => { finderTab = k; render(); }), ...finderPart()]);
 
+// ---------- Easy mode (Settings > Appearance) ----------
+
+const easy = () => state.settings.look.easy;
+const EASY_TABS = ['home', 'sales', 'todo', 'inventory', 'finder'];
+let moreOpen = null; // null: open only on one of its pages
+// What the easy pages put behind a button. Everywhere else it shows as usual.
+const tucked = (id, title, ...parts) => (!easy() ? parts : [el('details', { class: 'panel setting', open: !!openGroups.get(id), ontoggle: (e) => openGroups.set(id, e.target.open) }, el('summary', {}, el('h3', {}, title), icon('m9 6 6 6-6 6')), el('div', {}, ...parts))]);
+
 let toastTimer;
 function toast(text, bad) {
   $('toast').textContent = text; $('toast').className = bad ? 'bad' : ''; $('toast').hidden = false;
   if ($('toast').matches(':popover-open')) $('toast').hidePopover();
   $('toast').showPopover(); // in front of any open pop-up
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; }, bad ? 9000 : 4500);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, (bad ? 9000 : 4500) * (state && easy() ? 3 : 1));
 }
 async function act(type, data, done) {
   try { const r = await send(type, data); if (done) toast(typeof done === 'function' ? done(r) : done); return r ?? true; }
@@ -172,21 +180,21 @@ function viewHome() {
   const range = select('period', Object.entries(cat.PERIODS).map(([k, [l]]) => [k, l]), period);
   range.setAttribute('aria-label', 'Period'); range.onchange = () => { period = range.value; render(); };
   const recent = state.sales.filter((x) => ['open', 'review', 'done'].includes(x.state)).sort((a, b) => b.foundAt - a.foundAt).slice(0, 5);
-  const today = PHONE && cat.report(state, new Date().setHours(0, 0, 0, 0), Date.now() + 1);
+  const today = (PHONE || easy()) && cat.report(state, new Date().setHours(0, 0, 0, 0), Date.now() + 1);
   const needsYou = [el('h2', {}, 'Needs you'),
     todo.length ? el('div', { class: 'sales' }, todo.map(([text, label, to, part]) => el('div', { class: 'need' }, el('span', { class: 'grow' }, text), button(label, () => { if (to === 'social') social.show('waiting'); if (part) openSetting(part); else go(to); })))) : el('div', { class: 'panel' }, el('span', { class: 'state good' }, 'Nothing needs you right now.'))];
   return [
-    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, `${hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}${who && `, ${who}`}!`), el('p', { class: 'muted' }, `Here’s how ${me.shop || 'your business'} is doing.`)), !PHONE && range, checkSales()),
+    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, `${hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}${who && `, ${who}`}!`), el('p', { class: 'muted' }, `Here’s how ${me.shop || 'your business'} is doing.`)), !PHONE && !easy() && range, checkSales()),
     moving(),
     subs.due(),
-    ...(PHONE ? [tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['To ship', toShip(state).length]]), ...needsYou, el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'How you’re doing'), range)] : []),
+    ...(PHONE || easy() ? [tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['To ship', toShip(state).length]]), ...needsYou, !easy() && el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'How you’re doing'), range)] : []),
     canJoin(keys) && el('div', { class: 'panel' }, el('h3', {}, 'Create your account'), el('p', { class: 'muted' }, 'It turns on AI and keeps your phone and PC the same.'), el('div', { class: 'foot' }, button('Create account', () => go('account'), 'primary'))),
     !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), WEB ? !PHONE ? [el('p', { class: 'muted' }, 'To connect your stores, add the TinyHub extension to this browser, then sign in there too. Here you can add items yourself, value finds and see your numbers.'), el('div', { class: 'foot' }, button('Get the extension', getExtension, 'primary'))] : syncOn() ? el('p', { class: 'muted' }, 'Items you add here or on your PC show up on both.') : [el('p', { class: 'muted' }, 'Turn on Phone and PC sync to bring them over from your PC.'), button('Open sync', () => openSetting('sync'), 'primary')] : [el('p', { class: 'muted' }, 'Connect a store and TinyHub reads what you have for sale. You can also connect Nifty, or import a CSV.'), el('div', { class: 'foot' }, button('Connect a store', () => go('account'), 'primary'), button('Connect Nifty', () => openSetting('nifty')), button('Go to Inventory', () => go('inventory')))]),
-    tiles([['Total sales', usd(r.revenue), r.revenue, was?.revenue], ['Items sold', r.sales, r.sales, was?.sales], ['Profit', usd(r.profit), r.profit, was?.profit], ['Active items', state.items.filter((i) => i.status === 'active' && i.markets.length).length]]),
+    ...tucked('homemore', 'More numbers', easy() && range, tiles([['Total sales', usd(r.revenue), r.revenue, was?.revenue], ['Items sold', r.sales, r.sales, was?.sales], ['Profit', usd(r.profit), r.profit, was?.profit], ['Active items', state.items.filter((i) => i.status === 'active' && i.markets.length).length]]),
     gapsRow(r),
     ...goalsSection(),
-    el('div', { class: 'panel', style: 'margin-top:12px' }, el('h3', {}, 'Revenue'), r.revenue > 0 ? revenueChart() : el('p', { class: 'empty' }, 'No priced sales in this period.')),
-    ...(PHONE ? [] : needsYou),
+    el('div', { class: 'panel', style: 'margin-top:12px' }, el('h3', {}, 'Revenue'), r.revenue > 0 ? revenueChart() : el('p', { class: 'empty' }, 'No priced sales in this period.'))),
+    ...(PHONE || easy() ? [] : needsYou),
     el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), recent.length > 0 && button('See all sales', () => go('sales'), 'plain')),
     recent.length ? el('div', { class: 'sales' }, recent.map(saleRow)) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
   ];
@@ -393,13 +401,13 @@ function viewSales() {
     today.unpriced > 0 && el('p', { class: 'muted' }, `${today.unpriced} of today’s sales ${today.unpriced > 1 ? 'have' : 'has'} no price yet. Open a sale to add it.`),
     el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), WEB ? null : !state.settings.paused && (slowWatch() || fastWatch()) ? el('span', { class: 'state good', title: watchText() }, 'Live sync') : [el('span', { class: 'state off' }, 'Sync off'), button('Turn on', () => openSetting('checks'))]),
     open.length + done.length ? el('div', { class: 'sales' }, [...open, ...shown].map(saleRow), done.length > 8 && button(showAll ? 'Show fewer' : `Show ${Math.min(done.length, 100) - 8} more`, () => { showAll = !showAll; render(); }, 'more')) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
-    ...(WEB ? [] : [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Marketplace checks'), Object.values(state.checks).some((c) => c.seen) && button('Show check details', checkDetails, 'plain'), slow('Test quiet checks', 'Testing each shop…', async () => { if (confirm('This reads your sold page on each shop with this browser’s own sign-in, once. Shops may not allow automated reading, so it carries some risk for your accounts. It can take a few minutes. Start?')) await quietTest(); })),
+    ...(WEB ? [] : tucked('shopchecks', 'Marketplace checks', el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Marketplace checks'), Object.values(state.checks).some((c) => c.seen) && button('Show check details', checkDetails, 'plain'), slow('Test quiet checks', 'Testing each shop…', async () => { if (confirm('This reads your sold page on each shop with this browser’s own sign-in, once. Shops may not allow automated reading, so it carries some risk for your accounts. It can take a few minutes. Start?')) await quietTest(); })),
     el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, state.nifty.on && el('tr', {}, el('td', {}, 'Nifty'), el('td', {}, el('span', { class: `state ${state.nifty.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.nifty.status] || CHECK.error)), el('td', { class: 'muted' }, state.nifty.status === 'ok' ? 'Asked every minute for new sales on eBay, Poshmark, Mercari and Depop.' : state.nifty.detail)), state.mail.on && el('tr', {}, el('td', {}, 'Sale emails'), el('td', {}, el('span', { class: `state ${state.mail.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.mail.status] || CHECK.error)), el('td', { class: 'muted' }, state.mail.status === 'ok' ? 'Gmail is asked every minute for new sale emails.' : state.mail.detail)), MARKET_IDS.filter(ownPage).map((mp) => {
       const c = state.checks[mp], on = state.settings.markets[mp].on;
       const tone = !c ? 'off' : c.status === 'ok' ? 'good' : c.status === 'none' ? 'off' : 'bad';
       return el('tr', {}, el('td', {}, name(mp)), el('td', {}, el('span', { class: `state ${tone}` }, c ? CHECK[c.status] : on ? 'Not checked yet' : 'Off')), el('td', { class: 'muted' }, c ? `${ago(c.at)} · ${c.detail || ''}` : ''));
     })))),
-    Object.keys(quietShops).length > 0 && [el('h2', {}, 'Frequent checks'), el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, Object.entries(quietShops).map(quietRow))))]].flat()),
+    Object.keys(quietShops).length > 0 && [el('h2', {}, 'Frequent checks'), el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, Object.entries(quietShops).map(quietRow))))]).flat()),
     ].flat()),
   ];
 }
@@ -450,7 +458,7 @@ const itemCard = (i) => el('div', { class: `card${stage(i) === 'draft' ? ' unlis
   el('div', { class: 'about' }, el('div', {}, nameOf(i)), el('div', { class: 'price' }, usd(i.d.price)), chipsOf(i), actsOf(i)));
 
 function itemTable() {
-  const list = shownItems(), layout = PHONE ? 'cards' : state.settings.look.layout;
+  const list = shownItems(), layout = PHONE || easy() ? 'cards' : state.settings.look.layout;
   const ids = new Set(list.map((i) => i.id));
   for (const id of picked) if (!ids.has(id)) picked.delete(id);
   const all = el('input', { type: 'checkbox', 'aria-label': 'Select all', checked: list.length > 0 && picked.size === list.length, onchange: (e) => { picked.clear(); if (e.target.checked) list.forEach((i) => picked.add(i.id)); refreshTable(); } });
@@ -487,17 +495,19 @@ function viewInventory() {
       await act('importItems', { items }, (r) => `${r.added} added, ${r.updated} updated${skipped ? `, ${skipped} without a title skipped` : ''}.`);
     } catch (err) { toast(err.message, true); }
   } });
-  return [
-    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Inventory'), state.nifty.on && el('p', { class: ['signin', 'error'].includes(state.nifty.status) ? 'error' : 'muted' }, niftyLine())), csv,
-      dropdown('files', WEB ? 'Files' : niftyBusy ? 'Syncing…' : 'Sync and files', [!WEB && (state.nifty.on ? [niftyBusy ? 'Syncing Nifty…' : 'Sync Nifty now', niftySync, niftyBusy] : ['Connect Nifty', () => openSetting('nifty')]), ['Import CSV', () => csv.click()], ['Export CSV', () => download(`tinyhub-items-${new Date().toLocaleDateString('en-CA')}.csv`, new Blob([itemsToCsv(state.items)], { type: 'text/csv' }))]].filter(Boolean)), !WEB && button('Bulk add', () => go('bulk')), button('Add item', () => editor(), 'primary')),
-    dupes.length > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${dupes.length} possible duplicate${dupes.length > 1 ? 's' : ''}`), button('Review', () => dupeDialog())),
-    noCost > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${plural(noCost, 'item')} ${noCost === 1 ? 'has' : 'have'} no cost yet`), button('Add costs', () => costDialog())),
-    el('div', { class: 'split-row' }, el('div', { id: 'stages' }, stageTabs()), !PHONE && el('div', { id: 'layouts' }, layoutTabs())),
-    el('div', { class: 'row find', style: PHONE ? '' : 'margin-bottom:12px' },
-      el('input', { type: 'search', class: 'grow', placeholder: 'Search title, SKU, brand or notes', 'aria-label': 'Search items', value: filter.q, oninput: (e) => { filter.q = e.target.value; drawn = PAGE; refreshTable(); } }),
-      pick('mp', [['', 'Any marketplace'], ['!all', 'Not listed'], ...MARKET_IDS.map((m) => [m, `On ${name(m)}`]), ...MARKET_IDS.map((m) => [`!${m}`, `Not on ${name(m)}`])], 'Marketplace'),
+  const extras = [dropdown('files', WEB ? 'Files' : niftyBusy ? 'Syncing…' : 'Sync and files', [!WEB && (state.nifty.on ? [niftyBusy ? 'Syncing Nifty…' : 'Sync Nifty now', niftySync, niftyBusy] : ['Connect Nifty', () => openSetting('nifty')]), ['Import CSV', () => csv.click()], ['Export CSV', () => download(`tinyhub-items-${new Date().toLocaleDateString('en-CA')}.csv`, new Blob([itemsToCsv(state.items)], { type: 'text/csv' }))]].filter(Boolean)), !WEB && button('Bulk add', () => go('bulk'))];
+  const chores = [dupes.length > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${dupes.length} possible duplicate${dupes.length > 1 ? 's' : ''}`), button('Review', () => dupeDialog())),
+    noCost > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${plural(noCost, 'item')} ${noCost === 1 ? 'has' : 'have'} no cost yet`), button('Add costs', () => costDialog()))];
+  const picks = [pick('mp', [['', 'Any marketplace'], ['!all', 'Not listed'], ...MARKET_IDS.map((m) => [m, `On ${name(m)}`]), ...MARKET_IDS.map((m) => [`!${m}`, `Not on ${name(m)}`])], 'Marketplace'),
       pick('sort', Object.entries(SORTS).map(([k, [l]]) => [k, l]), 'Sort by'),
-      labels.length > 0 && pick('label', [['', 'Any label'], ...labels.map((l) => [l, l])], 'Label')),
+      labels.length > 0 && pick('label', [['', 'Any label'], ...labels.map((l) => [l, l])], 'Label')];
+  return [
+    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Inventory'), state.nifty.on && el('p', { class: ['signin', 'error'].includes(state.nifty.status) ? 'error' : 'muted' }, niftyLine())), csv, !easy() && extras, button('Add item', () => editor(), 'primary')),
+    ...(easy() ? [] : chores),
+    el('div', { class: 'split-row' }, el('div', { id: 'stages' }, stageTabs()), !PHONE && !easy() && el('div', { id: 'layouts' }, layoutTabs())),
+    el('div', { class: 'row find', style: PHONE ? '' : 'margin-bottom:12px' },
+      el('input', { type: 'search', class: 'grow', placeholder: 'Search title, SKU, brand or notes', 'aria-label': 'Search items', value: filter.q, oninput: (e) => { filter.q = e.target.value; drawn = PAGE; refreshTable(); } }), !easy() && picks),
+    easy() && el('div', { class: 'tuck' }, tucked('stockmore', 'More options', ...chores, el('div', { class: 'row find' }, picks), el('div', { class: 'row' }, extras))),
     el('div', { id: 'items' }, itemTable()),
   ];
 }
@@ -1413,11 +1423,13 @@ async function setLook(change) {
   if (await act('saveSettings', { settings: { look: change } })) return true;
   state.settings.look = before; applyLook(before); return false;
 }
-const lookText = () => `${MODES[state.settings.look.mode]}, ${SCHEMES[state.settings.look.scheme][0].toLowerCase()}`;
+const lookText = () => `${easy() ? 'Easy mode, ' : ''}${MODES[shownMode(state.settings.look)]}, ${SCHEMES[state.settings.look.scheme][0].toLowerCase()}`;
 function appearance() {
-  const { mode, scheme } = state.settings.look;
+  const { scheme } = state.settings.look, mode = shownMode(state.settings.look), modes = Object.entries(MODES).filter(([k]) => shownMode({ mode: k, easy: easy() }) === k);
   const pick = (key) => async (e) => { await setLook({ [key]: e.target.value }); const s = $('look-now'); if (s) s.textContent = lookText(); };
-  return [el('fieldset', {}, el('legend', {}, 'Look'), el('div', { class: 'swatches' }, Object.entries(MODES).map(([k, l]) => el('label', { class: 'swatch' }, el('input', { type: 'radio', name: 'mode', value: k, checked: k === mode, onchange: pick('mode') }), l)))),
+  const flip = async (e) => { await setLook({ easy: e.target.checked }); render(); const s = $('easy'); s?.scrollIntoView({ block: 'center' }); s?.focus({ preventScroll: true }); };
+  return [el('label', { class: 'easyset' }, el('span', {}, el('b', {}, 'Easy mode'), el('span', { class: 'muted' }, 'Bigger text, buttons and pictures, stronger contrast and simpler pages. New sales also show in a big banner, so you don’t have to hear anything. Only changes this device.')), el('input', { type: 'checkbox', role: 'switch', class: 'switch', id: 'easy', checked: easy(), onchange: flip })),
+    el('fieldset', {}, el('legend', {}, 'Look'), el('div', { class: 'swatches' }, modes.map(([k, l]) => el('label', { class: 'swatch' }, el('input', { type: 'radio', name: 'mode', value: k, checked: k === mode, onchange: pick('mode') }), l)))),
     el('fieldset', { style: 'margin:0' }, el('legend', {}, 'Color scheme'), el('div', { class: 'swatches' }, Object.entries(SCHEMES).map(([k, [l, c]]) => el('label', { class: 'swatch' }, el('input', { type: 'radio', name: 'scheme', value: k, checked: k === scheme, onchange: pick('scheme') }), el('i', { style: `background:${c}` }), l))))];
 }
 // ---------- Developer: what the AI costs ----------
@@ -1697,16 +1709,26 @@ let unfolded = '';
 // The red dot: a sale came in since you last opened Sales. Kept by id, because a sale can be found long after it happened.
 const sawSales = () => localStorage.setItem('seenSales', JSON.stringify(state.sales.map((x) => x.id)));
 function newSale() { if (!localStorage.getItem('seenSales')) sawSales(); const seen = new Set(JSON.parse(localStorage.getItem('seenSales'))); return state.sales.some((x) => !seen.has(x.id)); }
+function saleBanner(ping) {
+  document.querySelector('.newsale')?.remove();
+  if (ping && easy()) document.body.append(el('button', { type: 'button', class: 'newsale', onclick: () => go('sales') }, icon(ICONS.sales), 'New sale! Press to see it.'));
+}
 function renderNav() {
   const counts = needs(), ping = newSale();
-  const tabButton = (id, cls) => el('button', { type: 'button', class: cls, 'aria-current': tab === id ? 'page' : null, onclick: () => go(id) }, ICONS[id] && icon(ICONS[id]), VIEWS[id][0], id === 'sales' && ping && el('span', { class: 'ping' }, el('span', { class: 'hush' }, 'New sale')), counts[id] > 0 && el('span', { class: 'count' }, String(counts[id])));
-  if (PHONE) phone.nav(tab, counts, ping); else $('tabs').replaceChildren(...Object.keys(VIEWS).filter((id) => !UNDER[id]).map((id) => {
+  const tabButton = (id, cls) => el('button', { type: 'button', class: cls, 'aria-current': tab === id ? 'page' : null, onclick: () => go(id) }, ICONS[id] ? icon(ICONS[id]) : easy() && icon(ICONS[UNDER[id]]), VIEWS[id][0], id === 'sales' && ping && el('span', { class: 'ping' }, el('span', { class: 'hush' }, 'New sale')), counts[id] > 0 && el('span', { class: 'count' }, String(counts[id])));
+  if (PHONE) phone.nav(tab, counts, ping); else if (easy()) {
+    const rest = Object.keys(VIEWS).filter((id) => ![...EASY_TABS, 'settings'].includes(id)), open = moreOpen ?? rest.includes(tab);
+    $('tabs').replaceChildren(...EASY_TABS.filter((id) => VIEWS[id]).map((id) => tabButton(id, '')),
+      el('button', { type: 'button', class: 'more', 'aria-expanded': String(open), onclick: () => { moreOpen = !open; renderNav(); $('tabs').querySelector('.more').focus(); } }, icon('M5 12h.01M12 12h.01M19 12h.01'), 'More'),
+      ...(open ? rest.map((id) => tabButton(id, '')) : []), tabButton('settings', 'last'));
+  } else $('tabs').replaceChildren(...Object.keys(VIEWS).filter((id) => !UNDER[id]).map((id) => {
     const inside = Object.keys(UNDER).filter((x) => UNDER[x] === id), open = unfolded === id;
     if (!inside.length) return tabButton(id, id === 'account' ? 'last' : '');
     const fold = el('button', { type: 'button', class: 'fold', 'aria-expanded': String(open), 'aria-label': `More under ${VIEWS[id][0]}`, onclick: () => { unfolded = open ? '' : id; renderNav(); $('tabs').querySelector(`[data-fold=${id}]`).focus(); } }, icon('m9 6 6 6-6 6'));
     fold.dataset.fold = id;
     return el('div', { class: `nest${inside.includes(tab) ? ' within' : ''}` }, tabButton(id, 'parent'), fold, open && inside.map((x) => tabButton(x, 'sub')));
   }));
+  saleBanner(ping);
   $('pulse').textContent = niftyBusy ? 'Syncing Nifty…' : busy ? 'Working…' : watchText();
   document.title = counts.sales + counts.todo + counts.social ? `(${counts.sales + counts.todo + counts.social}) TinyHub` : 'TinyHub';
 }

@@ -1,7 +1,7 @@
 /* Quiet page colors. The accent marks the main action, where you are, and what is waiting. */
 /* The page colors come from one hue, so a scheme only sets its hue and its accent. */
 :root {
-  color-scheme: dark; --h: 290; --k: 1;
+  color-scheme: dark; --h: 290; --k: 1; --z: 1;
   --bg: oklch(.157 calc(.012 * var(--k)) var(--h)); --side: oklch(.185 calc(.012 * var(--k)) var(--h)); --panel: oklch(.225 calc(.018 * var(--k)) var(--h)); --raised: oklch(.27 calc(.022 * var(--k)) var(--h)); --hover: oklch(.305 calc(.022 * var(--k)) var(--h));
   --line: oklch(.285 calc(.022 * var(--k)) var(--h)); --edge: oklch(.36 calc(.022 * var(--k)) var(--h)); --dash: oklch(.47 calc(.04 * var(--k)) var(--h)); --faint: oklch(.6 calc(.025 * var(--k)) var(--h)); --soft: oklch(.69 calc(.022 * var(--k)) var(--h)); --ink: #f5f5f5;
   --accent: #8b5cf6; --accent-deep: #7c3aed; --accent-dark: #6d28d9; --accent-light: #a78bfa; --accent-text: var(--accent-light); --tint: color-mix(in srgb, var(--accent) 14%, transparent); --gray: #77728a;
@@ -35,8 +35,8 @@
 body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 Inter, Geist, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
 svg.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
-#shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; }
-nav { background: var(--side); border-right: 1px solid var(--line); padding: 22px 12px; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 24px; }
+#shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: calc(100vh / var(--z)); }
+nav { background: var(--side); border-right: 1px solid var(--line); padding: 22px 12px; position: sticky; top: 0; height: calc(100vh / var(--z)); display: flex; flex-direction: column; gap: 24px; }
 .brand { padding: 0 2px; } .logo { display: block; width: 100%; max-width: 196px; height: auto; }
 .l1 { stop-color: var(--accent-light); } .l2 { stop-color: var(--accent); } .logo path { stroke-linejoin: round; stroke-linecap: round; } .lfill, .lstar { fill: url(#th); } .lw { fill: var(--ink); stroke: var(--ink); stroke-width: 2.6; } .lp { fill: url(#th); stroke: url(#th); stroke-width: 2.6; }
 .lscreen { fill: color-mix(in srgb, var(--accent) 16%, var(--side)); stroke: var(--accent); stroke-width: 2.4; } .lring { fill: none; stroke: var(--accent-light); } .lcube { fill: none; stroke: var(--ink); stroke-width: 3.4; } .lline { fill: none; stroke: var(--accent-light); stroke-width: 2.8; } .lstar { fill: var(--ink); stroke: var(--side); stroke-width: 1.5; }
@@ -116,7 +116,7 @@ input[type=radio] { accent-color: var(--accent); width: 16px; height: 16px; marg
 .bar { display: grid; grid-template-columns: 130px 1fr 170px; gap: 12px; align-items: center; margin: 9px 0; } .bar i { display: block; height: 8px; border-radius: 4px; background: var(--accent); min-width: 2px; }
 .photos { display: flex; flex-wrap: wrap; gap: 10px; } .shot { width: 132px; } .shot img { width: 132px; height: 132px; object-fit: cover; border-radius: 10px; background: var(--bg); display: block; } .shot .row { gap: 3px; margin-top: 4px; } .shot button { padding: 2px 6px; font-size: 12px; }
 .drop { border: 1px dashed var(--edge); border-radius: 12px; padding: 20px; text-align: center; color: var(--soft); } .drop.over { border-color: var(--accent); background: var(--tint); }
-html, dialog { scrollbar-color: var(--edge) transparent; } dialog { width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 40px); border: 1px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--ink); padding: 24px 26px; } dialog::backdrop { background: #000a; } dialog h1 { font-size: 20px; margin-bottom: 8px; }
+html, dialog { scrollbar-color: var(--edge) transparent; } dialog { width: min(860px, calc(calc(100vw / var(--z)) - 32px)); max-height: calc(calc(100vh / var(--z)) - 40px); border: 1px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--ink); padding: 24px 26px; } dialog::backdrop { background: #000a; } dialog h1 { font-size: 20px; margin-bottom: 8px; }
 .foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; align-items: center; } .foot .push { margin-left: auto; }
 #toast { position: fixed; inset: auto auto 22px 50%; margin: 0; border: 0; transform: translateX(-50%); max-width: 560px; background: var(--ink); color: var(--bg); padding: 11px 18px; border-radius: 10px; z-index: 10; } #toast.bad { background: #b42318; color: #fff; }
 .empty { padding: 38px; text-align: center; color: var(--soft); } .said { white-space: pre-wrap; }
@@ -136,7 +136,7 @@ html, dialog { scrollbar-color: var(--edge) transparent; } dialog { width: min(8
 /* Pop-ups: the title and the X stay in view while the rest scrolls. */
 .modalhead { position: sticky; top: -24px; z-index: 5; display: flex; align-items: center; gap: 12px; margin: -24px -26px 8px; padding: 18px 20px 12px 26px; background: var(--panel); } .modalhead h1 { flex: 1; min-width: 0; margin: 0; outline: 0; }
 .modalhead button { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: 50%; flex: none; }
-dialog.wide { width: min(1160px, calc(100vw - 32px)); }
+dialog.wide { width: min(1160px, calc(calc(100vw / var(--z)) - 32px)); }
 
 .segments { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; margin-bottom: 16px; background: var(--side); border: 1px solid var(--line); border-radius: 12px; }
 .segments button { background: none; border-color: transparent; color: var(--soft); padding: 6px 14px; } .segments button:hover { color: var(--ink); } .segments button[aria-pressed=true] { background: var(--raised); border-color: var(--edge); color: var(--ink); } .segments button span { margin-left: 7px; color: var(--soft); font-variant-numeric: tabular-nums; }
@@ -174,7 +174,7 @@ fieldset { border: 0; margin: 0 0 20px; padding: 0; min-width: 0; } legend { pad
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr)); gap: 12px; margin-top: 12px; align-items: start; } .charts .panel { margin: 0; min-width: 0; } .charts .bar { grid-template-columns: 110px 1fr 130px; } .bar > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Videos kept from older posts */
-button.thumb { padding: 0; border: 0; } .clip { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 10px 0; } .clip video { width: 120px; max-height: 200px; border-radius: 10px; background: #000; } video.big { display: block; max-width: 100%; max-height: 62vh; margin: 0 auto; border-radius: 12px; background: #000; }
+button.thumb { padding: 0; border: 0; } .clip { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 10px 0; } .clip video { width: 120px; max-height: 200px; border-radius: 10px; background: #000; } video.big { display: block; max-width: 100%; max-height: calc(62vh / var(--z)); margin: 0 auto; border-radius: 12px; background: #000; }
 
 /* Bulk Listing */
 #tabs button.sub { padding: 7px 10px 7px 39px; font-size: 13.5px; }
@@ -206,7 +206,7 @@ button.thumb { padding: 0; border: 0; } .clip { display: flex; flex-wrap: wrap; 
 @media (max-width: 760px) { .day { min-height: 58px; padding: 4px; } .day button { padding: 2px 4px; font-size: 10.5px; } }
 
 /* Photo posts */
-.slides { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } .shots { display: flex; gap: 8px; overflow-x: auto; } .shots img { height: 110px; border-radius: 10px; flex: none; } .big.shots img { height: min(52vh, 460px); }
+.slides { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } .shots { display: flex; gap: 8px; overflow-x: auto; } .shots img { height: 110px; border-radius: 10px; flex: none; } .big.shots img { height: min(calc(52vh / var(--z)), 460px); }
 .stage audio, .clip audio { width: 100%; height: 36px; margin-top: 10px; } .soundrow { display: grid; gap: 8px; margin-top: 12px; }
 
 /* Side menu drop-downs */
@@ -299,7 +299,7 @@ button.thumb { padding: 0; border: 0; } .clip { display: flex; flex-wrap: wrap; 
 /* The phone app: the menu sits at the bottom, under your thumb. */
 .phone nav { position: static; border: 0; padding: calc(10px + env(safe-area-inset-top)) 14px 4px; } .phone .logo { max-width: 92px; } .phone #shell { display: block; } .phone #pulse { display: none; } .phone main { padding: 12px 14px calc(96px + env(safe-area-inset-bottom)); }
 .phone #tabs { position: fixed; inset: auto 0 0; z-index: 5; flex-direction: row; gap: 2px; overflow: auto hidden; scrollbar-width: none; background: var(--side); border-top: 1px solid var(--line); padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); } .phone #tabs button:not(.fold) { flex-direction: column; gap: 3px; min-width: 74px; padding: 7px 6px; font-size: 11.5px; white-space: nowrap; position: relative; } .phone #tabs .fold { display: none; } .phone #tabs .nest { display: contents; } .phone #tabs .count, .phone #tabs .ping { position: absolute; top: 3px; right: 14px; }
-.phone input, .phone select, .phone textarea { font-size: 16px; } .phone button { min-height: 40px; } .phone dialog { overflow-x: hidden; width: 100vw; max-width: 100vw; max-height: 100dvh; height: 100dvh; margin: 0; border: 0; border-radius: 0; padding: calc(16px + env(safe-area-inset-top)) 16px 24px; } .phone #toast { bottom: calc(84px + env(safe-area-inset-bottom)); max-width: calc(100vw - 32px); width: max-content; }.aicode { display: block; margin: 12px 0; padding: 12px; overflow-wrap: anywhere; user-select: all; }
+.phone input, .phone select, .phone textarea { font-size: 16px; } .phone button { min-height: 40px; } .phone dialog { overflow-x: hidden; width: calc(100vw / var(--z)); max-width: calc(100vw / var(--z)); max-height: calc(100dvh / var(--z)); height: calc(100dvh / var(--z)); margin: 0; border: 0; border-radius: 0; padding: calc(16px + env(safe-area-inset-top)) 16px 24px; } .phone #toast { bottom: calc(84px + env(safe-area-inset-bottom)); max-width: calc(calc(100vw / var(--z)) - 32px); width: max-content; }.aicode { display: block; margin: 12px 0; padding: 12px; overflow-wrap: anywhere; user-select: all; }
 /* Spacing inside boxes, and the account page. */
 .panel > h2:first-child, .panel > [hidden] + h2 { margin-top: 0; } .stats { margin-bottom: 12px; } .check + .grid, form > h3 + .grid { margin-top: 12px; } .setting > div > form + h3, .setting > div > * + form { margin-top: 20px; } .setting > div > h3 { margin-bottom: 4px; }
 .account { position: relative; padding-top: 76px; overflow: hidden; } .account::before { content: ''; position: absolute; inset: 0 0 auto; height: 108px; background: radial-gradient(circle at 82% 0, color-mix(in srgb, var(--accent-light) 55%, transparent), transparent 55%), linear-gradient(120deg, var(--accent-deep), var(--accent)); }

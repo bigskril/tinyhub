@@ -1209,7 +1209,11 @@ const devices = deviceSync({
   load, change, phone: WEB, photos: { ids: allPhotoIds, get: getPhoto, drop: forgetPhotos },
   store: { get: async (k) => (await chrome.storage.local.get(k))[k], set: (v) => chrome.storage.local.set(v), remove: (k) => chrome.storage.local.remove(k) },
 });
-const syncDevices = async () => { const cfg = await cloud.config(); return cfg && devices.run(cfg); };
+async function syncDevices() {
+  const cfg = await cloud.config(), info = cfg && await devices.run(cfg);
+  if (cfg && cfg.url !== SHARED_AI && !info.error && !(await chrome.storage.local.get('syncHome')).syncHome) await startSync().catch(() => {}); // not signed in, or no connection: the next sync tries again
+  return info;
+}
 // The server new people join also keeps their synced data. You sign in to it as its owner, or with your account.
 async function onServer() {
   const s = await ebay.secrets.get(), [url, code] = (s.aiCode || '').split('#');
@@ -1217,13 +1221,16 @@ async function onServer() {
   if (!SHARED_AI || !token) throw new Error('Create your account in My Account first.');
   return { s, token };
 }
-/** Every device signed in to an account shares one key and one space, so items appear by themselves. Your own sync server, if you have one, stays as it is. */
+/** Every device signed in to an account shares one key and one space, so items appear by themselves. Your own sync server, if you have one, stays as it is: the account's space then only says where it is. */
 async function startSync() {
   const { s, token } = await onServer(), here = s.syncUrl === SHARED_AI;
-  if (!s.aiCode || (s.syncUrl && !here)) return;
+  if (!s.aiCode) return;
   const { key } = await cloud.account(SHARED_AI, 'POST', '/key', token, { key: (here && s.syncKey) || cloud.newKey() });
   await cloud.account(SHARED_AI, 'POST', '/sync', token, { token: (await cloud.keysFor('', key)).token });
-  if (!here || s.syncKey !== key) await Promise.race([joinSync({ url: SHARED_AI, key, over: true }), sleep(20000)]); // items go first. Photos can take longer and carry on by themselves
+  const cfg = await cloud.keysFor(SHARED_AI, key, s.aiCode);
+  if (s.syncUrl && !here) { await cloud.keepHome(cfg, { url: s.syncUrl, key: s.syncKey }); await chrome.storage.local.set({ syncHome: true }); return; }
+  const to = await cloud.findHome(cfg) || { url: SHARED_AI, key };
+  if (s.syncUrl !== to.url || s.syncKey !== to.key) await Promise.race([joinSync({ ...to, over: true }), sleep(20000)]); // items go first. Photos can take longer and carry on by themselves
 }
 /** how: 'in', 'new' or 'google'. Signed in already without a login: this account gets one. */
 async function logIn({ how, email = '', pass = '', name = '', shop = '', google }) {

@@ -1387,19 +1387,19 @@ function personRow(p) {
     !!p.stopped && button('Remove', () => { if (confirm(`Remove ${p.name}? Their code stops for good and their synced copy on your server is deleted. Their devices keep everything. If new accounts are open, they could join again.`)) change('DELETE', null, `${p.name} removed.`); }, 'plain'));
 }
 function invitesBody() {
-  const file = slow('Copy AI server file', 'Copying…', async () => {
+  const file = button('Copy server token', async () => {
     if (!keys.aiAdmin) { await secrets.set({ aiAdmin: newKey() }); keys = await secrets.get(); }
     const { token } = await keysFor('', keys.aiAdmin);
-    await copyText((await (await fetch(chrome.runtime.getURL('ai-server.js'))).text()).replace('__TOKEN__', token), 'AI server file copied. Paste it in Cloudflare.');
+    await copyText(token, 'Server token copied. Save it in Cloudflare as the secret TOKEN.');
   });
   const intro = el('p', { class: 'muted' }, 'Lets people you share TinyHub with use AI on your account. Your keys stay in your own Cloudflare account. People get their own code when they create an account in TinyHub, and you can stop anyone. Set a monthly spending limit at platform.claude.com or platform.openai.com too: you pay for what they use.');
   if (!keys.aiServer) return [intro, el('p', { class: 'muted' }, 'The README has the Cloudflare steps.'), el('div', { class: 'foot' }, file),
-    el('form', { onsubmit: devSay(async (x) => { const url = cleanUrl(x.url.value); if (!keys.aiAdmin) throw new Error('Copy the AI server file into Cloudflare first.'); const was = keys; keys = { ...keys, aiServer: url }; try { await loadInvites(); } catch (err) { keys = was; throw err; } await secrets.set({ aiServer: url }); toast('AI server connected.'); }) },
+    el('form', { onsubmit: devSay(async (x) => { const url = cleanUrl(x.url.value); if (!keys.aiAdmin) throw new Error('Copy the server token into Cloudflare first.'); const was = keys; keys = { ...keys, aiServer: url }; try { await loadInvites(); } catch (err) { keys = was; throw err; } await secrets.set({ aiServer: url }); toast('AI server connected.'); }) },
       field('Server address', el('input', { name: 'url', type: 'text', inputmode: 'url', placeholder: 'https://tinyhub-ai.your-name.workers.dev', required: true })), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Connect')))];
   return [intro,
     invites && !invites.claude && !invites.openai && el('p', { class: 'error' }, 'The server has no AI key yet. Add CLAUDE_KEY or OPENAI_KEY as a secret in Cloudflare.'),
     invites?.limits && !invites.google && el('p', { class: 'muted' }, 'Sign in with Google isn’t set up on the server yet. The README has the steps. Google will ask for this address: ', el('code', {}, `${keys.aiServer}/google/back`)),
-    invites && !invites.limits && el('p', { class: 'error' }, 'The server needs the newest file before people can join by themselves. Press Copy AI server file, paste it over the old code in Cloudflare, deploy, then press Refresh.'),
+    invites && !invites.limits && el('p', { class: 'error' }, 'The server is out of date, so people can’t join by themselves yet. In Cloudflare, open the Worker’s Settings > Builds and check that it’s connected to GitHub, then press Refresh.'),
     invites?.limits && el('form', { onsubmit: devSay(async (x) => { await aiServer('PUT', '/limits', { open: x.open.checked, each: Number(x.each.value), total: Number(x.total.value) }); await loadInvites(); toast('Limits saved.'); }) },
       check('open', 'Let new people create an account by themselves', !!invites.limits.open),
       el('div', { class: 'grid' }, field('Credits a month for each new person', el('input', { name: 'each', type: 'number', min: 0, max: 100000, value: invites.limits.each, required: true }), 'People already here keep their own limit.'), field('Credits a month for everyone together', el('input', { name: 'total', type: 'number', min: 0, max: 100000, value: invites.limits.total, required: true }), `${invites.people.reduce((n, p) => n + p.used, 0)} used so far this month.`)),

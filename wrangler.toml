@@ -1,0 +1,17 @@
+# Cloudflare reads this to update the AI server by itself whenever this repository changes. No keys belong here.
+name = "tinyhub-ai"
+main = "ai-server.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+keep_vars = true
+
+# No names or ids on purpose: Cloudflare then keeps the database and photo storage the Worker already has.
+[[d1_databases]]
+binding = "DB"
+
+[[r2_buckets]]
+binding = "PHOTOS"
+
+# The update stops, and the old server keeps running, while this is missing.
+[secrets]
+required = ["TOKEN"]

@@ -1,10 +1,10 @@
 // TinyHub AI server: a Cloudflare Worker that lets people who join or are invited use AI on your account, without ever seeing your keys.
-// Don't copy this file by hand. TinyHub > Settings > Developer copies it with your own token filled in.
-// Bindings: DB (a D1 database), and the secrets CLAUDE_KEY and OPENAI_KEY (one is enough). GOOGLE_ID and GOOGLE_SECRET add Sign in with Google.
+// Cloudflare updates it from GitHub by itself (wrangler.toml).
+// Bindings: DB (a D1 database), and the secrets TOKEN (Developer > People > Copy server token), CLAUDE_KEY and OPENAI_KEY (one is enough). GOOGLE_ID and GOOGLE_SECRET add Sign in with Google.
 // For phone and PC sync: photos need a third binding, PHOTOS (an R2 bucket used for nothing else).
 // Prompts pass straight through. Kept are each person's name, email, shop name, profile picture and banner, when they joined and how many prompts they sent. Passwords arrive already scrambled and are scrambled again.
 // Synced items and photos arrive encrypted. The key is kept here too, so that they appear when someone signs in on a new device: whoever runs this server could unlock them.
-const TOKEN = '__TOKEN__';
+const isOwner = (request, env) => !!env.TOKEN && request.headers.get('authorization') === `Bearer ${env.TOKEN}`; // a missing token lets nobody in
 
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type, x-api-key, anthropic-version, anthropic-beta, anthropic-dangerous-direct-browser-access', 'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE', 'access-control-max-age': '86400' };
 const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'content-type': 'application/json' } });
@@ -72,7 +72,7 @@ const isPass = (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v);
 async function login(request, env, url, month, day, me) {
   const b = await request.json().catch(() => null) || {}, google = url.pathname === '/login/google', making = url.pathname === '/login/new';
   // The address is mixed with the day and your token, so it can't be read back or followed to another day.
-  const origin = await hash(`${TOKEN}|${day}|${request.headers.get('cf-connecting-ip') || ''}`);
+  const origin = await hash(`${env.TOKEN}|${day}|${request.headers.get('cf-connecting-ip') || ''}`);
   let email = cleanEmail(b.email), id = `e:${email}`, name = cleanName(b.name);
   await env.DB.prepare('DELETE FROM tries WHERE until < ?1').bind(Date.now()).run();
   if (!await mayTry(env, `from|${origin}`, 30) || (!google && !await mayTry(env, `to|${email}`, 15))) return no('Too many tries. Wait 15 minutes, then try again.', 429);
@@ -151,7 +151,7 @@ async function syncKey(request, env, account) {
 }
 
 async function owner(request, env, path, month, day) {
-  if (request.headers.get('authorization') !== `Bearer ${TOKEN}`) return no('This server belongs to another copy of TinyHub. Copy the server file into Cloudflare again.', 401);
+  if (!isOwner(request, env)) return no('This server belongs to another copy of TinyHub. Use Copy server token, then save it in Cloudflare as the secret TOKEN.', 401);
   const { method } = request, id = path.slice(8), body = ['POST', 'PUT', 'PATCH'].includes(method) ? await request.json() : {};
   if (path === '/limits' && method === 'PUT') {
     if (!prompts(body.each) || !prompts(body.total)) return no('Enter whole numbers from 0 to 100,000.', 400);
@@ -290,7 +290,7 @@ async function answer(request, env) {
   if (/^\/(people(\/|$)|limits$)/.test(pathname)) return owner(request, env, pathname, month, day);
   if (pathname === '/reset' && request.method === 'POST') return useReset(request, env);
   if (pathname === '/pair/take' && request.method === 'POST') return takePair(request, env);
-  if (pathname === '/pair' && request.method === 'POST' && request.headers.get('authorization') === `Bearer ${TOKEN}`) return leavePair(request, env); // your own devices
+  if (pathname === '/pair' && request.method === 'POST' && isOwner(request, env)) return leavePair(request, env); // your own devices
   const signing = ['/login', '/login/new', '/login/google'].includes(pathname), synced = /^\/(rows$|photos$|photo\/)/.test(pathname);
   if (pathname === '/login' && request.method === 'GET') return reply({ google: google ? env.GOOGLE_ID : '' });
   if (signing && request.method !== 'POST') return no('Not found.', 404);

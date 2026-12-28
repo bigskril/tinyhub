@@ -112,6 +112,16 @@ async function putAway() {
   if (helpWin) await chrome.windows.update(helpWin, { state: 'minimized' }).catch(() => {});
 }
 
+// Closes the helper window once nothing in it is needed, so it never comes up by itself or returns when the browser starts.
+// The browser's own start page (GX Corner) doesn't count. The last window stays: closing it would close the browser.
+async function closeHelper() {
+  for (const { windowId } of await chrome.tabs.query({ url: HELPER })) {
+    const tabs = await chrome.tabs.query({ windowId });
+    if (!tabs.every((t) => t.url === HELPER || /^(chrome|opera|browser):/.test(t.url))) continue;
+    if ((await chrome.windows.getAll({ windowTypes: ['normal'] })).length > 1) await chrome.windows.remove(windowId).catch(() => {});
+  }
+}
+
 // ---------- Tabs ----------
 async function waitForLoad(tabId) {
   for (let i = 0; i < 40; i++) {
@@ -1079,6 +1089,7 @@ async function canReload() {
   if (Object.keys(fills).length) return false;
   return !helpWin || (await chrome.tabs.query({ windowId: helpWin })).every((t) => t.url === HELPER);
 }
+const tidyHelper = async () => { if (!asks && !working && !posting && !readingPost && !making) await closeHelper(); };
 async function reloadNow(version, reopen) {
   await queue; // let the last save finish
   await chrome.storage.local.set({ update: { version, reopen } });
@@ -1131,6 +1142,7 @@ async function startUp() {
   ownerIsAdmin().catch(() => {}); // offline: the next start tries again
   await chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
   await closeLeftoverTab();
+  await closeHelper().catch(() => {});
   if ((await chrome.tabs.query({ url: HELPER })).length) await helper().catch(() => {}); // the browser brought the window back: out of sight again
   // A job cut off by a restart may have half-finished. Removing is safe to repeat; listing is for you to check.
   await change((s) => {
@@ -1151,7 +1163,7 @@ async function reopen() {
   if (update?.reopen) { await chrome.storage.local.set({ update: { ...update, reopen: false } }); await openApp(); }
 }
 chrome.runtime.onStartup.addListener(startUp);
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'between') return Promise.all([watch(), watchMail()]); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {}).then(selfUpdate).catch(() => {})); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'between') return Promise.all([watch(), watchMail(), tidyHelper()]); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {}).then(tidyHelper).catch(() => {}).then(selfUpdate).catch(() => {})); });
 
 async function openApp() {
   const [tab] = await chrome.tabs.query({ url: `${APP}*` });
@@ -1313,7 +1325,7 @@ const EDITS = {
   cancelJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j && j.status !== 'running') { shut(j.tab); j.status = 'cancelled'; } },
   addItems: (s, m) => cat.addItems(s, m.items),
   addPosted: (s, m) => social.addPosted(s, m.posts),
-  socialAuto: (s, m) => { s.settings.social.daily = !!m.on; s.settings.social.wait = {}; },
+  socialAuto: (s, m) => { s.settings.social.dailyPages = !!m.on; s.settings.social.wait = {}; },
   editPosted: (s, m) => social.editPosted(s, m.id, m.target, m.edit),
   saveShipped: (s, m) => places.saveShipped(s, m.rows),
   saveGoal: (s, m) => cat.saveGoal(s, m.goal),

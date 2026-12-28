@@ -335,6 +335,20 @@ async function testSite(path, env) {
   const res = await fetch(`https://raw.githubusercontent.com/${REPO}/test/${file}`, { headers: env.GITHUB_KEY ? { authorization: `Bearer ${env.GITHUB_KEY}` } : {}, cf: { cacheTtlByStatus: { '200-299': 60, '300-599': 0 } } });
   return new Response(res.body, { status: res.status, headers: { 'content-type': res.ok ? KINDS[kind] : 'text/plain', 'cache-control': 'no-cache', 'x-robots-tag': 'noindex' } });
 }
+/** Takes one change out of the test version and keeps everything after it. GitHub merges in a copy of the change that has it reversed, and refuses when later work builds on it. */
+async function undoChange(ask, change, title) {
+  const send = (path, body) => ask(path, { method: 'POST', body: JSON.stringify(body) }), read = async (res) => { if (!res.ok) throw res.status; return res.json(); };
+  try {
+    const before = await read(await ask(`git/commits/${change.parents[0].sha}`)), manifest = await read(await ask(`contents/manifest.json?ref=${change.sha}`)); // the version number never goes back
+    const tree = await read(await send('git/trees', { base_tree: before.tree.sha, tree: [{ path: 'manifest.json', mode: '100644', type: 'blob', sha: manifest.sha }] }));
+    const back = await read(await send('git/commits', { message: `Undo: ${title}\n\nUndoes ${change.sha}`, tree: tree.sha, parents: [change.sha] }));
+    await read(await send('merges', { base: 'test', head: back.sha, commit_message: `Undo: ${title}` }));
+    return reply({ ok: true });
+  } catch (status) {
+    if (status === 409) return no('Later changes build on this one, so it can’t be undone by itself. Nothing was changed. Ask Claude to undo it.', 409);
+    return no([401, 403, 404].includes(status) ? 'The GitHub key may only read. It needs Contents: Read and write for the tinyhub repository.' : 'GitHub didn’t undo it. Try again in a minute.', 502);
+  }
+}
 /** What the test version has that the live one doesn't, and putting exactly that live. Cloudflare then updates tinyhub.us by itself. */
 async function goLive(request, env) {
   if (!env.GITHUB_KEY) return no('Put to live isn’t set up yet. In Cloudflare, add the secret GITHUB_KEY. The README has the steps.', 501);
@@ -342,9 +356,17 @@ async function goLive(request, env) {
   const res = await ask('compare/main...test');
   if (!res.ok) return no(res.status === 401 ? 'GitHub no longer accepts the key. Make a new one and save it in Cloudflare as GITHUB_KEY.' : `GitHub answered ${res.status}. Try again in a minute.`, 502);
   const { commits } = await res.json(), sha = commits.at(-1)?.sha || '';
-  if (request.method === 'GET') return reply({ ok: true, sha, changes: commits.map((c) => c.commit.message.split('\n')[0]).reverse() });
-  if (request.method !== 'POST') return no('Not found.', 404);
-  const seen = (await request.json().catch(() => ({}))).sha;
+  if (!['GET', 'POST'].includes(request.method)) return no('Not found.', 404);
+  const { sha: seen, undo } = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
+  if (request.method === 'GET' || undo) {
+    const past = await ask('commits?sha=test&per_page=30');
+    if (!past.ok) return no(`GitHub answered ${past.status}. Try again in a minute.`, 502);
+    const all = (await past.json()).filter((c) => c.parents.length === 1), waiting = new Set(commits.map((c) => c.sha));
+    const list = all.map((c) => ({ sha: c.sha, title: c.commit.message.split('\n')[0], live: !waiting.has(c.sha), undone: all.some((x) => x.commit.message.includes(`Undoes ${c.sha}`)) }));
+    if (!undo) return reply({ ok: true, sha, changes: list });
+    const i = list.findIndex((c) => c.sha === undo && !c.undone);
+    return i < 0 ? no('That change was already undone, or is too old to undo here.', 409) : undoChange(ask, all[i], list[i].title);
+  }
   if (!sha || seen !== sha) return no('The test version changed since you looked. Press Put to live again.', 409);
   const done = await ask('git/refs/heads/main', { method: 'PATCH', body: JSON.stringify({ sha, force: false }) }); // never overwrites something only the live version has
   if (done.ok) return reply({ ok: true });

@@ -1526,9 +1526,16 @@ function viewDeveloper() {
 async function liveDialog() {
   const call = (method, body) => (canMail() ? aiServer(method, '/live', body) : onShared() ? watchCall(method, '/live', body) : Promise.reject(new Error('Sign in with the admin account in My Account first.')));
   const { changes, sha } = await call('GET');
-  if (!changes.length) return toast('Nothing new: the live version already has everything.');
-  modal('Put to live', el('p', {}, `${plural(changes.length, 'change')} will go to tinyhub.us, for everyone:`), el('ul', {}, changes.map((c) => el('li', {}, c))),
-    el('div', { class: 'foot' }, slow('Put to live', 'Publishing…', async () => { await call('POST', { sha }); closeModal(); toast('Done. tinyhub.us updates in a minute or two.'); }, 'primary'), button('Cancel', closeModal)));
+  for (const [i, c] of changes.entries()) if (typeof c === 'string') changes[i] = { title: c }; // the live server is older than this page
+  const fresh = changes.filter((c) => !c.live), old = changes.filter((c) => c.live);
+  const undo = (c) => slow('Undo', 'Undoing…', async () => {
+    if (!confirm(`Undo “${c.title}”? It comes out of the test version. ${c.live ? 'Press Put to live afterwards to take it out for everyone.' : 'The live version never had it.'}`)) return;
+    await call('POST', { undo: c.sha }); toast('Undone on the test version.'); await liveDialog();
+  });
+  const rows = (list) => el('div', { class: 'sales' }, list.map((c) => el('div', { class: 'need' }, el('span', { class: 'grow' }, c.title), c.undone ? el('span', { class: 'muted' }, 'Undone') : c.sha && undo(c))));
+  modal('Put to live', el('p', {}, sha ? `${plural(fresh.length, 'change')} will go to tinyhub.us, for everyone. Undo any you don’t want.` : 'Nothing new: the live version already has everything.'), fresh.length > 0 && rows(fresh),
+    old.length > 0 && el('details', { style: 'margin-top:14px' }, el('summary', {}, 'Already live'), rows(old)),
+    el('div', { class: 'foot' }, sha && slow('Put to live', 'Publishing…', async () => { await call('POST', { sha }); closeModal(); toast('Done. tinyhub.us updates in a minute or two.'); }, 'primary'), button('Cancel', closeModal)));
 }
 async function aiServer(method, path, body) {
   const { token } = await keysFor('', keys.aiAdmin); let res;

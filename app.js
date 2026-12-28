@@ -5,8 +5,10 @@ import { itemsFromCsv, itemsToCsv, BULK, rowsFromPaste } from './lib/csv.js';
 import { addFile, editPhoto, toBase64, deletePhoto, allPhotoIds, fullId } from './lib/photos.js';
 import { makeBackup, readBackup } from './lib/backup.js';
 import { needPhotos } from './lib/nifty-sync.js';
-import { AIS, chosenAi, viaAi, writeListing, assist } from './lib/ai.js';
+import { AIS, canJoin, chosenAi, creditsLeft, joinAi, noAi, SHARED_AI, viaAi, writeListing, assist } from './lib/ai.js';
 import { makeLock, opens } from './lib/lock.js';
+import { canSignIn } from './lib/gmail.js';
+import { STORES } from './lib/store.js';
 import { secrets } from './lib/ebay.js';
 import { GROUPS, SPENDING, LEFT_OUT, readStatement, joinStatements, statementTotals, reviewStatements, planBooks, mustAsk } from './lib/statements.js';
 import { postsNeedingYou, upgradePosts, posted, finished } from './lib/social.js';
@@ -15,7 +17,7 @@ import { bulkPage, bulkPhotos } from './bulk.js';
 import { subsPage } from './subs.js';
 import { finderPage } from './finder.js';
 import { valuePage, pricer } from './value.js';
-import { STEPS, CARRIERS, toShip, onTheWay, trackUrl, untracked, orderPage } from './lib/shipping.js';
+import { STEPS, CARRIERS, toShip, onTheWay, trackUrl, untracked, orderPage, askQr, noQr } from './lib/shipping.js';
 import { listPhotos, estimate, COUNTS } from './lib/finder.js';
 import { cleanUrl, keysFor, makeCode, newKey, readCode } from './lib/cloud.js';
 import { STATES, TELLS, byPlace } from './lib/places.js';
@@ -27,6 +29,7 @@ import { send, el, button, link, field, select, check, usd, ago, photo, download
 
 const $ = (id) => document.getElementById(id);
 const ICONS = {
+  look: 'M12 3a9 9 0 1 0 0 18c1.500 0 2-1 2-2s-1-1.500-1-2.500 1-1.500 2-1.500h2a4 4 0 0 0 4-4c0-4.500-4-8-9-8ZM7.500 12h.01M10 7.500h.01M15 7.500h.01', sync: 'M20 11a8 8 0 0 0-14-4L3 10M3 5v5h5M4 13a8 8 0 0 0 14 4l3-3M21 19v-5h-5',
   developer: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3',
   account: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c0-4 3.500-6 8-6s8 2 8 6',
   finder: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM16 16l5 5',
@@ -172,7 +175,8 @@ function viewHome() {
     el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, `${hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}${who && `, ${who}`}!`), el('p', { class: 'muted' }, `Here’s how ${me.shop || 'your business'} is doing.`)), !PHONE && range, checkSales()),
     subs.due(),
     ...(PHONE ? [tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['To ship', toShip(state).length]]), ...needsYou, el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'How you’re doing'), range)] : []),
-    !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), PHONE ? [el('p', { class: 'muted' }, 'Turn on Phone and PC sync to bring them over from your PC.'), button('Open sync', () => openSetting('sync'), 'primary')] : [el('p', { class: 'muted' }, 'Connect Nifty in Settings, or import a CSV in Inventory.'), el('div', { class: 'foot' }, button('Go to Settings', () => openSetting('nifty'), 'primary'), button('Go to Inventory', () => go('inventory')))]),
+    canJoin(keys) && el('div', { class: 'panel' }, el('h3', {}, 'Create your account'), el('p', { class: 'muted' }, 'Add your name to turn on AI.'), el('div', { class: 'foot' }, button('Create account', () => go('account'), 'primary'))),
+    !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), PHONE ? [el('p', { class: 'muted' }, 'Turn on Phone and PC sync to bring them over from your PC.'), button('Open sync', () => openSetting('sync'), 'primary')] : [el('p', { class: 'muted' }, 'Connect a store and TinyHub reads what you have for sale. You can also connect Nifty, or import a CSV.'), el('div', { class: 'foot' }, button('Connect a store', () => go('account'), 'primary'), button('Connect Nifty', () => openSetting('nifty')), button('Go to Inventory', () => go('inventory')))]),
     tiles([['Total sales', usd(r.revenue), r.revenue, was?.revenue], ['Items sold', r.sales, r.sales, was?.sales], ['Profit', usd(r.profit), r.profit, was?.profit], ['Active items', state.items.filter((i) => i.status === 'active' && i.markets.length).length]]),
     gapsRow(r),
     ...goalsSection(),
@@ -311,15 +315,18 @@ function trackForm(s) {
     el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', closeModal)));
   modal('Tracking', el('p', { class: 'muted' }, s.title), f);
 }
+function qrDialog(s, item) {
+  modal('Shipping QR code', el('div', { class: 'qrbig' }, el('div', { class: 'row' }, el('div', { class: 'thumb' }, item?.d.photos[0] ? photo(item.d.photos[0]) : icon(ICONS.inventory)), el('b', {}, s.title)), el('img', { src: s.ship.qr, alt: 'QR code for this order’s shipping label' }), el('p', { class: 'muted' }, 'Show this at USPS. They scan it and print the label.')));
+}
 function parcel(s, sent) {
   const item = cat.findItem(state, s.itemId), { st, by, no, carrier } = s.ship || {}, at = STEPS.findIndex(([k]) => k === st), url = trackUrl(s.ship), late = by && by - Date.now() < 86400000;
   const day = (t) => new Date(t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
   return el('div', { class: 'parcel' }, el('div', { class: 'thumb' }, item?.d.photos[0] ? photo(item.d.photos[0]) : icon(ICONS.inventory)),
-    el('div', { class: 'name' }, el('b', { title: s.title }, s.title), el('span', { class: 'muted' }, [name(s.mp), s.sku && `SKU ${s.sku}`, `sold ${ago(s.foundAt)}`].filter(Boolean).join(' · ')),
+    el('div', { class: 'withqr' }, !sent && s.ship?.qr && el('button', { type: 'button', class: 'qr', 'aria-label': `Show the QR code for ${s.title}`, onclick: () => qrDialog(s, item) }, el('img', { src: s.ship.qr, alt: '', loading: 'lazy' })), el('div', { class: 'name' }, el('b', { title: s.title }, s.title), el('span', { class: 'muted' }, [name(s.mp), s.sku && `SKU ${s.sku}`, `sold ${ago(s.foundAt)}`].filter(Boolean).join(' · ')),
       !sent && by && el('span', { class: late ? 'error' : 'muted' }, `Ship by ${day(by)}`),
       (sent || no) && el('ol', { class: 'steps', 'aria-label': 'Where it is' }, STEPS.map(([k, l], n) => el('li', { class: n <= at ? 'on' : '', 'aria-current': n === at ? 'step' : null }, l))),
-      no && el('span', { class: 'muted' }, ` ${no}`)),
-    el('div', { class: 'row' }, !sent && button('Already shipped', () => shipIt([s.id], { st: 'shipped' }, 'Marked as shipped.'), 'primary'), PHONE && !sent && button(no ? 'Change tracking' : 'Add tracking', () => trackForm(s)), url && el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Track'),
+      no && el('span', { class: 'muted' }, ` ${no}`))),
+    el('div', { class: 'row' }, !sent && askQr(s) && link('Get QR code', askQr(s)), !sent && button('Already shipped', () => shipIt([s.id], { st: 'shipped' }, 'Marked as shipped.'), 'primary'), PHONE && !sent && button(no ? 'Change tracking' : 'Add tracking', () => trackForm(s)), url && el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Track'),
       dropdown(`ship-${s.id}`, 'More', [(!PHONE || sent) && [no ? 'Change tracking number' : 'Add tracking number', () => trackForm(s)], sent && st !== 'delivered' && ['Mark as delivered', () => shipIt([s.id], { st: 'delivered' }, 'Marked as delivered.')], sent && ['Not shipped yet', () => shipIt([s.id], { st: '' }, 'Back under To ship.')],
         ['Open the order', () => open(orderPage(s) || s.orderUrl || state.settings.markets[s.mp].soldUrl, '_blank', 'noopener')]].filter(Boolean))));
 }
@@ -329,6 +336,8 @@ function viewShip() {
     el('div', { class: 'row' }, el('h2', { class: 'grow' }, `To ship (${todo.length})`), todo.length > 1 && button('All already shipped', () => { if (confirm(`Mark all ${todo.length} as shipped?`)) shipIt(todo.map((x) => x.id), { st: 'shipped' }, `${plural(todo.length, 'order')} marked as shipped.`); }, 'plain')),
     todo.length ? el('div', { class: 'sales parcels' }, todo.map((s) => parcel(s))) : el('div', { class: 'panel empty' }, 'Nothing to ship. New sales appear here by themselves.'),
     way.length > 0 && [el('h2', {}, `Shipped (${way.length})`), el('div', { class: 'sales parcels' }, way.map((s) => parcel(s, true)))],
+    !PHONE && state.mail.on && noQr(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(noQr(state).length, 'order')} without a QR code yet. New ones come in with the sale emails.`),
+      slow('Find QR codes', 'Reading emails…', async () => { const n = await send('findQr'); await refresh(); render(); toast(n ? `Found ${plural(n, 'QR code')}.` : 'No QR codes in your emails for these orders.'); })),
     !PHONE && untracked(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(untracked(state).length, 'order')} without a tracking number. TinyHub looks on the order pages by itself every 3 hours, out of sight.`),
       slow('Look now', 'Reading order pages…', async () => { const { found, left, why } = await send('findTracking'); await refresh(); render(); toast(`${found ? `Found ${plural(found, 'tracking number')}.` : 'No new tracking numbers.'}${why ? ` ${why}` : left ? ` ${plural(left, 'order')} ${left === 1 ? 'doesn’t' : 'don’t'} show one yet.` : ''}`, !!why && !found); })),
     el('p', { class: 'muted' }, 'Updated with every sales check, from your sold pages and from marketplace emails when Gmail is connected. If a site doesn’t say an order was shipped, choose Already shipped. Add the tracking number for a direct link to the carrier. Sales in person don’t show here.'),
@@ -344,7 +353,7 @@ function viewSales() {
   return [
     el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Sales'), el('p', { class: 'muted' }, 'Manage recently sold items')),
       checkSales()),
-    !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), el('p', { class: 'muted' }, 'Import a CSV in Inventory, or connect eBay in Settings.'), button('Go to Inventory', () => go('inventory'))),
+    !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), el('p', { class: 'muted' }, 'Connect a store in My Account, or import a CSV in Inventory.'), button('Connect a store', () => go('account'))),
     segments('Sales', [['all', 'Sold'], ['ship', 'To ship', toShip(state).length]], saleTab, (k) => { saleTab = k; render(); }),
     ...(saleTab === 'ship' ? viewShip() : [
     tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['Pending', open.length]]),
@@ -801,19 +810,22 @@ function viewAuto() {
 
 // ---------- Finances and Analytics ----------
 
-let days = 90; // shared by both pages
-const moneyReport = () => cat.report(state, days ? Date.now() - days * 86400000 : 0, Date.now() + 86400000);
+let days = '90', dates = ['', '']; // shared by both pages
+const span = () => cat.daysSpan(days, dates);
+const moneyReport = () => cat.report(state, ...span());
 const moneyGaps = (r) => [r.unpriced && `${r.unpriced} sale${r.unpriced > 1 ? 's have no price and aren’t' : ' has no price and isn’t'} counted in revenue.`, r.uncosted && `${r.uncosted} priced sale${r.uncosted > 1 ? 's have' : ' has'} no item cost, so profit may look too high.`].filter(Boolean).join(' ');
 const gapsRow = (r) => (r.unpriced > 0 || r.uncosted > 0) && el('div', { class: 'row', style: 'margin-top:12px' }, el('span', { class: 'muted' }, moneyGaps(r)), r.uncosted > 0 && button('Add costs', () => costDialog('sold')));
 function daysPicker() {
-  const range = select('days', [['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last 12 months'], ['0', 'All time']], String(days));
-  range.setAttribute('aria-label', 'Period'); range.onchange = () => { days = Number(range.value); render(); };
+  const range = select('days', [['1', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last 12 months'], ['0', 'All time'], ['dates', 'Pick dates']], days);
+  range.setAttribute('aria-label', 'Period'); range.onchange = () => { if (range.value === 'dates' && !dates[0]) dates = [today(), today()]; days = range.value; render(); };
+  const date = (n, label) => el('input', { type: 'date', class: 'date', value: dates[n], max: today(), 'aria-label': label, onchange: (e) => { if (!e.target.value) return; dates[n] = e.target.value; if (dates[0] > dates[1]) dates = [e.target.value, e.target.value]; render(); } });
+  if (days === 'dates') return el('div', { class: 'row' }, range, date(0, 'From'), el('span', { class: 'muted' }, 'to'), date(1, 'To'));
   return range;
 }
 
 let place = ''; // the state picked on the map
 function shippedMap() {
-  const p = byPlace(state, days ? Date.now() - days * 86400000 : 0, Date.now() + 86400000), most = Math.max(1, ...p.states.map((x) => x.revenue)), at = p.states.find((x) => x.st === place);
+  const p = byPlace(state, ...span()), most = Math.max(1, ...p.states.map((x) => x.revenue)), at = p.states.find((x) => x.st === place);
   if (!p.total) return [];
   const pick = (st) => { place = st === place ? '' : st; const y = scrollY; render(); scrollTo(0, y); document.querySelector(`.usmap [data-st="${st}"]`)?.focus({ preventScroll: true }); };
   const sums = (x) => `${usd(x.revenue)} · ${x.sales} sold`;
@@ -835,7 +847,7 @@ function shippedMap() {
 }
 
 function viewInsights() {
-  const r = moneyReport(), sold = cat.soldPatterns(state, days ? Date.now() - days * 86400000 : 0, Date.now() + 86400000);
+  const r = moneyReport(), sold = cat.soldPatterns(state, ...span());
   const markets = Object.entries(r.byMarket).sort((a, b) => b[1].revenue - a[1].revenue), months = Object.entries(r.byMonth).sort().slice(-24);
   const month = (m, o) => new Date(`${m}-15T12:00:00`).toLocaleDateString('en-US', o);
   const NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], one = { name: 'Items sold', color: 'var(--accent)' }, many = (n) => n.toLocaleString('en-US');
@@ -857,9 +869,9 @@ function viewInsights() {
 const PARTS = { cost: ['Cost of items sold', '#d9822b'], fees: ['Marketplace fees', '#3b8fe0'], shipping: ['Postage', '#178a66'], expenses: ['Expenses', '#d6568f'], profit: ['Profit you kept', '#8b5cf6'] };
 function moneyCharts(r) {
   if (!r.revenue && !r.expenses) return [];
-  const from = days ? Date.now() - days * 86400000 : 0, spans = cat.moneyOverTime(state, from, Date.now() + 86400000);
-  const date = (t, o) => new Date(t).toLocaleDateString('en-US', o), day = { month: 'short', day: 'numeric' }, byYear = !days && spans.length > 1 && spans[1].to - spans[1].from > 40 * 86400000;
-  const short = days && days <= 120;
+  const [from, to] = span(), spans = cat.moneyOverTime(state, from, to);
+  const date = (t, o) => new Date(t).toLocaleDateString('en-US', o), day = { month: 'short', day: 'numeric' }, byYear = !from && spans.length > 1 && spans[1].to - spans[1].from > 40 * 86400000;
+  const short = from && to - from <= 121 * 86400000;
   const points = spans.map((s) => ({ values: [s.revenue, s.profit], label: date(s.from, short ? day : byYear ? { year: 'numeric' } : { month: 'short' }), full: short ? `${date(s.from, day)} to ${date(s.to, day)}` : date(s.from, byYear ? { year: 'numeric' } : { month: 'long', year: 'numeric' }) }));
   const types = Object.entries(r.byExpense).sort((a, b) => b[1] - a[1]);
   return [
@@ -888,7 +900,7 @@ function statementDialog(mode = 'overview') {
     working = true; go2.disabled = true;
     try {
       const now = chosenAi(await secrets.get()), read = [], list = [...files.files];
-      if (!now.key) throw new Error(`Add an AI code or your ${AIS[now.id].name} API key in Settings first.`);
+      if (!now.key) throw new Error(noAi(now));
       for (const [n, file] of list.entries()) {
         const step = (part) => { said.textContent = `Reading ${file.name}${list.length > 1 ? ` (${n + 1} of ${list.length})` : ''}${part ? `, ${part}` : ''}. This can take a few minutes.`; };
         step();
@@ -1083,7 +1095,7 @@ On a PC (Chrome, Brave, Edge or Opera):
 3. Open your browser’s extensions page and turn on Developer mode.
 4. Choose Load unpacked and pick the unzipped folder that has manifest.json in it.
 5. Open TinyHub, then My Account to add your name, and Settings > Marketplaces to sign in to your own shops.
-6. If I gave you an AI code, paste it in Settings > AI.
+6. ${SHARED_AI ? 'In My Account, press Create account. That turns on AI.' : 'If I gave you an AI code, paste it in Settings > AI.'}
 
 On a phone: open ${PHONE_APP} and add it to your home screen.`;
 async function squarePhoto(file) {
@@ -1091,22 +1103,63 @@ async function squarePhoto(file) {
   c.getContext('2d').drawImage(m, (m.width - n) / 2, (m.height - n) / 2, n, n, 0, 0, 192, 192);
   return c.toDataURL('image/jpeg', 0.85);
 }
+let joining = false, editMe = false;
+function credits() {
+  const out = el('section', { class: 'panel' }, el('h2', {}, 'AI credits'), el('p', { class: 'muted' }, 'Checking…'));
+  creditsLeft(keys).then(({ left, most }) => out.lastChild.replaceWith(el('div', {}, el('p', { class: 'left' }, el('b', {}, String(left)), ` of ${most} left this month`), el('progress', { value: left, max: most || 1, 'aria-label': 'AI credits left' }), el('p', { class: 'muted' }, 'Most AI buttons use 1 credit. A big job, like a brand search or a long statement, can use a few. Your credits start again on the 1st.'))),
+    (err) => { out.lastChild.textContent = err instanceof TypeError ? 'Your credits can’t be checked right now.' : err.message; });
+  return out;
+}
+// Shown until you have items, and afterwards only if you started this way.
+function firstStore() {
+  const { store } = state.settings.me;
+  if (PHONE || (state.items.length && !store)) return null;
+  const read = (mp) => slow(store ? 'Read it again' : name(mp), 'Reading your store…', async () => {
+    const { fresh, known } = await send('readStore', { mp });
+    if (!fresh.length) return toast(known ? 'Nothing new. Everything there is already in your inventory.' : `No listings found on ${name(mp)}.`, !known);
+    storeDialog(mp, fresh);
+  }, 'btn');
+  return el('section', { class: 'panel' }, el('h2', {}, store ? `Your first store: ${name(store)}` : 'Connect your first store'),
+    el('p', { class: 'muted' }, store ? 'Read it again to add anything you’ve listed there since.' : 'Pick one and sign in on its own page. TinyHub reads what you have for sale and builds your inventory from it. It changes nothing in your store.'),
+    el('div', { class: 'foot' }, (store ? [store] : STORES).map(read)));
+}
+function storeDialog(mp, list) {
+  const ticks = list.map((l) => el('input', { type: 'checkbox', checked: true, 'aria-label': l.title }));
+  const add = slow('Add to inventory', 'Adding…', async () => {
+    const r = await send('addStore', { mp, list: list.filter((_, n) => ticks[n].checked) });
+    closeModal(); await refresh(); render(); toast(`${r.added} added${r.matched ? `, ${r.matched} matched to items you had` : ''}. Photos are being copied.`);
+  }, 'primary');
+  modal(`${plural(list.length, 'listing')} on ${name(mp)}`, el('p', { class: 'muted' }, 'Untick anything that isn’t yours or that you don’t want. Each item gets its title, price, first photo and link. Add costs, descriptions and more photos later.'),
+    el('div', { class: 'costs' }, list.map((l, n) => el('label', { class: 'cost' }, ticks[n], el('span', { class: 'name' }, el('b', {}, l.title), el('small', { class: 'muted' }, [l.size && `Size ${l.size}`, l.brand].filter(Boolean).join(' · '))), l.price != null && el('span', {}, usd(l.price))))),
+    el('div', { class: 'foot' }, add, button('Cancel', closeModal)));
+}
 function viewAccount() {
   const { me } = state.settings, sold = state.sales.filter((x) => cat.isBooked(x)), selling = state.items.filter((i) => i.status === 'active').length;
   const setMe = async (change, done) => { if (await act('saveSettings', { settings: { me: change } }, done)) { await refresh(); render(); } };
+  const join = canJoin(keys), saveMe = async (x) => {
+    const name = x.who.value.trim(); editMe = false; await setMe({ name, shop: x.shop.value }, join ? '' : 'Account saved.');
+    if (!join || !name || joining) return;
+    joining = true;
+    try { const aiCode = await joinAi(name); await secrets.set({ aiCode }); keys = await secrets.get(); render(); toast('Account created. AI is on.'); } catch (err) { toast(`Your name is saved. ${err.message}`, true); } finally { joining = false; }
+  };
   const pick = el('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async (e) => { try { await setMe({ photo: await squarePhoto(e.target.files[0]) }, 'Photo saved.'); } catch { toast('That picture could not be opened. Try a JPG or PNG.', true); } } });
   return [
     el('div', { class: 'top' }, el('h1', {}, 'My Account')),
     el('section', { class: 'panel account' }, pick,
       el('div', { class: 'idcard' }, me.photo ? el('img', { class: 'avatar', src: me.photo, alt: 'Your photo' }) : el('span', { class: 'avatar', 'aria-hidden': 'true' }, (me.name || me.shop || 'T')[0].toUpperCase()),
-        el('div', { class: 'grow' }, el('h2', {}, me.name || 'Your name'), el('p', { class: 'muted' }, me.shop || 'Your shop')),
-        button(me.photo ? 'Change photo' : 'Add photo', () => pick.click()), me.photo && button('Remove photo', () => setMe({ photo: '' }, 'Photo removed.'), 'plain')),
-      el('form', { onsubmit: (e) => { e.preventDefault(); setMe({ name: e.target.elements.who.value, shop: e.target.elements.shop.value }, 'Account saved.'); } },
-        el('div', { class: 'grid' }, field('Name', el('input', { name: 'who', value: me.name, maxLength: 60, autocomplete: 'off' })), field('Shop name', el('input', { name: 'shop', value: me.shop, maxLength: 60, autocomplete: 'off' }))),
-        el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save')))),
+        el('div', { class: 'grow' }, el('h2', {}, me.name || 'Your name', keys.aiServer && [' ', el('span', { class: 'chip' }, 'Owner')]), el('p', { class: 'muted' }, me.shop || 'Your shop')),
+        el('div', { class: 'row' }, me.name && !join && !editMe && button('Edit details', () => { editMe = true; render(); }), button(me.photo ? 'Change photo' : 'Add photo', () => pick.click()), me.photo && button('Remove photo', () => setMe({ photo: '' }, 'Photo removed.'), 'plain'))),
+      (!me.name || join || editMe) && el('form', { onsubmit: (e) => { e.preventDefault(); saveMe(e.target.elements); } },
+        el('div', { class: 'grid' }, field('Name', el('input', { name: 'who', value: me.name, maxLength: 60, required: join, autocomplete: 'off' })), field('Shop name', el('input', { name: 'shop', value: me.shop, maxLength: 60, autocomplete: 'off' }))),
+        join && el('p', { class: 'muted' }, 'Creating your account turns on AI through the server of whoever runs this TinyHub. They see your name and how many credits you use. What you send to AI, photos included, passes through their server but isn’t stored there. Your items and sales stay with you.'),
+        el('div', { class: 'foot' }, el('button', { class: 'primary' }, join ? 'Create account' : 'Save'), editMe && button('Cancel', () => { editMe = false; render(); })))),
     tiles([['For sale', selling], ['Sold', sold.length], ['Total sales', whole(sold.reduce((n, x) => n + (x.price || 0), 0))]]),
+    firstStore(),
+    el('div', { class: 'hub' },
+      chosenAi(keys).url ? credits() : el('section', { class: 'panel' }, el('h2', {}, 'AI'), el('p', { class: 'muted' }, chosenAi(keys).key ? `Using ${AIS[chosenAi(keys).id].name} with your own key, so there are no credits to count.` : join ? 'Create your account to turn on AI.' : 'AI isn’t set up yet.'), !join && el('div', { class: 'foot' }, button('AI settings', () => openSetting('ai')))),
+      el('section', { class: 'panel links' }, el('h2', {}, 'Shortcuts'), [[ICONS.look, 'Appearance', 'look'], !PHONE && [ICONS.sales, 'Marketplaces', 'sites'], [ICONS.sync, 'Phone and PC sync', 'sync'], [ICONS.assistant, 'AI and assistant', 'ai']].filter(Boolean).map(([d, label, id]) => el('button', { type: 'button', onclick: () => openSetting(id) }, icon(d), el('span', { class: 'grow' }, label), icon('m9 6 6 6-6 6'))))),
     el('section', { class: 'panel' }, el('h2', {}, 'Share TinyHub'),
-      el('p', { class: 'muted' }, 'Anyone you share it with gets their own empty copy. Their items, photos, sign-ins and keys stay in their browser, and neither of you can see the other’s. Don’t send them your sync code or a backup: those hold your data. To let them use AI on your account, make them an AI code in Settings > Developer.'),
+      el('p', { class: 'muted' }, 'Anyone you share it with gets their own empty copy. Their items, photos, sign-ins and keys stay in their browser, and neither of you can see the other’s. Don’t send them your sync code or a backup: those hold your data.'),
       el('div', { class: 'foot' }, button('Copy the steps to send', () => copyText(SHARE, 'Steps copied. Paste them in a message.'), 'primary'), button('Copy phone link', () => copyText(PHONE_APP, 'Phone link copied.')))),
   ];
 }
@@ -1184,25 +1237,29 @@ function syncBody() {
 // ---------- Developer ----------
 
 // Behind a password you choose the first time. Locks again when the page is closed or refreshed.
-const DEV_PARTS = ['set-keys', 'set-invites', 'set-ebay', 'set-backup', 'set-costs'];
-let devOpen = false, newPassword = false, invites = null;
+const DEV_PARTS = ['set-invites', 'set-ebay', 'set-backup', 'set-costs'];
+let newPassword = false, invites = null, asked = false;
+const today = () => new Date().toLocaleDateString('en-CA');
+const devOpen = () => !!keys.devLock && keys.devDay === `${today()}|${keys.devLock.salt}`; // until midnight, and only for this password
+const setDev = async (open) => { const { devLock } = await secrets.get(); await secrets.set({ devDay: open ? `${today()}|${devLock.salt}` : '' }); keys = await secrets.get(); };
 const devSay = (fn) => async (e) => { e.preventDefault(); const b = e.target.querySelector('button.primary'); b.disabled = true; try { await fn(e.target.elements); keys = await secrets.get(); render(); } catch (err) { toast(err.message, true); } finally { b.disabled = false; } };
 const password = (n, label, auto, hint) => field(label, el('input', { name: n, type: 'password', autocomplete: auto, required: true, minLength: auto === 'new-password' ? 8 : null, maxLength: 200 }), hint);
 function viewDeveloper() {
-  const top = el('div', { class: 'top' }, el('h1', {}, 'Developer'), devOpen && !newPassword && el('div', { class: 'row' }, button('Change password', () => { newPassword = true; render(); }), button('Lock', () => { devOpen = false; render(); })));
+  const top = el('div', { class: 'top' }, el('h1', {}, 'Developer'), devOpen() && !newPassword && el('div', { class: 'row' }, button('Change password', () => { newPassword = true; render(); }), button('Lock', async () => { await setDev(false); render(); })));
   if (!keys.devLock || newPassword) return [top, el('section', { class: 'panel' }, el('h2', {}, keys.devLock ? 'New password' : 'Create a password'),
     el('p', { class: 'muted' }, 'It guards your AI keys, AI codes, eBay connection, backups and AI costs on this device. TinyHub can’t tell you what it is later, so save it in your password manager.'),
-    el('form', { onsubmit: devSay(async (x) => { if (x.pass.value !== x.again.value) throw new Error('The two passwords are different.'); await secrets.set({ devLock: await makeLock(x.pass.value) }); devOpen = true; newPassword = false; toast('Password saved.'); if (keys.aiAdmin && keys.aiServer) await loadInvites().catch(() => {}); }) },
+    el('form', { onsubmit: devSay(async (x) => { if (x.pass.value !== x.again.value) throw new Error('The two passwords are different.'); await secrets.set({ devLock: await makeLock(x.pass.value) }); await setDev(true); newPassword = false; toast('Password saved.'); if (keys.aiAdmin && keys.aiServer) await loadInvites().catch(() => {}); }) },
       el('div', { class: 'grid' }, password('pass', 'Password', 'new-password', 'At least 8 characters.'), password('again', 'Same password again', 'new-password')),
       el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save password'), newPassword && button('Cancel', () => { newPassword = false; render(); }))))];
-  if (!devOpen) return [top, el('section', { class: 'panel' }, el('h2', {}, 'Enter your password'),
-    el('form', { onsubmit: devSay(async (x) => { if (!await opens(keys.devLock, x.pass.value)) throw new Error('That password isn’t right.'); devOpen = true; if (keys.aiAdmin && keys.aiServer) await loadInvites().catch((err) => toast(err.message, true)); }) },
+  if (!devOpen()) return [top, el('section', { class: 'panel' }, el('h2', {}, 'Enter your password'),
+    el('form', { onsubmit: devSay(async (x) => { if (!await opens(keys.devLock, x.pass.value)) throw new Error('That password isn’t right.'); await setDev(true); asked = true; if (keys.aiAdmin && keys.aiServer) await loadInvites().catch((err) => toast(err.message, true)); }) },
       password('pass', 'Password', 'current-password'), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Unlock'), button('Forgot it', async () => {
         if (!confirm('Remove the password? This also removes the AI keys, the AI server link and the eBay connection saved on this device. Your items, sales and photos stay.')) return;
         if (keys.ebayRefresh) await send('ebayDisconnect');
         await secrets.set({ devLock: null, claude: '', openai: '', aiAdmin: '', aiServer: '', ebayId: '', ebaySecret: '', ebayRuName: '' }); keys = await secrets.get(); invites = null; render();
       }, 'plain'))))];
-  return [top, ...settingParts().filter((x) => DEV_PARTS.includes(x.id))];
+  if (!invites && !asked && keys.aiAdmin && keys.aiServer) { asked = true; loadInvites().then(render, (err) => toast(err.message, true)); }
+  return [top, ...settingParts().filter((x) => DEV_PARTS.includes(x.id)).sort((a, b) => DEV_PARTS.indexOf(a.id) - DEV_PARTS.indexOf(b.id))];
 }
 async function aiServer(method, path, body) {
   const { token } = await keysFor('', keys.aiAdmin); let res;
@@ -1212,29 +1269,43 @@ async function aiServer(method, path, body) {
   return out;
 }
 const loadInvites = async () => { invites = await aiServer('GET', '/people'); };
+function personRow(p) {
+  const change = async (method, body, done) => { try { await aiServer(method, `/people/${p.id}`, body); await loadInvites(); render(); toast(done); } catch (err) { toast(err.message, true); } };
+  const most = el('input', { type: 'number', min: 0, max: 100000, value: p.most, 'aria-label': `Credits a month for ${p.name}` });
+  return el('div', { class: 'row' }, el('div', { class: 'grow' }, el('b', {}, p.name), ' ', p.stopped ? light('bad', 'Stopped') : null, el('br'), el('span', { class: 'muted' }, [p.day && `Joined ${new Date(`${p.day}T12:00`).toLocaleDateString()}`, p.tail && `code ends in ${p.tail}`, `${p.used} used this month`].filter(Boolean).join(' · '))),
+    el('label', { class: 'row' }, most, 'credits a month'), button('Save', () => change('PATCH', { most: Number(most.value), stopped: p.stopped }, `${p.name}’s limit saved.`)),
+    button(p.stopped ? 'Turn on' : 'Stop', () => change('PATCH', { most: p.most, stopped: !p.stopped }, p.stopped ? `${p.name} can use AI again.` : `${p.name}’s AI is off.`)),
+    !!p.stopped && button('Remove', () => { if (confirm(`Remove ${p.name}? Their code stops for good. If new accounts are open, they could join again.`)) change('DELETE', null, `${p.name} removed.`); }, 'plain'));
+}
 function invitesBody() {
   const file = slow('Copy AI server file', 'Copying…', async () => {
     if (!keys.aiAdmin) { await secrets.set({ aiAdmin: newKey() }); keys = await secrets.get(); }
     const { token } = await keysFor('', keys.aiAdmin);
     await copyText((await (await fetch(chrome.runtime.getURL('ai-server.js'))).text()).replace('__TOKEN__', token), 'AI server file copied. Paste it in Cloudflare.');
   });
-  const intro = el('p', { class: 'muted' }, 'Lets people you share TinyHub with use AI on your account. Your keys stay in your own Cloudflare account. Each person gets a code you can stop at any time. Set a monthly spending limit at platform.claude.com or platform.openai.com too: you pay for what they use.');
+  const intro = el('p', { class: 'muted' }, 'Lets people you share TinyHub with use AI on your account. Your keys stay in your own Cloudflare account. People get their own code when they create an account in TinyHub, and you can stop anyone. Set a monthly spending limit at platform.claude.com or platform.openai.com too: you pay for what they use.');
   if (!keys.aiServer) return [intro, el('p', { class: 'muted' }, 'The README has the Cloudflare steps.'), el('div', { class: 'foot' }, file),
     el('form', { onsubmit: devSay(async (x) => { const url = cleanUrl(x.url.value); if (!keys.aiAdmin) throw new Error('Copy the AI server file into Cloudflare first.'); const was = keys; keys = { ...keys, aiServer: url }; try { await loadInvites(); } catch (err) { keys = was; throw err; } await secrets.set({ aiServer: url }); toast('AI server connected.'); }) },
       field('Server address', el('input', { name: 'url', type: 'text', inputmode: 'url', placeholder: 'https://tinyhub-ai.your-name.workers.dev', required: true })), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Connect')))];
   return [intro,
     invites && !invites.claude && !invites.openai && el('p', { class: 'error' }, 'The server has no AI key yet. Add CLAUDE_KEY or OPENAI_KEY as a secret in Cloudflare.'),
-    invites && (invites.people.length ? el('div', { class: 'signins' }, invites.people.map((p) => el('div', { class: 'row' }, el('b', { class: 'grow' }, p.name), el('span', { class: 'muted' }, `${p.used} of ${p.most} prompts this month`),
-      button('Stop', async () => { if (!confirm(`Stop ${p.name}’s AI code? It can’t be turned back on, but you can make a new one.`)) return; try { await aiServer('DELETE', `/people/${p.id}`); await loadInvites(); render(); } catch (err) { toast(err.message, true); } }, 'plain')))) : el('p', { class: 'muted' }, 'No codes yet.')),
+    invites?.limits && !invites.google && el('p', { class: 'muted' }, 'Sign in with Google isn’t set up on the server yet. The README has the steps. Google will ask for this address: ', el('code', {}, `${keys.aiServer}/google/back`)),
+    invites && !invites.limits && el('p', { class: 'error' }, 'The server needs the newest file before people can join by themselves. Press Copy AI server file, paste it over the old code in Cloudflare, deploy, then press Refresh.'),
+    invites?.limits && el('form', { onsubmit: devSay(async (x) => { await aiServer('PUT', '/limits', { open: x.open.checked, each: Number(x.each.value), total: Number(x.total.value) }); await loadInvites(); toast('Limits saved.'); }) },
+      check('open', 'Let new people create an account by themselves', !!invites.limits.open),
+      el('div', { class: 'grid' }, field('Credits a month for each new person', el('input', { name: 'each', type: 'number', min: 0, max: 100000, value: invites.limits.each, required: true }), 'People already here keep their own limit.'), field('Credits a month for everyone together', el('input', { name: 'total', type: 'number', min: 0, max: 100000, value: invites.limits.total, required: true }), `${invites.people.reduce((n, p) => n + p.used, 0)} used so far this month.`)),
+      el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save limits'))),
+    invites?.limits && el('h3', {}, 'Accounts'),
+    invites?.limits && (invites.people.length ? el('div', { class: 'signins people' }, invites.people.map(personRow)) : el('p', { class: 'muted' }, 'Nobody has joined yet.')),
     el('form', { onsubmit: devSay(async (x) => {
       const { code } = await aiServer('POST', '/people', { name: x.who.value, most: Number(x.most.value) }), full = makeCode(keys.aiServer, code);
       modal('AI code', el('p', {}, `Send this to ${x.who.value}. They paste it in Settings > AI. It’s shown only once.`), el('code', { class: 'aicode' }, full), el('div', { class: 'foot' }, button('Copy code', () => copyText(full, 'Code copied.'), 'primary'), button('Done', closeModal)));
       await loadInvites();
-    }) }, el('div', { class: 'grid' }, field('Person’s name', el('input', { name: 'who', maxLength: 60, required: true, autocomplete: 'off' })), field('Prompts a month', el('input', { name: 'most', type: 'number', min: 1, max: 100000, value: 200, required: true }), 'A long brand search can count more than once.')), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Make a code'), slow('Refresh', 'Loading…', async () => { await loadInvites(); render(); }), file,
+    }) }, el('h3', {}, 'Make a code by hand'), el('div', { class: 'grid' }, field('Person’s name', el('input', { name: 'who', maxLength: 60, required: true, autocomplete: 'off' })), field('Credits a month', el('input', { name: 'most', type: 'number', min: 1, max: 100000, value: 200, required: true }), '1 credit is one AI request. A long brand search can use a few.')), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Make a code'), slow('Refresh', 'Loading…', async () => { await loadInvites(); render(); }), file,
       button('Disconnect', async () => { await secrets.set({ aiServer: '' }); keys = await secrets.get(); invites = null; render(); }, 'plain')))];
 }
 
-function openSetting(id) { openGroups.set(id, true); go(DEV_PARTS.includes(`set-${id}`) ? 'developer' : 'settings'); $(`set-${id}`)?.scrollIntoView({ block: 'start' }); }
+function openSetting(id) { if (id === 'ai' && canJoin(keys)) return go('account'); openGroups.set(id, true); go(DEV_PARTS.includes(`set-${id}`) ? 'developer' : 'settings'); $(`set-${id}`)?.scrollIntoView({ block: 'start' }); }
 const viewSettings = () => settingParts().filter((x) => !DEV_PARTS.includes(x.id));
 function settingParts() {
   const s = state.settings;
@@ -1245,9 +1316,16 @@ function settingParts() {
     const v = Object.fromEntries([...new FormData(e.target)].map(([k, x]) => [k, x.trim()]).filter(([, x]) => x));
     await secrets.set(v); keys = await secrets.get(); toast(map); render();
   };
+  const mailButtons = [slow(canSignIn(keys) ? (state.mail.on ? 'Sign in again' : 'Sign in with Google') : state.mail.on ? 'Connect again' : 'Connect Gmail', 'Waiting for Google…', async () => { await send('mailConnect'); toast('Gmail connected.'); await refresh(); keys = await secrets.get(); render(); }, state.mail.on ? '' : 'primary'),
+    state.mail.on && slow('Test on past emails', 'Reading…', async () => mailResults(await send('mailTry')), 'primary'),
+    state.mail.on && button('Disconnect', async () => { if (await act('mailDisconnect', {}, 'Gmail disconnected.')) { await refresh(); keys = await secrets.get(); render(); } })];
+  const ownGoogle = [el('p', { class: 'muted' }, 'When Google asks for an authorized redirect URI, use ', el('code', {}, MAIL_ADDRESS), ' ', button('Copy', () => copyText(MAIL_ADDRESS, 'Copied.'), 'plain')),
+    el('form', { onsubmit: store('Google keys saved.') }, el('div', { class: 'grid' }, secret('gmailId', 'Client ID', keys.gmailId), secret('gmailSecret', 'Client secret', keys.gmailSecret)), el('div', { class: 'foot' }, el('button', {}, 'Save keys'), !canSignIn(keys) && mailButtons))];
   const saveAi = devSay(async (x) => {
+    const own = { claude: x.claude.value.trim() || keys.claude, openai: x.openai.value.trim() || keys.openai }, ownAi = x.payer ? x.payer.value === 'own' : !!keys.ownAi;
+    if ((ownAi || !(keys.aiCode || x.aiCode.value.trim())) && (own.claude || own.openai) && !own[x.ai.value]) throw new Error(`Add your ${AIS[x.ai.value].name} key, or pick the AI you have a key for.`);
     let code; if (x.aiCode.value.trim()) try { code = readCode(x.aiCode.value); } catch { throw new Error('That isn’t a full AI code. Copy all of it again.'); }
-    await secrets.set({ ai: x.ai.value, ...(code && { aiCode: makeCode(code.url, code.key) }) });
+    await secrets.set({ ai: x.ai.value, ownAi, ...own, ...(code && { aiCode: makeCode(code.url, code.key) }) });
     if (x.helper.value.trim() !== (s.me.helper || '')) { await send('saveSettings', { settings: { me: { helper: x.helper.value } } }); await refresh(); }
     toast('AI settings saved.');
   });
@@ -1296,13 +1374,11 @@ function settingParts() {
         state.nifty.on && slow('Sync now', 'Syncing…', async () => { toast(syncText(await send('niftySync'))); await refresh(); render(); }, 'primary'),
         state.nifty.skip?.length > 0 && button(`Bring back ${plural(state.nifty.skip.length, 'deleted item')}`, async () => { if (await act('niftyBringBack', {}, 'They come back with the next sync.')) { await refresh(); render(); } }, 'plain'),
         state.nifty.on && button('Disconnect', async () => { if (await act('niftyDisconnect', {}, 'Nifty disconnected. Your items stay in TinyHub.')) { await refresh(); render(); } }))),
-    setting('gmail', 'Gmail sale emails', light(!state.mail.on ? 'off' : state.mail.status === 'ok' ? 'good' : 'bad', !state.mail.on ? 'Not connected' : state.mail.status === 'ok' ? 'Connected' : 'Needs you'), el('p', { class: !state.mail.on ? 'muted' : state.mail.status === 'ok' ? 'good' : 'error' }, !state.mail.on ? 'Not connected. The README has the one-time Google setup.' : state.mail.status === 'ok' ? 'Watching for new sale emails every 30 seconds.' : state.mail.detail),
+    setting('gmail', 'Gmail sale emails', light(!state.mail.on ? 'off' : state.mail.status === 'ok' ? 'good' : 'bad', !state.mail.on ? 'Not connected' : state.mail.status === 'ok' ? 'Connected' : 'Needs you'), el('p', { class: !state.mail.on ? 'muted' : state.mail.status === 'ok' ? 'good' : 'error' }, !state.mail.on ? canSignIn(keys) ? 'Not connected. Sign in with the Google account that gets your sale emails.' : 'Not connected. The README has the one-time Google setup.' : state.mail.status === 'ok' ? 'Watching for new sale emails every 30 seconds.' : state.mail.detail),
       el('p', { class: 'muted' }, 'Catches sales on any marketplace that emails you, without Nifty. TinyHub asks only for emails from eBay, Poshmark, Mercari, Depop, Vinted and Facebook, and opens the ones that look like a sale or news about a parcel. It can’t send or delete email, and email text stays on this PC.'),
-      el('p', { class: 'muted' }, 'When Google asks for an authorized redirect URI, use ', el('code', {}, MAIL_ADDRESS), ' ', button('Copy', async () => { try { await navigator.clipboard.writeText(MAIL_ADDRESS); toast('Copied.'); } catch { toast('Select the address and press Ctrl+C.', true); } }, 'plain')),
-      el('form', { onsubmit: store('Google keys saved.') }, el('div', { class: 'grid' }, secret('gmailId', 'Client ID', keys.gmailId), secret('gmailSecret', 'Client secret', keys.gmailSecret)),
-        el('div', { class: 'foot' }, el('button', {}, 'Save keys'), slow(state.mail.on ? 'Connect again' : 'Connect Gmail', 'Waiting for Google…', async () => { await send('mailConnect'); toast('Gmail connected.'); await refresh(); keys = await secrets.get(); render(); }, state.mail.on ? '' : 'primary'),
-          state.mail.on && slow('Test on past emails', 'Reading…', async () => mailResults(await send('mailTry')), 'primary'),
-          state.mail.on && button('Disconnect', async () => { if (await act('mailDisconnect', {}, 'Gmail disconnected.')) { await refresh(); keys = await secrets.get(); render(); } })))),
+      canSignIn(keys) && el('p', { class: 'muted' }, 'Google shows TinyHub’s name and asks you to allow reading your email. If it says the app isn’t verified, choose Advanced, then continue. The sign-in passes through the server of whoever runs this TinyHub. Your emails never do.'),
+      canSignIn(keys) && el('div', { class: 'foot' }, mailButtons),
+      canSignIn(keys) ? el('details', { style: 'margin-top:16px' }, el('summary', {}, 'Use my own Google keys instead'), ownGoogle) : ownGoogle),
     el('h2', {}, 'Sync and AI'),
     setting('sync', 'Phone and PC sync', light(!syncOn() ? 'off' : synced.error && !synced.offline ? 'bad' : 'good', !syncOn() ? 'Off' : synced.error && !synced.offline ? 'Needs you' : 'On'), el('div', { id: 'sync' }, syncBody())),
     setting('backup', 'Backup', null, el('p', { class: 'muted' }, 'Everything lives in this browser. Removing the extension deletes it. Backups include items, photos, sales, goals, bank statement checks, subscriptions, sourcing lists, saved finds, settings and posted social posts, but not the videos and photos of social posts, scheduled posts or your keys.'), restore,
@@ -1316,14 +1392,15 @@ function settingParts() {
         for (const id of await allPhotoIds()) if (!used.has(fullId(id))) { await deletePhoto(id); if (id === fullId(id)) n++; }
         toast(`${n} unused photo${n === 1 ? '' : 's'} cleared.`);
       }))),
-    setting('ai', 'AI (Claude or ChatGPT)', light(chosenAi(keys).key ? 'good' : 'off', chosenAi(keys).key ? `Using ${AIS[chosenAi(keys).id].name}${keys.aiCode ? ' with an AI code' : ''}` : 'Not set up'), el('form', { onsubmit: saveAi },
+    setting('ai', 'AI (Claude or ChatGPT)', light(chosenAi(keys).key ? 'good' : 'off', chosenAi(keys).key ? `Using ${AIS[chosenAi(keys).id].name}${chosenAi(keys).url ? ' with your credits' : ' with your own key'}` : 'Not set up'), el('form', { onsubmit: saveAi },
       el('div', { class: 'row', role: 'radiogroup', 'aria-label': 'Which AI to use', style: 'margin:10px 0' }, 'Write with', Object.entries(AIS).map(([id, a]) => el('label', { class: 'check' }, el('input', { type: 'radio', name: 'ai', value: id, checked: chosenAi(keys).id === id, style: 'padding:0' }), a.name))),
       el('div', { class: 'grid' }, field('Assistant’s name', el('input', { name: 'helper', value: s.me.helper || '', maxLength: 30, placeholder: 'Assistant', autocomplete: 'off' }), 'Call it anything. Change it whenever you like.'), field('AI code', el('input', { name: 'aiCode', type: 'password', autocomplete: 'off', placeholder: keys.aiCode ? '••••••••' : '' }), keys.aiCode ? 'Saved. Leave empty to keep it.' : 'Only if someone shared their AI with you.')),
+      el('h3', {}, 'Your own Claude or ChatGPT'), el('p', { class: 'muted' }, 'Optional. Create a key at ', link('platform.claude.com', 'https://platform.claude.com/settings/keys'), ' or ', link('platform.openai.com', 'https://platform.openai.com/api-keys'), ' and paste it here. TinyHub then talks straight to that AI, with no server and no credits, and that account is billed for what you use. A Claude or ChatGPT chat plan doesn’t cover it. Keys stay in this browser, unencrypted, so don’t do this on a shared computer.'),
+      el('div', { class: 'grid' }, secret('claude', 'Claude API key', keys.claude), secret('openai', 'OpenAI API key (for ChatGPT)', keys.openai)),
+      keys.aiCode && el('div', { class: 'row', role: 'radiogroup', 'aria-label': 'What to use', style: 'margin:10px 0' }, 'Use', [['credits', 'My credits'], ['own', 'My own key']].map(([v, t]) => el('label', { class: 'check' }, el('input', { type: 'radio', name: 'payer', value: v, checked: (v === 'own') === !!keys.ownAi, style: 'padding:0' }), t))),
       el('p', { class: 'muted' }, 'Photos, listing text and bank statements are sent only when you use an AI button. With an AI code, they pass through the server of whoever gave it to you.'),
-      el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save'), keys.aiCode ? button('Stop using the code', async () => { await secrets.set({ aiCode: '' }); keys = await secrets.get(); render(); }) : button('Use my own key', () => openSetting('keys'))))),
-    setting('invites', 'AI for people you share with', light(keys.aiServer ? 'good' : 'off', keys.aiServer ? 'Connected' : 'Not set up'), ...invitesBody().filter(Boolean)),
-    setting('keys', 'Your AI keys', light(keys.claude || keys.openai ? 'good' : 'off', Object.keys(AIS).filter((id) => keys[id]).map((id) => AIS[id].name).join(' and ') || 'No key yet'), el('form', { onsubmit: store('AI keys saved.') },
-      el('p', { class: 'muted' }, 'You only need a key for the one you use. Create it at platform.claude.com or platform.openai.com. Usage is billed to that account, and a ChatGPT Plus plan doesn’t cover it. Keys are stored unencrypted in this browser profile, so don’t use this on a shared PC.'), el('div', { class: 'grid' }, secret('claude', 'Claude API key', keys.claude), secret('openai', 'OpenAI API key (for ChatGPT)', keys.openai)), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save')))),
+      el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save'), keys.aiCode && slow('Copy code for my other device', 'Copying…', () => copyText(keys.aiCode, 'AI code copied. Paste it in Settings > AI on your other device. Keep it private.')), keys.aiCode && button('Stop using the code', async () => { await secrets.set({ aiCode: '' }); keys = await secrets.get(); render(); })))),
+    setting('invites', 'People', light(keys.aiServer ? 'good' : 'off', !keys.aiServer ? 'Not set up' : invites ? plural(invites.people.length, 'account') : 'Connected'), ...invitesBody().filter(Boolean)),
     setting('ebay', 'eBay official connection', light(keys.ebayRefresh ? 'good' : 'off', keys.ebayRefresh ? 'Connected' : 'Not connected'), el('p', { class: keys.ebayRefresh ? 'good' : 'muted' }, keys.ebayRefresh ? 'Connected.' : 'Not connected. The README explains how to get free eBay developer keys.'),
       el('p', { class: 'muted' }, 'When eBay asks for an accepted address, use ', el('code', {}, chrome.identity.getRedirectURL()), ' ', button('Copy', async () => { try { await navigator.clipboard.writeText(chrome.identity.getRedirectURL()); toast('Copied.'); } catch { toast('Select the address and press Ctrl+C.', true); } }, 'plain')),
       el('form', { onsubmit: store('eBay keys saved.') }, el('div', { class: 'grid' }, secret('ebayId', 'App ID (Client ID)', keys.ebayId), secret('ebaySecret', 'Cert ID (Client Secret)', keys.ebaySecret), secret('ebayRuName', 'RuName', keys.ebayRuName)),

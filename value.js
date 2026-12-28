@@ -1,6 +1,6 @@
 // Identify & Value: photos in, what it is and what it sells for out. Keep it for later or turn it into an item.
 import * as v from './lib/value.js';
-import { AIS, chosenAi } from './lib/ai.js';
+import { AIS, chosenAi, noAi } from './lib/ai.js';
 import { secrets } from './lib/ebay.js';
 import { addFile, toBase64, deletePhoto, copiesOf } from './lib/photos.js';
 import { CONDITIONS } from './lib/catalog.js';
@@ -53,7 +53,7 @@ export function valuePage({ act, toast, modal, closeModal, getState, redraw, ope
   async function identify(careful) {
     if (busy) return;
     const ai = chosenAi(await secrets.get()), look = now;
-    if (!ai.key) { toast(`Add an AI code or your ${AIS[ai.id].name} API key first.`, true); return openSetting('ai'); }
+    if (!ai.key) { toast(noAi(ai), true); return openSetting('ai'); }
     step('Looking at your photos…');
     try {
       const r = await v.identify({ ai, careful, hint: look.hint, images: await Promise.all(look.photos.slice(0, v.SENT).map((p) => toBase64(p))) });

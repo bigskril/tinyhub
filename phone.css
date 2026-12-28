@@ -68,3 +68,4 @@
 @media (max-width: 360px) { .phone .stats.three b { font-size: 16px; } .phone .card .acts button:not(.bin) { font-size: 13px; padding: 6px; } .phone .vright .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 620px) { .phone main { max-width: 720px; margin: 0 auto; } .phone .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .phone .pricer .vworth > div.best { order: -1; } .phone .pricer .vworth > div:last-child { grid-column: auto; order: 0; }
+.phone .account { padding-top: 76px; }

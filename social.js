@@ -4,7 +4,7 @@ import { MOST_SLIDES, isPhoto, isSound, preparePhoto, readSound, slideshow } fro
 import { postLink } from './lib/post-stats.js';
 import { lineChart, columnChart, splitBar, bars } from './lib/chart.js';
 import { checkFile, look, putVideo, getVideo, getCover, setCover, deleteVideo, base64 } from './lib/video.js';
-import { AIS, chosenAi, writeCaptions } from './lib/ai.js';
+import { AIS, chosenAi, noAi, writeCaptions } from './lib/ai.js';
 import { secrets } from './lib/ebay.js';
 import { send, el, button, field, select, check, icon, link, segments, download } from './lib/ui.js';
 
@@ -125,7 +125,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
     const about = el('input', { class: 'grow', placeholder: 'What’s it about? (optional)', 'aria-label': 'What the post is about' });
     const ai = slow('Write with AI', 'Writing…', async () => {
       const using = chosenAi(await secrets.get());
-      if (!using.key) throw new Error(`Add an AI code or your ${AIS[using.id].name} API key in Settings first.`);
+      if (!using.key) throw new Error(noAi(using));
       if (!d.file && !d.videoId && !d.photos.length) throw new Error('Add a video or photos first.');
       if (reading) await reading;
       const pics = d.photos.length ? (await Promise.all(d.photos.slice(0, 8).map(async (id) => await getCover(id) || getVideo(id)))).filter(Boolean) : null;

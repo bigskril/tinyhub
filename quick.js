@@ -2,7 +2,7 @@
 // Written items are saved under Not listed yet. Nothing goes on a marketplace from here.
 import * as cat from './lib/catalog.js';
 import * as v from './lib/value.js';
-import { AIS, chosenAi, writeListing } from './lib/ai.js';
+import { AIS, chosenAi, noAi, writeListing } from './lib/ai.js';
 import { secrets } from './lib/ebay.js';
 import { addFile, toBase64, deletePhoto, copiesOf } from './lib/photos.js';
 import { send, el, button, check, icon, photo } from './lib/ui.js';
@@ -57,7 +57,7 @@ export function quickPage({ toast, getState, redraw, openItem, showDrafts }) {
     const pick = () => waiting().find((r) => all || q.auto || r.id === one);
     if (writing || !pick()) return;
     const ai = chosenAi(await secrets.get());
-    if (!ai.key) { toast(`Add an AI code or your ${AIS[ai.id].name} API key in Settings, and these will be written.`, true); return; }
+    if (!ai.key) { toast(noAi(ai), true); return; }
     let bad = 0;
     // Two failures in a row usually means the key or the connection, so the rest wait.
     while (!writing && navigator.onLine && bad < 2) {

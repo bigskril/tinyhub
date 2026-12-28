@@ -22,6 +22,8 @@ import * as finder from './lib/finder.js';
 import * as value from './lib/value.js';
 import * as ship from './lib/shipping.js';
 import * as places from './lib/places.js';
+import * as store from './lib/store.js';
+import { readListings } from './lib/store-page.js';
 import { readCards, readPhotos } from './lib/finder-page.js';
 import { postLink, readPostPage, grabVideo, grabPhotos, videoPiece, OWN_PAGE, ownPosts } from './lib/post-stats.js';
 import { getVideo, putVideo, dropVideo, deleteVideo, allVideoKeys, base64 } from './lib/video.js';
@@ -228,19 +230,22 @@ const findTracking = (only) => alone(async () => {
 
 // You sign in on the site's own page. TinyHub only sees whether that page still asks for it, never what you type.
 // The browser keeps the sign-in, like any other site you use.
-function signInState() { // runs in the page
+async function signInState() { // runs in the page
+  const vinted = /(^|\.)vinted\.com$/.test(location.hostname), out = vinted && !!document.querySelector('[data-testid="header--login-button"]');
+  let member = '';
+  if (vinted && !out) member = document.querySelector('header a[href*="/member/"]')?.pathname.match(/\/member\/(\d+)/)?.[1] || await fetch('/api/v2/users/current').then((r) => r.json()).then((r) => String(r.user?.id || '')).catch(() => '');
   const closet = document.querySelector('header a[href*="/closet/"], nav a[href*="/closet/"]');
-  return { url: location.href, textLength: document.body?.innerText.length || 0, hasPassword: !!document.querySelector('input[type="password"]'), closet: closet?.pathname.match(/^\/closet\/([\w.-]+)/)?.[1] || '' };
+  return { out, member, url: location.href, textLength: document.body?.innerText.length || 0, hasPassword: !!document.querySelector('input[type="password"]'), closet: closet?.pathname.match(/^\/closet\/([\w.-]+)/)?.[1] || '' };
 }
 let signing = null;
 async function signIn(mp) {
   if (!MARKETS[mp]) throw new Error('Unknown marketplace.');
   if (signing) { await chrome.windows.update(signing, { focused: true }).catch(() => {}); throw new Error('Finish the sign-in window that is already open first.'); }
-  const target = MARKETS[mp].soldUrl, awake = keepAwake(); // your sold page, because only you can open it
-  const good = (p) => core.classify(p, target)[0] === 'ok' && (mp !== 'poshmark' || !!p.closet);
+  const { soldUrl, signIn: door, home } = MARKETS[mp], target = home || soldUrl, awake = keepAwake(); // your sold page, because only you can open it
+  const good = (p) => marketFromUrl(p.url) === mp && !p.out && core.classify(p, home ? null : target)[0] === 'ok' && (mp !== 'poshmark' || !!p.closet);
   let seen = null;
   try {
-    const win = await chrome.windows.create({ url: target, type: 'popup', width: 560, height: 800, focused: true });
+    const win = await chrome.windows.create({ url: door || target, type: 'popup', width: 560, height: 800, focused: true });
     signing = win.id;
     for (let i = 0, twice = 0; i < 300 && twice < 2; i++) { // ten minutes
       await sleep(2000);
@@ -256,10 +261,55 @@ async function signIn(mp) {
   if (!seen) { const p = await alone(() => withTab(target, async (id) => { await sleep(4000); return inPage(id, signInState); })); if (good(p)) seen = p; }
   if (!seen) throw new Error(`${MARKETS[mp].name} still asks you to sign in.`);
   await change((s) => {
-    Object.assign(s.settings.markets[mp], { signedIn: Date.now(), ...(seen.closet && { listUrl: `https://poshmark.com/closet/${seen.closet}` }) });
+    Object.assign(s.settings.markets[mp], { signedIn: Date.now(), ...(seen.closet && { listUrl: `https://poshmark.com/closet/${seen.closet}` }), ...(/^\d+$/.test(seen.member) && { listUrl: `https://www.vinted.com/member/${seen.member}` }) });
     if (s.checks[mp]?.status === 'signin') Object.assign(s.checks[mp], { status: 'none', detail: '' });
   });
   return { closet: seen.closet };
+}
+
+// ---------- Your first store ----------
+
+// Signs you in, then reads what you have for sale. The window stays in view, because pages that load as you scroll stop when hidden.
+async function readStore(mp) {
+  if (!store.STORES.includes(mp)) throw new Error('TinyHub can’t read this store yet.');
+  let list = [];
+  if (mp === 'ebay' && await ebay.connected()) list = (await ebay.activeListings()).map((l) => ({ ...l, url: listingUrl('ebay', l.id) }));
+  else {
+    await signIn(mp);
+    const { listUrl } = (await load()).settings.markets[mp];
+    if (mp === 'vinted' && !/\/member\/\d+/.test(listUrl)) throw new Error('You’re signed in, but TinyHub couldn’t find your Vinted profile page.');
+    const page = (n) => { const u = new URL(listUrl); if (mp === 'poshmark') u.searchParams.set('availability', 'available'); if (mp === 'ebay') { u.searchParams.set('limit', '200'); u.searchParams.set('offset', String(n * 200)); } return u.href; };
+    list = await alone(async () => {
+      const win = await chrome.windows.create({ url: page(0), type: 'popup', width: 1100, height: 850, focused: true });
+      try {
+        const [tab] = await chrome.tabs.query({ windowId: win.id }), all = new Map();
+        for (let n = 0; n < (mp === 'ebay' ? 10 : 1); n++) {
+          if (n) await chrome.tabs.update(tab.id, { url: page(n) });
+          await waitForLoad(tab.id);
+          const p = await inPage(tab.id, signInState), [status, why] = core.classify(p, listUrl);
+          if (status !== 'ok' && !(status === 'empty' && !n)) { if (n) break; throw new Error(why); }
+          const before = all.size;
+          for (const l of await inPage(tab.id, readListings, MARKETS[mp].listing.source)) all.set(listingId(mp, l.url), l);
+          if (all.size === before) break;
+        }
+        return [...all.values()];
+      } finally { await chrome.windows.remove(win.id).catch(() => {}); }
+    });
+  }
+  return store.freshListings(await load(), mp, list);
+}
+// shortcut: photos still to copy are forgotten if the browser closes meanwhile. Reading the store again doesn't fetch them; add them in the item.
+async function storePhotos(photos) {
+  const awake = keepAwake();
+  try {
+    for (let n = 0; n < photos.length; n += 5) {
+      const got = await inBatches(photos.slice(n, n + 5), async ({ id, img }) => {
+        const file = await nifty.getImage(store.largePhoto(img)).catch(() => nifty.getImage(img)).catch(() => null);
+        try { return file && { id, photo: await addFile(file) }; } catch { return null; }
+      });
+      await change((s) => { for (const g of got.filter(Boolean)) { const i = cat.findItem(s, g.id); if (i && !i.d.photos.length) i.d.photos = [g.photo]; } });
+    }
+  } finally { clearInterval(awake); }
 }
 
 // ---------- The fast watch: every 30 seconds, no pages opened ----------
@@ -457,6 +507,18 @@ async function tryPastMails() {
       for (const k of mail.knownSales(state, mp)) await take(k.from, 30, from, k.to);
     }
     return mail.tryMails(state, await readMails([...ids], state.items));
+  } finally { clearInterval(awake); }
+}
+
+// Looks again at older emails for the QR codes of orders still to ship. Emails already read are otherwise skipped.
+async function findQr() {
+  const awake = keepAwake();
+  try {
+    const wants = ship.noQr(await load());
+    if (!wants.length) return 0;
+    const ids = await gmail.list(Math.min(...wants.map((x) => x.foundAt)) - 86400000, 300, [...mail.SENDERS.depop, ...mail.SENDERS.poshmark], 0, 'subject:(sale OR sold OR ship OR label)');
+    const mails = await readMails(ids, (await load()).items);
+    return await change((s) => { ship.applyMails(s, mails); return wants.length - ship.noQr(s).length; });
   } finally { clearInterval(awake); }
 }
 
@@ -1194,6 +1256,9 @@ const TASKS = {
   findPlaces: () => findPlaces(),
   findTracking: () => findTracking(),
   signIn: (m) => signIn(m.mp),
+  readStore: (m) => readStore(m.mp),
+  addStore: async (m) => { const { photos, ...r } = await change((s) => store.addListings(s, m.mp, m.list)); storePhotos(photos).catch(() => {}); return r; },
+  findQr: () => findQr(),
   mailDisconnect: async () => { await gmail.disconnect(); await change((s) => Object.assign(s.mail, { on: false, status: '', detail: '', since: 0 })); },
   deleteItems: async (m) => {
     const { n, photos } = await change((s) => cat.deleteItems(s, m.ids));

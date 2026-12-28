@@ -1,6 +1,6 @@
 // Phone app only: the header, the bottom bar, its menus, the Inventory Finder start page and Generate Listing. The colors are in phone.css.
 import { MARKETS, MARKET_IDS } from './lib/markets.js';
-import { AIS, chosenAi, writeListing } from './lib/ai.js';
+import { AIS, chosenAi, noAi, writeListing } from './lib/ai.js';
 import { secrets } from './lib/ebay.js';
 import { addFile, toBase64 } from './lib/photos.js';
 import { el, button, field, icon, photo } from './lib/ui.js';
@@ -57,7 +57,7 @@ export function phonePages({ icons, toast, modal, closeModal, getState, redraw, 
   async function generate() {
     if (busy) return;
     const from = g, ai = chosenAi(await secrets.get()), style = getState().settings.writing;
-    if (!ai.key) { toast(`Add an AI code or your ${AIS[ai.id].name} API key first.`, true); return openSetting('ai'); }
+    if (!ai.key) { toast(noAi(ai), true); return openSetting('ai'); }
     busy = true; redraw();
     try {
       const r = await writeListing({ ai, style, images: await Promise.all(from.photos.slice(0, style.photos).map((p) => toBase64(p))), hints: [from.title && `It was identified as: ${from.title}`, from.hint].filter(Boolean).join('. ') });

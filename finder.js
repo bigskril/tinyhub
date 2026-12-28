@@ -1,6 +1,6 @@
 // Inventory Finder: AI looks up which brands sell, shows what to look for, and you keep your own lists for the thrift store.
 import * as f from './lib/finder.js';
-import { AIS, chosenAi } from './lib/ai.js';
+import { AIS, chosenAi, noAi } from './lib/ai.js';
 import { secrets } from './lib/ebay.js';
 import { addFile } from './lib/photos.js';
 import { base64 } from './lib/video.js';
@@ -26,7 +26,7 @@ export function finderPage({ act, toast, modal, closeModal, slow, getState, setG
     if (running) return;
     if (filling) return toast('Pictures are still being added to your last search. Try again when that is done.', true);
     const now = chosenAi(await secrets.get());
-    if (!now.key) { toast(`Add an AI code or your ${AIS[now.id].name} API key first.`, true); return openSetting('ai'); }
+    if (!now.key) { toast(noAi(now), true); return openSetting('ai'); }
     running = new AbortController(); began = Date.now(); progress('Starting the search…'); redraw();
     try {
       const find = await f.findBrands({ ai: now, options: form, step: progress, signal: running.signal });

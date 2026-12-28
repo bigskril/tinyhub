@@ -1506,7 +1506,7 @@ function viewDeveloper() {
         await secrets.set({ devLock: null, claude: '', openai: '', aiAdmin: '', aiServer: '', ebayId: '', ebaySecret: '', ebayRuName: '' }); keys = await secrets.get(); invites = null; render();
       }, 'plain'))))];
   if (!invites && !asked && keys.aiAdmin && keys.aiServer) { asked = true; loadInvites().then(render, (err) => toast(err.message, true)); }
-  return [top, canMail() && el('section', { class: 'panel row' }, el('div', { class: 'grow' }, el('b', {}, 'Test version'), el('p', { class: 'muted' }, 'New updates come to this PC and to ', link('test.tinyhub.us', 'https://test.tinyhub.us/'), ' first. Everyone else gets them when you put them live.')), slow('Put to live', 'Checking…', liveDialog, 'primary')),
+  return [top, canMail() && el('section', { class: 'panel row' }, el('div', { class: 'grow' }, el('b', {}, 'Test version'), el('p', { class: 'muted' }, 'New updates reach this PC and ', link('test.tinyhub.us', 'https://test.tinyhub.us/'), ' first. Everyone else gets them when you press Put to live.')), slow('Put to live', 'Checking…', liveDialog, 'primary')),
     canMail() && el('section', { class: 'panel row' }, el('div', { class: 'grow' }, el('b', {}, 'Code by email'), el('p', { class: 'muted' }, 'Asks for a code sent to your email after the password, on this device.')),
     keys.devLock.mail ? button('Turn off', () => setMail(false)) : slow('Turn on', 'Sending…', async () => { await mailCode(); render(); })), ...settingParts().filter((x) => DEV_PARTS.includes(x.id)).sort((a, b) => DEV_PARTS.indexOf(a.id) - DEV_PARTS.indexOf(b.id))];
 }

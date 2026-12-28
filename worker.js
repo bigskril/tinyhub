@@ -17,6 +17,7 @@ import * as receipts from './lib/receipts.js';
 import { DELIST, LIST, OFFER, SHARE, FOLLOW, editPage } from './lib/recipes.js';
 import { toBase64, addFile, getPhoto, hasPhoto, allPhotoIds, getThumb, deletePhoto, copiesOf } from './lib/photos.js';
 import * as cloud from './lib/cloud.js';
+import { ownerIsAdmin } from './lib/owner.js';
 import { SHARED_AI } from './lib/ai.js';
 import { print } from './lib/lock.js';
 import { deviceSync, photosOf } from './lib/device-sync.js';
@@ -1127,6 +1128,7 @@ async function watchSubs() {
 }
 
 async function startUp() {
+  ownerIsAdmin().catch(() => {}); // offline: the next start tries again
   await chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
   await closeLeftoverTab();
   if ((await chrome.tabs.query({ url: HELPER })).length) await helper().catch(() => {}); // the browser brought the window back: out of sight again

@@ -1,6 +1,7 @@
 // TinyHub AI server: a Cloudflare Worker that lets people who join or are invited use AI on your account, without ever seeing your keys.
 // Cloudflare updates it from GitHub by itself (wrangler.toml).
 // Bindings: DB (a D1 database), and the secrets TOKEN (Developer > People > Copy server token), CLAUDE_KEY and OPENAI_KEY (one is enough). GOOGLE_ID and GOOGLE_SECRET add Sign in with Google.
+// EMAIL (wrangler.toml) and the secret OWNER_EMAIL let the Developer password ask for a code by email.
 // For phone and PC sync: photos need a third binding, PHOTOS (an R2 bucket used for nothing else).
 // Prompts pass straight through. Kept are each person's name, email, shop name, profile picture and banner, when they joined and how many prompts they sent. Passwords arrive already scrambled and are scrambled again.
 // Synced items and photos arrive encrypted. The key is kept here too, so that they appear when someone signs in on a new device: whoever runs this server could unlock them.
@@ -150,9 +151,27 @@ async function syncKey(request, env, account) {
   return reply(await env.DB.prepare('SELECT key FROM sync_keys WHERE account = ?1').bind(account).first());
 }
 
+/** The second step of the Developer password: a code emailed to the owner, and to nobody else. */
+async function ownerCode(env, path, code) {
+  if (!env.EMAIL || !env.OWNER_EMAIL) return no('Email codes aren’t set up in Cloudflare yet. The README has the steps.', 501);
+  const id = (c) => hash(`owner|${env.TOKEN}|${c}`);
+  if (path === '/owner/check') {
+    if (!await mayTry(env, 'owner check', 10)) return no('Too many tries. Wait 15 minutes.', 429);
+    return await env.DB.prepare('DELETE FROM pairs WHERE id = ?1 AND until > ?2 RETURNING data').bind(await id(code), Date.now()).first() ? reply({ ok: true }) : no('That code isn’t right, or it has run out.', 400);
+  }
+  if (!await mayTry(env, 'owner code', 5)) return no('Too many codes sent. Wait 15 minutes.', 429);
+  const fresh = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
+  await env.DB.prepare('DELETE FROM pairs WHERE data = ?1').bind('owner').run(); // only the newest code works
+  await env.DB.prepare('INSERT INTO pairs (id, data, until) VALUES (?1, ?2, ?3)').bind(await id(fresh), 'owner', Date.now() + 600000).run();
+  try { await env.EMAIL.send({ to: env.OWNER_EMAIL, from: { email: 'code@tinyhub.us', name: 'TinyHub' }, subject: `${fresh} is your TinyHub code`, text: `Your TinyHub Developer code is ${fresh}. It works once, for 10 minutes.\n\nIf you didn’t ask for it, someone knows your Developer password. Change it.` }); }
+  catch (e) { return no(`Cloudflare couldn’t send the email (${e.code || 'unknown reason'}). Check the steps in the README.`, 502); }
+  return reply({ ok: true });
+}
+
 async function owner(request, env, path, month, day) {
   if (!isOwner(request, env)) return no('This server belongs to another copy of TinyHub. Use Copy server token, then save it in Cloudflare as the secret TOKEN.', 401);
   const { method } = request, id = path.slice(8), body = ['POST', 'PUT', 'PATCH'].includes(method) ? await request.json() : {};
+  if (path.startsWith('/owner/')) return method === 'POST' ? ownerCode(env, path, body.code) : no('Not found.', 404);
   if (path === '/limits' && method === 'PUT') {
     if (!prompts(body.each) || !prompts(body.total)) return no('Enter whole numbers from 0 to 100,000.', 400);
     await env.DB.prepare('UPDATE limits SET open = ?1, each = ?2, total = ?3').bind(body.open ? 1 : 0, body.each, body.total).run(); return reply({ ok: true });
@@ -294,7 +313,7 @@ async function answer(request, env) {
   if (pathname === '/google/back') return googleBack(url);
   if (!env.DB) return no('The AI server has no database yet. Add the DB binding in Cloudflare.', 501);
   await setUp(env.DB);
-  if (/^\/(people(\/|$)|limits$)/.test(pathname)) return owner(request, env, pathname, month, day);
+  if (/^\/(people(\/|$)|limits$|owner\/(code|check)$)/.test(pathname)) return owner(request, env, pathname, month, day);
   if (pathname === '/reset' && request.method === 'POST') return useReset(request, env);
   if (pathname === '/pair/take' && request.method === 'POST') return takePair(request, env);
   if (pathname === '/pair' && request.method === 'POST' && isOwner(request, env)) return leavePair(request, env); // your own devices

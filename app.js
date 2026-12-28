@@ -1239,10 +1239,14 @@ function signInPanel() {
   const again = async (done) => { if (await act('logOut', {}, done)) { signing = true; keys = await secrets.get(); await refresh(); render(); } };
   const leave = button('Sign out', () => confirm('Sign out on this device? What is on it now stays here, but stops updating.') && again('Signed out.'));
   const change = (email) => button('Change password', () => modal('New password', el('p', { class: 'muted' }, 'Your other devices are signed out.'), el('form', { onsubmit: async (e) => { e.preventDefault(); if (await act('newPassword', { email, pass: e.target.elements.pass.value }, 'Password changed.')) closeModal(); } }, password('pass', 'New password', 'new-password', 'At least 8 characters.'), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save password')))));
-  creditsLeft(keys).then((r) => out.lastChild.replaceWith(el('div', {}, r.email ? el('p', {}, `Signed in as ${r.email}`) : [el('p', { class: 'muted' }, 'Add a sign-in, so you can open this account on other devices.'), signForm()], el('div', { class: 'foot' }, r.password && change(r.password), leave))),
+  creditsLeft(keys).then((r) => out.lastChild.replaceWith(el('div', {}, r.email ? [el('p', {}, 'Email: ', el('b', {}, r.email)), !r.password && el('p', { class: 'muted' }, 'You sign in with Google, so you change that password at Google.')] : [el('p', { class: 'muted' }, 'Add a sign-in, so you can open this account on other devices.'), signForm()], el('div', { class: 'foot' }, r.password && change(r.password), leave))),
     (err) => { out.lastChild.replaceWith(el('div', {}, el('p', { class: 'muted' }, err instanceof TypeError ? 'You’re offline.' : err.message), el('div', { class: 'foot' }, err instanceof TypeError ? leave : button('Sign in again', () => again(), 'primary')))); });
   return out;
 }
+/** For a device that runs on its own keys: it has no account, so it has no email to show. */
+const noAccount = () => el('section', { class: 'panel' }, el('h2', {}, 'Sign-in'), el('p', {}, 'This device isn’t signed in to an account, so there’s no email to show.'),
+  el('p', { class: 'muted' }, keys.aiServer ? 'It runs as the owner, with your own keys. Emails of everyone with an account, yours too if you made one, are in Developer > People.' : 'It uses your own AI key or code.'),
+  keys.aiServer && el('div', { class: 'foot' }, button('Open People', () => openSetting('invites'))), !!SHARED_AI && el('details', { open: signing }, el('summary', {}, 'Sign in or create an account'), signForm()));
 function viewAccount() {
   const { me } = state.settings, sold = state.sales.filter((x) => cat.isBooked(x)), selling = state.items.filter((i) => i.status === 'active').length;
   const join = canJoin(keys);
@@ -1256,9 +1260,9 @@ function viewAccount() {
         el('div', { class: 'row' }, me.name && !join && !editMe && button('Edit details', () => { editMe = true; render(); }), button(me.photo ? 'Change photo' : 'Add photo', () => pick.click()), me.photo && button('Remove photo', () => setMe({ photo: '' }, 'Photo removed.'), 'plain'),
           button(me.banner ? 'Change banner' : 'Add banner', () => pickBanner.click()), me.banner && button('Remove banner', () => setMe({ banner: '' }, 'Banner removed.'), 'plain'))),
       join ? signForm() : (!me.name || editMe) && detailsForm()),
+    onShared() ? signInPanel() : !join && noAccount(),
     tiles([['For sale', selling], ['Sold', sold.length], ['Total sales', whole(sold.reduce((n, x) => n + (x.price || 0), 0))]]),
     firstStore(),
-    onShared() && signInPanel(),
     canPair() && el('section', { class: 'panel' }, el('h2', {}, PHONE ? 'Your other devices' : 'Your phone'), el('p', { class: 'muted' }, 'Keeps your items, sales and expenses the same on every device you connect. Signing in on the other device works too.'), el('div', { class: 'foot' }, pairButton('primary'))),
     el('div', { class: 'hub' },
       chosenAi(keys).url ? credits() : el('section', { class: 'panel' }, el('h2', {}, 'AI'), el('p', { class: 'muted' }, chosenAi(keys).key ? `Using ${AIS[chosenAi(keys).id].name} with your own key, so there are no credits to count.` : join ? 'Create your account to turn on AI.' : 'AI isn’t set up yet.'), !join && el('div', { class: 'foot' }, button('AI settings', () => openSetting('ai')))),
@@ -1344,28 +1348,39 @@ function syncBody() {
 
 // Behind a password you choose the first time. Locks again when the page is closed or refreshed.
 const DEV_PARTS = ['set-invites', 'set-ebay', 'set-backup', 'set-costs'];
-let newPassword = false, invites = null, asked = false;
+let newPassword = false, invites = null, asked = false, mailed = false;
 const today = () => new Date().toLocaleDateString('en-CA');
 const devOpen = () => !!keys.devLock && keys.devDay === `${today()}|${keys.devLock.salt}`; // until midnight, and only for this password
 const setDev = async (open) => { const { devLock } = await secrets.get(); await secrets.set({ devDay: open ? `${today()}|${devLock.salt}` : '' }); keys = await secrets.get(); };
 const devSay = (fn) => async (e) => { e.preventDefault(); const b = e.target.querySelector('button.primary'); b.disabled = true; try { await fn(e.target.elements); keys = await secrets.get(); render(); } catch (err) { toast(err.message, true); } finally { b.disabled = false; } };
 const password = (n, label, auto, hint) => field(label, el('input', { name: n, type: 'password', autocomplete: auto, required: true, minLength: auto === 'new-password' ? 8 : null, maxLength: 200 }), hint);
+// The second step: a code your own server emails to you. shortcut: like the password it guards this screen, not the browser's files.
+const canMail = () => !!(keys.aiAdmin && keys.aiServer);
+const mailCode = async () => { await aiServer('POST', '/owner/code', {}); mailed = true; };
+const codeForm = (title, then) => el('section', { class: 'panel' }, el('h2', {}, title), el('p', { class: 'muted' }, 'We emailed you a 6-digit code. It works once, for 10 minutes.'),
+  el('form', { onsubmit: devSay(async (x) => { await aiServer('POST', '/owner/check', { code: x.code.value.replace(/\s/g, '') }); await then(); mailed = false; }) },
+    field('Code', el('input', { name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxLength: 7, required: true })),
+    el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Continue'), slow('Send a new code', 'Sending…', async () => { await mailCode(); toast('New code sent.'); }), button('Cancel', () => { mailed = false; render(); }, 'plain'))));
+const setMail = async (mail) => { await secrets.set({ devLock: { ...(await secrets.get()).devLock, mail } }); keys = await secrets.get(); render(); toast(mail ? 'Email codes are on for this device.' : 'Email codes are off for this device.'); };
+const unlocked = async () => { await setDev(true); asked = true; if (canMail()) await loadInvites().catch((err) => toast(err.message, true)); };
 function viewDeveloper() {
-  const top = el('div', { class: 'top' }, el('h1', {}, 'Developer'), devOpen() && !newPassword && el('div', { class: 'row' }, button('Change password', () => { newPassword = true; render(); }), button('Lock', async () => { await setDev(false); render(); })));
+  const top = el('div', { class: 'top' }, el('h1', {}, 'Developer'), devOpen() && !newPassword && !mailed && el('div', { class: 'row' }, button('Change password', () => { newPassword = true; render(); }), button('Lock', async () => { await setDev(false); render(); })));
   if (!keys.devLock || newPassword) return [top, el('section', { class: 'panel' }, el('h2', {}, keys.devLock ? 'New password' : 'Create a password'),
     el('p', { class: 'muted' }, 'It guards your AI keys, AI codes, eBay connection, backups and AI costs on this device. TinyHub can’t tell you what it is later, so save it in your password manager.'),
-    el('form', { onsubmit: devSay(async (x) => { if (x.pass.value !== x.again.value) throw new Error('The two passwords are different.'); await secrets.set({ devLock: await makeLock(x.pass.value) }); await setDev(true); newPassword = false; toast('Password saved.'); if (keys.aiAdmin && keys.aiServer) await loadInvites().catch(() => {}); }) },
+    el('form', { onsubmit: devSay(async (x) => { if (x.pass.value !== x.again.value) throw new Error('The two passwords are different.'); await secrets.set({ devLock: { ...await makeLock(x.pass.value), mail: !!keys.devLock?.mail } }); await setDev(true); newPassword = false; toast('Password saved.'); if (keys.aiAdmin && keys.aiServer) await loadInvites().catch(() => {}); }) },
       el('div', { class: 'grid' }, password('pass', 'Password', 'new-password', 'At least 8 characters.'), password('again', 'Same password again', 'new-password')),
       el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save password'), newPassword && button('Cancel', () => { newPassword = false; render(); }))))];
+  if (mailed) return [top, devOpen() ? codeForm('Turn on email codes', () => setMail(true)) : codeForm('Enter the code we emailed you', unlocked)];
   if (!devOpen()) return [top, el('section', { class: 'panel' }, el('h2', {}, 'Enter your password'),
-    el('form', { onsubmit: devSay(async (x) => { if (!await opens(keys.devLock, x.pass.value)) throw new Error('That password isn’t right.'); await setDev(true); asked = true; if (keys.aiAdmin && keys.aiServer) await loadInvites().catch((err) => toast(err.message, true)); }) },
+    el('form', { onsubmit: devSay(async (x) => { if (!await opens(keys.devLock, x.pass.value)) throw new Error('That password isn’t right.'); await (keys.devLock.mail && canMail() ? mailCode() : unlocked()); }) },
       password('pass', 'Password', 'current-password'), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Unlock'), button('Forgot it', async () => {
         if (!confirm('Remove the password? This also removes the AI keys, the AI server link and the eBay connection saved on this device. Your items, sales and photos stay.')) return;
         if (keys.ebayRefresh) await send('ebayDisconnect');
         await secrets.set({ devLock: null, claude: '', openai: '', aiAdmin: '', aiServer: '', ebayId: '', ebaySecret: '', ebayRuName: '' }); keys = await secrets.get(); invites = null; render();
       }, 'plain'))))];
   if (!invites && !asked && keys.aiAdmin && keys.aiServer) { asked = true; loadInvites().then(render, (err) => toast(err.message, true)); }
-  return [top, ...settingParts().filter((x) => DEV_PARTS.includes(x.id)).sort((a, b) => DEV_PARTS.indexOf(a.id) - DEV_PARTS.indexOf(b.id))];
+  return [top, canMail() && el('section', { class: 'panel row' }, el('div', { class: 'grow' }, el('b', {}, 'Code by email'), el('p', { class: 'muted' }, 'Asks for a code sent to your email after the password, on this device.')),
+    keys.devLock.mail ? button('Turn off', () => setMail(false)) : slow('Turn on', 'Sending…', async () => { await mailCode(); render(); })), ...settingParts().filter((x) => DEV_PARTS.includes(x.id)).sort((a, b) => DEV_PARTS.indexOf(a.id) - DEV_PARTS.indexOf(b.id))];
 }
 async function aiServer(method, path, body) {
   const { token } = await keysFor('', keys.aiAdmin); let res;
@@ -1524,7 +1539,7 @@ function settingParts() {
 
 // ---------- Page ----------
 
-const VIEWS = { home: ['Dashboard', viewHome], sales: ['Sales', viewSales], todo: ['Listings', viewTodo], bulk: ['Bulk Listing', bulk.view], inventory: ['Inventory', viewInventory], finder: ['Inventory Finder', viewFinder], money: ['Finances', viewMoney], subs: ['Subscriptions', subs.view], social: ['Social Media', social.view], insights: ['Analytics', viewInsights], auto: ['Automations', viewAuto], assistant: ['Assistant', viewAssistant], account: ['My Account', viewAccount], developer: ['Developer', viewDeveloper], settings: ['Settings', viewSettings] };
+const VIEWS = { home: ['Dashboard', viewHome], sales: ['Sales', viewSales], todo: ['Listings', viewTodo], bulk: ['Bulk Listing', bulk.view], inventory: ['Inventory', viewInventory], finder: ['Inventory Finder', viewFinder], money: ['Finances', viewMoney], subs: ['Subscriptions', subs.view], social: ['Social Media', social.view], insights: ['Analytics', viewInsights], auto: ['Automations', viewAuto], assistant: ['Assistant', viewAssistant], account: ['My Account', viewAccount], settings: ['Settings', viewSettings], developer: ['Developer', viewDeveloper] };
 
 if (WEB) for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k];
 if (PHONE) { VIEWS.write = ['Generate Listing', phone.write]; VIEWS.quick = ['Quick Listing', quick.view]; }

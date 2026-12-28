@@ -1135,7 +1135,7 @@ const syncDevices = async () => { const cfg = await cloud.config(); return cfg &
 // The server new people join also keeps their synced data. You sign in to it as its owner, or with your account.
 async function onServer() {
   const s = await ebay.secrets.get(), [url, code] = (s.aiCode || '').split('#');
-  const token = s.aiAdmin && s.aiServer === SHARED_AI ? (await cloud.keysFor('', s.aiAdmin)).token : url === SHARED_AI ? code : '';
+  const token = url === SHARED_AI ? code : s.aiAdmin && s.aiServer === SHARED_AI ? (await cloud.keysFor('', s.aiAdmin)).token : ''; // the owner's token is for no account, so a sign-in comes first
   if (!SHARED_AI || !token) throw new Error('Create your account in My Account first.');
   return { s, token };
 }
@@ -1149,11 +1149,11 @@ async function startSync() {
 }
 /** how: 'in', 'new' or 'google'. Signed in already without a login: this account gets one. */
 async function logIn({ how, email = '', pass = '', name = '', shop = '', google }) {
-  const { aiCode = '' } = await ebay.secrets.get(), token = aiCode.startsWith(`${SHARED_AI}#`) ? aiCode.split('#')[1] : '';
+  const { aiCode = '', claude, openai } = await ebay.secrets.get(), token = aiCode.startsWith(`${SHARED_AI}#`) ? aiCode.split('#')[1] : '';
   const proof = how === 'google' ? google || await gmail.whoAmI(SHARED_AI) : { email, name, pass: await print(pass, `tinyhub-login|${email.trim().toLowerCase()}`) };
   if (!proof) return { leaving: true };
   const r = await cloud.account(SHARED_AI, 'POST', { in: '/login', new: '/login/new', google: '/login/google' }[how], token, proof);
-  await ebay.secrets.set({ aiCode: `${SHARED_AI}#${r.code}` });
+  await ebay.secrets.set({ aiCode: `${SHARED_AI}#${r.code}`, ...(!aiCode && (claude || openai) && { ownAi: true }) }); // a device with its own key keeps using it
   await change((s) => { const { me } = s.settings; cat.saveSettings(s, { me: { name: r.name || me.name, shop: r.shop || shop || me.shop, photo: r.photo || me.photo, banner: r.banner || me.banner } }); });
   try { await startSync(); return {}; } catch (e) { return { problem: e.message }; }
 }

@@ -19,6 +19,10 @@ binding = "DB"
 [[r2_buckets]]
 binding = "PHOTOS"
 
+# Codes for the Developer password. Cloudflare only delivers to addresses the owner has verified.
+[[send_email]]
+name = "EMAIL"
+
 # The update stops, and the old server keeps running, while this is missing.
 [secrets]
 required = ["TOKEN"]

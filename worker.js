@@ -12,6 +12,7 @@ import { extractPage } from './lib/extract.js';
 import { fillForm, followSteps, repeatClicks, pageGone, pressList, listedYet } from './lib/pages.js';
 import { SITES, sitePicks } from './lib/forms.js';
 import { normalize } from './lib/match.js';
+import * as quiet from './lib/quiet.js';
 import { DELIST, LIST, OFFER, SHARE, FOLLOW, editPage } from './lib/recipes.js';
 import { toBase64, addFile, getPhoto, hasPhoto, allPhotoIds, getThumb, deletePhoto, copiesOf } from './lib/photos.js';
 import * as cloud from './lib/cloud.js';
@@ -182,6 +183,29 @@ async function checkSales() {
   if ((await load()).settings.markets.ebay.on && await ebay.connected()) await checkMarket('ebay');
   await chrome.storage.local.set({ lastCheck: Date.now() });
 }
+
+// Only when you press Test quiet checks. Asks with this browser's own sign-in, which never leaves it.
+const askShop = async (url) => { const r = await fetch(url, { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(30000) }); return { url: r.url, status: r.status, raw: await r.text() }; };
+const quietTest = () => alone(async () => {
+  const s = await load(), out = [];
+  for (const mp of MARKET_IDS.filter((m) => s.settings.markets[m].on)) {
+    const { soldUrl } = s.settings.markets[mp], found = { mp, page: null, data: [], why: '' };
+    out.push(found);
+    try {
+      found.page = quiet.judge(s, mp, await askShop(soldUrl), soldUrl);
+      if (found.page.sold || ['signin', 'blocked'].includes(found.page.state)) continue; // a refusal is an answer: it is not asked again
+      const urls = await withTab(soldUrl, async (id) => { await sleep(5000); return inPage(id, () => performance.getEntriesByType('resource').filter((e) => ['fetch', 'xmlhttprequest'].includes(e.initiatorType)).map((e) => e.name)); });
+      for (const url of quiet.worthAsking(mp, urls)) {
+        await sleep(400);
+        const r = await askShop(url).then((a) => quiet.judge(s, mp, a)).catch(() => null);
+        if (r) found.data.push(r);
+        if ([403, 429].includes(r?.status)) break;
+      }
+      found.data.sort((a, b) => b.sold - a.sold);
+    } catch (e) { found.why = e.message; }
+  }
+  return out;
+});
 
 // Waits its turn, so two things never open pages at once.
 async function alone(fn) {
@@ -1302,6 +1326,7 @@ const TASKS = {
     return n;
   },
   runNow: async () => { tick({ rules: false }); },
+  quietTest,
   brandPhotos: (m) => brandPhotos(m.brand, m.item),
   soldLike: (m) => soldLike(m),
   saveLook: (m) => listEdit((s) => value.saveLook(s, m.look)),

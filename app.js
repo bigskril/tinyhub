@@ -10,6 +10,7 @@ import { AIS, canJoin, chosenAi, creditsLeft, noAi, SHARED_AI, viaAi, writeListi
 import { makeLock, opens } from './lib/lock.js';
 import { canSignIn, webAnswer } from './lib/gmail.js';
 import { SENDERS } from './lib/sale-words.js';
+import { reportLine } from './lib/quiet.js';
 import { STORES } from './lib/store.js';
 import { secrets } from './lib/ebay.js';
 import { GROUPS, SPENDING, LEFT_OUT, readStatement, joinStatements, statementTotals, reviewStatements, planBooks, mustAsk } from './lib/statements.js';
@@ -272,8 +273,16 @@ function checkDetails() {
     return [`${name(mp)}: ${CHECK[status]}`, `  Asked for: ${state.settings.markets[mp].soldUrl}`, `  Landed on: ${v.landed}`,
       `  Page text: ${v.textLength} characters, ${v.rows} blocks`, `  Blocks with a price: ${v.prices}, with a listing link: ${v.listings}`, `  Sales found: ${v.orders ?? 0}, not matched: ${v.unmatched ?? 0}, longest text beside a price: ${v.longest ?? 0}`, `  Links: ${v.links.join(', ') || 'none'}`].join('\n');
   });
-  const box = el('textarea', { readOnly: true, value: lines.join('\n\n'), style: 'min-height:340px;font-family:ui-monospace,Consolas,monospace;font-size:13px', 'aria-label': 'Check details' });
-  modal('Check details', el('p', { class: 'muted' }, 'Counts and link shapes only. An address may include your own username, so read it before sharing.'), box,
+  report('Check details', 'Counts and link shapes only. An address may include your own username, so read it before sharing.', lines);
+}
+/** Tries reading every sold page without showing it, and says what came back. */
+async function quietTest() {
+  const all = await send('quietTest');
+  report('Quiet check test', 'Nothing was booked or changed. Counts and address shapes only, without names, titles or sign-ins. Copy this and paste it to Claude.', all.map((r) => [name(r.mp), r.page ? `  Page: ${reportLine(r.page)}` : '', ...r.data.slice(0, 8).map((d) => `  Data: ${reportLine(d)}`), r.why && `  Stopped: ${r.why}`].filter(Boolean).join('\n')));
+}
+function report(title, note, lines) {
+  const box = el('textarea', { readOnly: true, value: lines.join('\n\n'), style: 'min-height:340px;font-family:ui-monospace,Consolas,monospace;font-size:13px', 'aria-label': title });
+  modal(title, el('p', { class: 'muted' }, note), box,
     el('div', { class: 'foot' }, button('Copy', async () => { try { await navigator.clipboard.writeText(box.value); toast('Copied.'); } catch { box.select(); toast('Press Ctrl+C to copy.'); } }, 'primary'), button('Close', closeModal)));
 }
 
@@ -363,7 +372,7 @@ function viewSales() {
     today.unpriced > 0 && el('p', { class: 'muted' }, `${today.unpriced} of today’s sales ${today.unpriced > 1 ? 'have' : 'has'} no price yet. Open a sale to add it.`),
     el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), WEB ? null : !state.settings.paused && (slowWatch() || fastWatch()) ? el('span', { class: 'state good', title: watchText() }, 'Live sync') : [el('span', { class: 'state off' }, 'Sync off'), button('Turn on', () => openSetting('checks'))]),
     open.length + done.length ? el('div', { class: 'sales' }, [...open, ...shown].map(saleRow), done.length > 8 && button(showAll ? 'Show fewer' : `Show ${Math.min(done.length, 100) - 8} more`, () => { showAll = !showAll; render(); }, 'more')) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
-    ...(WEB ? [] : [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Marketplace checks'), Object.values(state.checks).some((c) => c.seen) && button('Show check details', checkDetails, 'plain')),
+    ...(WEB ? [] : [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Marketplace checks'), Object.values(state.checks).some((c) => c.seen) && button('Show check details', checkDetails, 'plain'), slow('Test quiet checks', 'Testing each shop…', async () => { if (confirm('This reads your sold page on each shop with this browser’s own sign-in, once. Shops may not allow automated reading, so it carries some risk for your accounts. It can take a few minutes. Start?')) await quietTest(); })),
     el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, state.nifty.on && el('tr', {}, el('td', {}, 'Nifty'), el('td', {}, el('span', { class: `state ${state.nifty.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.nifty.status] || CHECK.error)), el('td', { class: 'muted' }, state.nifty.status === 'ok' ? 'Asked every minute for new sales on eBay, Poshmark, Mercari and Depop.' : state.nifty.detail)), state.mail.on && el('tr', {}, el('td', {}, 'Sale emails'), el('td', {}, el('span', { class: `state ${state.mail.status === 'ok' ? 'good' : 'bad'}` }, { ok: 'Watching', signin: 'Connect again' }[state.mail.status] || CHECK.error)), el('td', { class: 'muted' }, state.mail.status === 'ok' ? 'Gmail is asked every minute for new sale emails.' : state.mail.detail)), MARKET_IDS.filter(ownPage).map((mp) => {
       const c = state.checks[mp], on = state.settings.markets[mp].on;
       const tone = !c ? 'off' : c.status === 'ok' ? 'good' : c.status === 'none' ? 'off' : 'bad';

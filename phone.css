@@ -46,7 +46,7 @@
 .ticks { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 11px; } .ticks li { display: flex; gap: 11px; align-items: center; } .ticks svg { color: var(--accent-text); stroke-width: 2.4; } .mkts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; } .mkts span { display: grid; place-items: center; min-height: 44px; padding: 4px; text-align: center; font-size: 14px; font-weight: 600; line-height: 1.2; border: 1px solid var(--rim); border-radius: 12px; background: var(--panel); }
 .wideb { width: 100%; justify-content: center; margin: 18px 0 12px; } .phone .wideb svg { width: 21px; height: 21px; }
 
-.phone .typed { grid-template-columns: minmax(0, 1fr) 72px 96px; } .phone .typed input { padding-inline: 10px; }
+.phone .typed:not(.labels) { grid-template-columns: minmax(0, 1fr) 72px 96px; } .phone .typed input { padding-inline: 10px; }
 .phone .usmap > button { min-height: 0 !important; min-width: 0 !important; } .phone .usmap > * { font-size: 10px !important; line-height: 1; } .phone .usmap button b { font-size: 11px; } .phone .spots .bar { grid-template-columns: 88px minmax(0, 1fr) auto; }
 .phone .recents { grid-template-columns: minmax(0, 1fr); } .phone .recent b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
 

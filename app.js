@@ -359,23 +359,37 @@ function trackForm(s) {
 function qrDialog(s, item) {
   modal('Shipping QR code', el('div', { class: 'qrbig' }, el('div', { class: 'row' }, el('div', { class: 'thumb' }, item?.d.photos[0] ? photo(item.d.photos[0]) : icon(ICONS.inventory)), el('b', {}, s.title)), el('img', { src: s.ship.qr, alt: 'QR code for this order’s shipping label' }), el('p', { class: 'muted' }, 'Show this at USPS. They scan it and print the label.')));
 }
-const showLabel = async (s) => { const url = URL.createObjectURL(await mailLabel(s.ship.mail)); await chrome.tabs.create({ url }); setTimeout(() => URL.revokeObjectURL(url), 60000); };
+/** One PDF with every label, each with its SKU or your own text at the bottom. */
+function printLabels(orders) {
+  const items = orders.map((s) => cat.findItem(state, s.itemId)), texts = orders.map((s, n) => el('input', { value: (items[n] || s).sku || '', maxLength: 60, placeholder: 'No text', autocomplete: 'off', 'aria-label': `Text on the label for ${s.title}` }));
+  const go = slow(orders.length > 1 ? `Open ${orders.length} labels` : 'Open label', 'Getting labels…', async () => {
+    const got = [], missed = [];
+    for (const [n, s] of orders.entries()) try { got.push({ s, pdf: await mailLabel(s.ship.mail), text: texts[n].value }); } catch (e) { missed.push([s, e.message]); }
+    const { pdf, bad } = await (await import('./lib/labels.js')).joinLabels(got);
+    missed.push(...bad.map((n) => [got[n].s, 'That label could not be read. Choose More > Open the order and print it there.']));
+    if (pdf) { const url = URL.createObjectURL(pdf); await chrome.tabs.create({ url }); setTimeout(() => URL.revokeObjectURL(url), 60000); }
+    if (!missed.length) return closeModal();
+    left.replaceChildren(el('p', { class: 'error' }, pdf ? 'Not in the PDF:' : 'No label could be opened:'), el('ul', {}, missed.map(([s, why]) => el('li', {}, `${s.title}: ${why}`))));
+  }, 'primary'), left = el('div', { role: 'status' });
+  modal(orders.length > 1 ? 'Print all labels' : 'Print label', el('p', { class: 'muted' }, 'Each label gets the SKU from your inventory at the bottom. Change it to anything you like, or empty it. The labels open in a new tab, ready to print.'),
+    el('div', { class: 'typed labels' }, orders.map((s, n) => [el('span', {}, s.title, el('small', { class: 'muted' }, `${name(s.mp)} · ${!items[n] ? 'no matching item in your inventory' : `inventory item: ${items[n].title}${items[n].sku ? '' : ' (no SKU yet)'}`}`)), texts[n]])), left, el('div', { class: 'foot stay' }, go, button('Cancel', closeModal)));
+}
 function parcel(s, sent) {
   const item = cat.findItem(state, s.itemId), { st, by, no, carrier } = s.ship || {}, at = STEPS.findIndex(([k]) => k === st), url = trackUrl(s.ship), late = by && by - Date.now() < 86400000;
   const day = (t) => new Date(t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
   return el('div', { class: 'parcel' }, el('div', { class: 'thumb' }, item?.d.photos[0] ? photo(item.d.photos[0]) : icon(ICONS.inventory)),
-    el('div', { class: 'withqr' }, !sent && s.ship?.qr && el('button', { type: 'button', class: 'qr', 'aria-label': `Show the QR code for ${s.title}`, onclick: () => qrDialog(s, item) }, el('img', { src: s.ship.qr, alt: '', loading: 'lazy' })), el('div', { class: 'name' }, el('b', { title: s.title }, s.title), el('span', { class: 'muted' }, [name(s.mp), s.sku && `SKU ${s.sku}`, `sold ${ago(s.foundAt)}`].filter(Boolean).join(' · ')),
+    el('div', { class: 'withqr' }, !sent && s.ship?.qr && el('button', { type: 'button', class: 'qr', 'aria-label': `Show the QR code for ${s.title}`, onclick: () => qrDialog(s, item) }, el('img', { src: s.ship.qr, alt: '', loading: 'lazy' })), el('div', { class: 'name' }, el('b', { title: s.title }, s.title), el('span', { class: 'muted' }, [name(s.mp), (item || s).sku && `SKU ${(item || s).sku}`, `sold ${ago(s.foundAt)}`].filter(Boolean).join(' · ')),
       !sent && by && el('span', { class: late ? 'error' : 'muted' }, `Ship by ${day(by)}`),
       (sent || no) && el('ol', { class: 'steps', 'aria-label': 'Where it is' }, STEPS.map(([k, l], n) => el('li', { class: n <= at ? 'on' : '', 'aria-current': n === at ? 'step' : null }, l))),
       no && el('span', { class: 'muted' }, ` ${no}`))),
-    el('div', { class: 'row' }, !WEB && !sent && s.ship?.mail && slow('Print label', 'Getting it…', () => showLabel(s)), !sent && askQr(s) && link('Get QR code', askQr(s)), !sent && button('Already shipped', () => shipIt([s.id], { st: 'shipped' }, 'Marked as shipped.'), 'primary'), PHONE && !sent && button(no ? 'Change tracking' : 'Add tracking', () => trackForm(s)), url && el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Track'),
+    el('div', { class: 'row' }, !WEB && !sent && s.ship?.mail && button('Print label', () => printLabels([s])), !sent && askQr(s) && link('Get QR code', askQr(s)), !sent && button('Already shipped', () => shipIt([s.id], { st: 'shipped' }, 'Marked as shipped.'), 'primary'), PHONE && !sent && button(no ? 'Change tracking' : 'Add tracking', () => trackForm(s)), url && el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Track'),
       dropdown(`ship-${s.id}`, 'More', [(!PHONE || sent) && [no ? 'Change tracking number' : 'Add tracking number', () => trackForm(s)], sent && st !== 'delivered' && ['Mark as delivered', () => shipIt([s.id], { st: 'delivered' }, 'Marked as delivered.')], sent && ['Not shipped yet', () => shipIt([s.id], { st: '' }, 'Back under To ship.')],
         ['Open the order', () => open(orderPage(s) || s.orderUrl || state.settings.markets[s.mp].soldUrl, '_blank', 'noopener')]].filter(Boolean))));
 }
 function viewShip() {
-  const todo = toShip(state), way = onTheWay(state);
+  const todo = toShip(state), way = onTheWay(state), ready = WEB ? [] : todo.filter((x) => x.ship?.mail);
   return [
-    el('div', { class: 'row' }, el('h2', { class: 'grow' }, `To ship (${todo.length})`), todo.length > 1 && button('All already shipped', () => { if (confirm(`Mark all ${todo.length} as shipped?`)) shipIt(todo.map((x) => x.id), { st: 'shipped' }, `${plural(todo.length, 'order')} marked as shipped.`); }, 'plain')),
+    el('div', { class: 'row' }, el('h2', { class: 'grow' }, `To ship (${todo.length})`), ready.length > 1 && button(`Print all labels (${ready.length})`, () => printLabels(ready), 'primary'), todo.length > 1 && button('All already shipped', () => { if (confirm(`Mark all ${todo.length} as shipped?`)) shipIt(todo.map((x) => x.id), { st: 'shipped' }, `${plural(todo.length, 'order')} marked as shipped.`); }, 'plain')),
     todo.length ? el('div', { class: 'sales parcels' }, todo.map((s) => parcel(s))) : el('div', { class: 'panel empty' }, 'Nothing to ship. New sales appear here by themselves.'),
     way.length > 0 && [el('h2', {}, `Shipped (${way.length})`), el('div', { class: 'sales parcels' }, way.map((s) => parcel(s, true)))],
     !WEB && state.mail.on && noLabel(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(noLabel(state).length, 'order')} without a label yet. eBay, Poshmark and Depop send them by email, and new ones come in by themselves.`),

@@ -185,7 +185,7 @@ async function checkSales() {
 }
 
 // Only when you press Test quiet checks. Asks with this browser's own sign-in, which never leaves it.
-const SERVER_SHOPS = ['poshmark', 'mercari'], QUIET_GAP = 3 * 60000;
+const SERVER_SHOPS = ['poshmark', 'mercari'];
 const quietNow = async () => (await chrome.storage.local.get('quiet')).quiet || {};
 const saveQuiet = async (mp, patch) => { const all = await quietNow(); all[mp] = patch && { ...all[mp], ...patch }; if (!patch) delete all[mp]; await chrome.storage.local.set({ quiet: all }); };
 const askShop = async (url) => { const r = await fetch(url, { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(30000) }); return { url: r.url, status: r.status, raw: await r.text() }; };
@@ -212,11 +212,13 @@ const quietTest = () => alone(async () => {
   return out;
 });
 
-/** Every 3 minutes for each shop you turned on. Stops by itself when a shop refuses, signs you out or changes its page. */
+/** Every 3 minutes for each shop you turned on, or 15 where sale emails work. Stops by itself when a shop refuses, signs you out or changes its page. */
 async function watchQuiet() {
   for (const [mp, w] of Object.entries(await quietNow())) {
     const s = await load();
-    if (!w.on || w.status || !s.settings.markets[mp].on || Date.now() - (w.at || 0) < QUIET_GAP) continue;
+    if (!w.on || w.status || !s.settings.markets[mp].on) continue;
+    if (w.server && Date.now() - (w.told || 0) > 3 * 60000) { await saveQuiet(mp, { told: Date.now() }); await tellServer(mp).catch(() => {}); }
+    if (Date.now() - (w.at || 0) < quiet.waitFor(s, mp, w)) continue;
     await saveQuiet(mp, { at: Date.now() });
     let got; try { got = await askShop(w.url); } catch { continue; } // offline: the next look tries again
     if (got.status >= 500) continue;
@@ -229,15 +231,16 @@ async function watchQuiet() {
     }
     if (r.sales.length) await recordSold(mp, { url: s.settings.markets[mp].soldUrl, textLength: 999, rows: r.sales.map((id) => ({ texts: [], hrefs: [listingUrl(mp, id)], context: 'Sold' })) });
     await saveQuiet(mp, { bad: 0, ok: Date.now(), seen: r.seen });
-    if (w.server) await tellServer(mp).catch(() => {});
   }
 }
-// The server needs to know which listings to look for. Sent again only when they change.
+// The server needs to know which listings to look for, sent again only when they change, and that this browser is looking, so it stays away.
 async function tellServer(mp, extra) {
   const s = await load(), { sold, live } = quiet.idsOf(s, mp), title = new Map(s.items.map((i) => [i.links[mp]?.id, i.title.slice(0, 80)])), listed = Object.fromEntries(live.slice(0, 3000).map((id) => [id, title.get(id)]));
   const sign = JSON.stringify([listed, sold]), { quietSent = {} } = await chrome.storage.session.get('quietSent');
-  if (!extra && quietSent[mp] === sign) return;
-  await cloud.account(SHARED_AI, 'PUT', '/watch/shop', (await onServer()).token, { mp, live: listed, sold: sold.slice(0, 200), ...extra });
+  const { token } = await onServer(), put = (body) => cloud.account(SHARED_AI, 'PUT', '/watch/shop', token, body);
+  if (!extra && quietSent[mp] === sign) return put({ mp, here: true });
+  await put({ mp, live: listed, sold: sold.slice(0, 200), ...extra });
+  if (!extra) await put({ mp, here: true });
   await chrome.storage.session.set({ quietSent: { ...quietSent, [mp]: sign } });
 }
 async function quietSet({ mp, on, server }) {

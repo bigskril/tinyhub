@@ -426,12 +426,15 @@ async function shopRoutes(env, id, method, body) {
   const [host] = SHOP_IDS[Object.hasOwn(SHOP_IDS, body.mp) ? body.mp : ''] || [], old = host && await env.DB.prepare('SELECT secret, status FROM shops WHERE account = ?1 AND mp = ?2').bind(id, body.mp).first();
   if (!host || !['PUT', 'DELETE'].includes(method)) return no('Not found.', 404);
   if (method === 'DELETE') { await env.DB.prepare('DELETE FROM shops WHERE account = ?1 AND mp = ?2').bind(id, body.mp).run(); return reply({ ok: true }); }
+  if (body.here === true) { await env.DB.prepare("UPDATE shops SET ok = ?3, checked = ?3 WHERE account = ?1 AND mp = ?2 AND status = ''").bind(id, body.mp, Date.now()).run(); return reply({ ok: true }); } // the person's own browser is looking, so the shop gets one visitor, not two
   const list = (v, most) => Array.isArray(v) && v.length <= most && v.every((x) => typeof x === 'string' && x.length < 60), live = body.live;
   if (!env.TOKEN || !live || typeof live !== 'object' || !list(Object.keys(live), 3000) || !Object.values(live).every((t) => typeof t === 'string' && t.length <= 80) || !list(body.sold, 200)) return no('That could not be read.', 400);
   let k = null; if (old) try { k = await unlock(env, old.secret); } catch { /* Connected again below. */ }
   if (!body.cookies) {
     if (!k) return no('Connect this shop again.', 400);
-    const saved = await env.DB.prepare('UPDATE shops SET secret = ?3 WHERE account = ?1 AND mp = ?2 AND secret = ?4 RETURNING mp').bind(id, body.mp, await lock(env, { ...k, live, sold: body.sold }), old.secret).first();
+    const fresh = body.sold.filter((x) => k.live[x] && !k.told.includes(x)); // sales the browser found first
+    const saved = await env.DB.prepare('UPDATE shops SET secret = ?3 WHERE account = ?1 AND mp = ?2 AND secret = ?4 RETURNING mp').bind(id, body.mp, await lock(env, { ...k, live, sold: body.sold, told: [...k.told, ...fresh].slice(-200) }), old.secret).first();
+    if (saved && fresh.length) await alertPhones(env, id, { title: `Sold on ${SHOPS[body.mp]}`, body: fresh.map((x) => k.live[x]).join('\n') });
     return saved ? reply({ ok: true }) : no('Try again in a moment.', 409); // a check just saved something, which must not be undone
   }
   let url; try { url = new URL(body.url); } catch { /* Refused below. */ }

@@ -10,7 +10,7 @@ import { AIS, canJoin, chosenAi, creditsLeft, noAi, SHARED_AI, viaAi, writeListi
 import { makeLock, opens } from './lib/lock.js';
 import { canSignIn, webAnswer } from './lib/gmail.js';
 import { SENDERS } from './lib/sale-words.js';
-import { reportLine } from './lib/quiet.js';
+import { reportLine, mailWorks } from './lib/quiet.js';
 import { STORES } from './lib/store.js';
 import { secrets } from './lib/ebay.js';
 import { GROUPS, SPENDING, LEFT_OUT, readStatement, joinStatements, statementTotals, reviewStatements, planBooks, mustAsk } from './lib/statements.js';
@@ -288,16 +288,16 @@ function askRisk(title, points, label, fn) {
 }
 function quietRow([mp, w]) {
   const shop = name(mp), set = (data) => act('quietSet', { mp, ...data }, 'Done.');
-  const turnOn = () => askRisk(`Check ${shop} often?`, [`TinyHub reads your ${shop} sold list about every 3 minutes with this browser’s own sign-in, while the browser is open. No tab opens.`,
+  const turnOn = () => askRisk(`Check ${shop} often?`, [`TinyHub reads your ${shop} sold list with this browser’s own sign-in, while the browser is open: every 3 minutes, or every 15 once your sale emails from ${shop} are arriving. No tab opens.`,
     `${shop} may not allow automated reading. It could limit or close your account. That risk is yours.`, 'If the shop refuses or asks for a human check, TinyHub stops and tells you. You can turn this off at any time.'], 'I accept the risk, turn on', () => send('quietSet', { mp, on: true }));
   const connect = () => askRisk(`Check ${shop} with your PC off?`, [`Your ${shop} sign-in is copied to the TinyHub server and kept there locked. Your password is not. Whoever holds a sign-in can act as you on ${shop}, so only do this if you trust the person who runs this server.`,
-    `The server only reads your sold list, about every 5 minutes. It also keeps the titles of your ${shop} listings, to name what sold.`, `${shop} may not allow this, and will see visits from a new place. It could sign you out, or limit or close your account. That risk is yours.`,
+    `The server only reads your sold list, about every 5 minutes, and only while this browser isn’t doing it. It also keeps the titles of your ${shop} listings, to name what sold.`, `${shop} may not allow this, and will see visits from a new place. It could sign you out, or limit or close your account. That risk is yours.`,
     'You get a phone alert for each sale. Items come down from other shops when your PC is on. Turning this off deletes the sign-in from the server.'], 'I accept the risk, connect', async () => {
     if (!await chrome.permissions.request({ permissions: ['cookies'] })) throw new Error('The browser needs your OK to share that sign-in. Nothing was sent.');
     await send('quietSet', { mp, server: true });
   });
   return el('tr', {}, el('td', {}, shop), el('td', {}, el('span', { class: `state ${!w.on ? 'off' : w.status ? 'bad' : 'good'}` }, !w.on ? 'Ready' : w.status ? 'Stopped' : 'Watching')),
-    el('td', { class: 'muted' }, !w.on ? 'Tested. Turn it on to look for sales every 3 minutes.' : STOPPED[w.status] || `${w.ok ? `Last look ${ago(w.ok)}` : 'First look coming up'}.${w.server ? ' Also checked with your PC off.' : ''}`),
+    el('td', { class: 'muted' }, !w.on ? 'Tested. Turn it on to look for sales every 3 minutes.' : STOPPED[w.status] || `${w.ok ? `Last look ${ago(w.ok)}` : 'First look coming up'}. ${mailWorks(state, mp) ? 'Emails are watched every 30 seconds, so the shop is visited every 15 minutes.' : `Looks every 3 minutes.${state.mail.on ? '' : ' Connect Gmail in Settings to visit it less.'}`}${w.server ? ' With your PC off, the server takes over.' : ''}`),
     el('td', {}, el('div', { class: 'foot' }, !w.on || w.status ? button('Turn on', turnOn) : null, w.on && !w.status && !w.server && ['poshmark', 'mercari'].includes(mp) && button('Connect for PC off', connect), w.server && button('Stop PC-off checks', () => set({ server: false })), w.on && button('Turn off', () => set({ on: false })))));
 }
 function report(title, note, lines) {

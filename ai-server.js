@@ -3,6 +3,7 @@
 // Bindings: DB (a D1 database), and the secrets TOKEN (Developer > People > Copy server token), CLAUDE_KEY and OPENAI_KEY (one is enough). GOOGLE_ID and GOOGLE_SECRET add Sign in with Google.
 // EMAIL (wrangler.toml) and the secret OWNER_EMAIL let the Developer password ask for a code by email.
 // For phone and PC sync: photos need a third binding, PHOTOS (an R2 bucket used for nothing else).
+// The timer in wrangler.toml runs online sale checks for people who turned them on. For those, a Nifty sign-in that can only read is kept here, locked with TOKEN.
 // Prompts pass straight through. Kept are each person's name, email, shop name, profile picture and banner, when they joined and how many prompts they sent. Passwords arrive already scrambled and are scrambled again.
 // Synced items and photos arrive encrypted. The key is kept here too, so that they appear when someone signs in on a new device: whoever runs this server could unlock them.
 const isOwner = (request, env) => !!env.TOKEN && request.headers.get('authorization') === `Bearer ${env.TOKEN}`; // a missing token lets nobody in
@@ -44,6 +45,9 @@ const setUp = (db) => (ready ||= db.batch([
   'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, account TEXT NOT NULL)', // one per signed-in device
   // shortcut: sync keys sit beside the data they lock. Keep them in a separate store if TinyHub grows beyond people you know.
   'CREATE TABLE IF NOT EXISTS sync_keys (account TEXT PRIMARY KEY, key TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS watches (account TEXT PRIMARY KEY, secret TEXT NOT NULL, seen TEXT, checked INTEGER NOT NULL, ok INTEGER NOT NULL, status TEXT NOT NULL)', // online sale checks
+  'CREATE TABLE IF NOT EXISTS phones (id TEXT PRIMARY KEY, account TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL)', // where alerts go
+  'CREATE TABLE IF NOT EXISTS kept (id TEXT PRIMARY KEY, value TEXT NOT NULL)', // this server's own key for alerts
   'CREATE TABLE IF NOT EXISTS tries (id TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL)',
   `INSERT OR IGNORE INTO limits (id, open, each, total) VALUES (1, ${LIMITS.open}, ${LIMITS.each}, ${LIMITS.total})`,
 ].map((q) => db.prepare(q))).catch((e) => { ready = null; throw e; }));
@@ -187,7 +191,7 @@ async function owner(request, env, path, month, day) {
     if (!prompts(body.most)) return no('Enter a whole number from 0 to 100,000.', 400);
     await env.DB.prepare('UPDATE accounts SET most = ?2, stopped = ?3 WHERE id = ?1').bind(id, body.most, body.stopped ? 1 : 0).run(); return reply({ ok: true });
   }
-  if (id && method === 'DELETE') { await wipe(env, id); await env.DB.batch(['DELETE FROM profiles WHERE id = ?1', 'DELETE FROM logins WHERE account = ?1', 'DELETE FROM sessions WHERE account = ?1', 'DELETE FROM sync_keys WHERE account = ?1'].map((q) => env.DB.prepare(q).bind(id))); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
+  if (id && method === 'DELETE') { await wipe(env, id); await stopWatch(env, id); await env.DB.batch(['DELETE FROM phones WHERE account = ?1', 'DELETE FROM profiles WHERE id = ?1', 'DELETE FROM logins WHERE account = ?1', 'DELETE FROM sessions WHERE account = ?1', 'DELETE FROM sync_keys WHERE account = ?1'].map((q) => env.DB.prepare(q).bind(id))); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
   if (path !== '/people' || method !== 'GET') return no('Not found.', 404);
   const { results } = await env.DB.prepare("SELECT accounts.id, name, most, month, used, stopped, tail, day, shop, photo, banner, (SELECT MIN(email) FROM logins WHERE account = accounts.id) AS email, EXISTS (SELECT 1 FROM logins WHERE account = accounts.id AND id LIKE 'e:%') AS password FROM accounts LEFT JOIN profiles ON profiles.id = accounts.id ORDER BY day DESC, name").all();
   return reply({ people: results.map(({ month: m, ...p }) => ({ ...p, used: m === month ? p.used : 0 })), limits: await env.DB.prepare('SELECT open, each, total FROM limits').first(), claude: !!env.CLAUDE_KEY, openai: !!env.OPENAI_KEY, google: !!(env.GOOGLE_ID && env.GOOGLE_SECRET) });
@@ -305,6 +309,151 @@ async function website(url, env) {
   const page = await env.ASSETS.fetch('https://tinyhub.us/phone.html');
   return new Response(page.body, { status: page.status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'strict-transport-security': 'max-age=31536000' } });
 }
+// ---------- Online sale checks: Nifty's newest sales every 2 minutes, and an alert on the person's phones ----------
+// Only for people who turn it on. The server has a Nifty sign-in of its own, because renewing one replaces it and would cut off the PC. It can only read.
+
+const NIFTY = 'https://api.nifty.ai/api/mcp', NIFTY_AUTH = 'https://api.nifty.ai/api/auth/oauth2';
+const MOST_PHONES = 5, AT_ONCE = 5; // 5 people with 5 phones stay under the 50 requests a free Worker may make per run
+// shortcut: 5 people every 2 minutes, others wait their turn. Move to the paid plan and raise AT_ONCE if more than about 10 people use it.
+const PUSH_SITES = /^(fcm\.googleapis\.com|[\w.-]+\.push\.services\.mozilla\.com|[\w.-]+\.notify\.windows\.com|[\w.-]+\.push\.apple\.com)$/;
+const to64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+const from64 = (t) => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const utf = (t) => new TextEncoder().encode(t), join = (...parts) => new Uint8Array(parts.flatMap((p) => [...new Uint8Array(p)]));
+
+// Sign-ins are locked with TOKEN, so the database alone gives nobody access to Nifty.
+const lockKey = async (env) => crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', utf(`watch|${env.TOKEN}`)), 'AES-GCM', false, ['encrypt', 'decrypt']);
+async function lock(env, value) { const iv = crypto.getRandomValues(new Uint8Array(12)); return to64(join(iv, await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await lockKey(env), utf(JSON.stringify(value))))); }
+async function unlock(env, text) { const b = from64(text); return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, await lockKey(env), b.slice(12)))); }
+
+const refused = () => Object.assign(new Error('Nifty needs you to connect again.'), { signin: true });
+const askNifty = (url, headers, body) => fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(20000) });
+async function renew(env, w, keys) {
+  const res = await askNifty(`${NIFTY_AUTH}/token`, { 'content-type': 'application/x-www-form-urlencoded' }, new URLSearchParams({ grant_type: 'refresh_token', refresh_token: keys.refresh, client_id: keys.client, resource: NIFTY }));
+  const t = await res.json().catch(() => ({}));
+  if (res.status === 401 || ['invalid_grant', 'invalid_client'].includes(t.error)) throw refused();
+  if (!res.ok || !t.access_token) throw new Error('Nifty could not renew the connection.');
+  const now = { ...keys, access: t.access_token, until: Date.now() + (t.expires_in || 3600) * 1000, refresh: t.refresh_token || keys.refresh }, secret = await lock(env, now);
+  await env.DB.prepare('UPDATE watches SET secret = ?2 WHERE account = ?1 AND secret = ?3').bind(w.account, secret, w.secret).run(); // at once: the old key no longer works
+  w.secret = secret;
+  return now;
+}
+async function newestSold(access) {
+  const head = { authorization: `Bearer ${access}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+  const rpc = async (id, method, params) => {
+    const res = await askNifty(NIFTY, head, JSON.stringify({ jsonrpc: '2.0', id, method, params })), text = await res.text();
+    if (!res.ok) throw Object.assign(new Error(`Nifty returned an error (${res.status}).`), { expired: res.status === 401 });
+    if (!id) return null;
+    const session = res.headers.get('mcp-session-id'); if (session) head['mcp-session-id'] = session;
+    // Replies come as plain JSON or as an event stream.
+    for (const part of /^\s*[{[]/.test(text) ? [text] : text.split(/\r?\n\r?\n/).map((e) => e.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('\n'))) { try { const m = [].concat(JSON.parse(part)).find((x) => x.id === id); if (m?.result) return m.result; } catch { /* Not a message. */ } }
+    throw new Error('Nifty sent a reply that could not be read.');
+  };
+  head['mcp-protocol-version'] = (await rpc(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'TinyHub', version: '1' } })).protocolVersion;
+  await rpc(undefined, 'notifications/initialized');
+  const r = await rpc(2, 'tools/call', { name: 'search_inventory', arguments: { filterType: 'sold', sort: 'sale_detected_at', sortOrder: 'desc', limit: 10, page: 0 } });
+  const { results } = r.structuredContent || JSON.parse((r.content || []).find((c) => c.type === 'text' && /^\s*{/.test(c.text))?.text || '{}');
+  if (r.isError || !Array.isArray(results)) throw new Error('Nifty’s sold list looks different than expected.');
+  return results;
+}
+
+const saleKey = (row) => `${row.id}|${row.soldAt || ''}`;
+/** Sales newer than any seen before. The list is newest first, so an old one that moves back into it is not new. */
+function newSales(rows, seen) { const n = rows.findIndex((r) => seen.includes(saleKey(r))); return n < 0 ? rows : rows.slice(0, n); }
+function saleText(rows) {
+  const on = (row, status) => [...new Set((row.listings || []).filter((l) => l.status === status).map((l) => l.marketplace))].join(', '), [first] = rows;
+  if (rows.length > 1) return { title: `${rows.length} new sales`, body: rows.map((r) => String(r.title || 'Item').slice(0, 60)).join('\n') };
+  return { title: `Sold${on(first, 'SOLD') && ` on ${on(first, 'SOLD')}`}`, body: `${String(first.title || 'Item').slice(0, 120)}${on(first, 'LISTED') && `\nStill up on ${on(first, 'LISTED')}`}` };
+}
+
+/** One look for one person. The first only remembers what has already sold. */
+async function checkSales(env, w) {
+  const set = (sql, ...v) => env.DB.prepare(`UPDATE watches SET ${sql} WHERE account = ?1`).bind(w.account, ...v).run();
+  try {
+    let keys; try { keys = await unlock(env, w.secret); } catch { throw refused(); }
+    if (!(keys.until > Date.now() + 60000)) keys = await renew(env, w, keys);
+    let rows; try { rows = await newestSold(keys.access); } catch (e) { if (!e.expired) throw e; rows = await newestSold((await renew(env, w, keys)).access); }
+    const found = w.seen === null ? [] : newSales(rows, JSON.parse(w.seen));
+    if (found.length) await alertPhones(env, w.account, saleText(found));
+    await set('seen = ?2, ok = ?3', JSON.stringify(rows.map(saleKey)), Date.now());
+  } catch (e) {
+    if (!e.signin) { console.log(e.message); return; } // may pass by itself
+    await set("status = 'signin'");
+    await alertPhones(env, w.account, { title: 'Nifty needs you', body: 'Online sale checks have stopped. On your PC, open My Account and connect Nifty again.' });
+  }
+}
+async function checkAll(env) {
+  await setUp(env.DB);
+  // Taking a turn and saving that is one step, so two runs never renew the same sign-in.
+  const { results } = await env.DB.prepare("UPDATE watches SET checked = ?1 WHERE account IN (SELECT watches.account FROM watches JOIN accounts ON accounts.id = watches.account WHERE stopped = 0 AND status = '' AND checked < ?1 - 60000 ORDER BY checked LIMIT ?2) RETURNING account, secret, seen").bind(Date.now(), AT_ONCE).all();
+  await Promise.all(results.map((w) => checkSales(env, w)));
+}
+
+// ---------- Phone alerts (Web Push) ----------
+
+const P256 = { name: 'ECDSA', namedCurve: 'P-256' };
+/** The key that proves alerts come from this server. Made once, by itself. */
+async function pushKey(env) {
+  const get = () => env.DB.prepare("SELECT value FROM kept WHERE id = 'push'").first();
+  let row = await get();
+  if (!row) { const { privateKey } = await crypto.subtle.generateKey(P256, true, ['sign', 'verify']); await env.DB.prepare("INSERT OR IGNORE INTO kept (id, value) VALUES ('push', ?1)").bind(JSON.stringify(await crypto.subtle.exportKey('jwk', privateKey))).run(); row = await get(); }
+  const { kty, crv, x, y, d } = JSON.parse(row.value);
+  return { open: to64(join([4], from64(x), from64(y))), key: await crypto.subtle.importKey('jwk', { kty, crv, x, y, d }, P256, false, ['sign']) };
+}
+/** Locks an alert so only that phone can read it (RFC 8291). */
+async function sealPush(text, { p256dh, auth }, pair, salt) {
+  const phone = from64(p256dh), mine = await crypto.subtle.exportKey('raw', pair.publicKey);
+  const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: await crypto.subtle.importKey('raw', phone, { name: 'ECDH', namedCurve: 'P-256' }, false, []) }, pair.privateKey, 256);
+  const derive = async (salted, from, info, size) => crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: salted, info }, await crypto.subtle.importKey('raw', from, 'HKDF', false, ['deriveBits']), size * 8);
+  const base = await derive(from64(auth), shared, join(utf('WebPush: info\0'), phone, mine), 32);
+  const key = await crypto.subtle.importKey('raw', await derive(salt, base, utf('Content-Encoding: aes128gcm\0'), 16), 'AES-GCM', false, ['encrypt']), iv = await derive(salt, base, utf('Content-Encoding: nonce\0'), 12);
+  return join(salt, [0, 0, 16, 0, 65], mine, await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, join(utf(text), [2])));
+}
+/** Returns how many phones the alert was handed to. */
+async function alertPhones(env, account, what) {
+  const { results } = await env.DB.prepare('SELECT id, endpoint, p256dh, auth FROM phones WHERE account = ?1').bind(account).all();
+  if (!results.length) return 0;
+  const { open, key } = await pushKey(env), part = (o) => to64(utf(JSON.stringify(o)));
+  const sent = await Promise.all(results.map(async (p) => {
+    try {
+      const claim = `${part({ typ: 'JWT', alg: 'ES256' })}.${part({ aud: new URL(p.endpoint).origin, exp: Math.floor(Date.now() / 1000) + 43200, sub: 'https://tinyhub.us' })}`;
+      const proof = to64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, utf(claim)));
+      const body = await sealPush(JSON.stringify(what), p, await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']), crypto.getRandomValues(new Uint8Array(16)));
+      const res = await fetch(p.endpoint, { method: 'POST', redirect: 'manual', headers: { authorization: `vapid t=${claim}.${proof}, k=${open}`, 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '86400', urgency: 'high' }, body, signal: AbortSignal.timeout(20000) });
+      if ([404, 410].includes(res.status)) await env.DB.prepare('DELETE FROM phones WHERE id = ?1').bind(p.id).run(); // that phone turned alerts off
+      return res.ok;
+    } catch (e) { console.log(e.message); return false; }
+  }));
+  return sent.filter(Boolean).length;
+}
+
+async function stopWatch(env, id) {
+  const old = await env.DB.prepare('DELETE FROM watches WHERE account = ?1 RETURNING secret').bind(id).first();
+  if (old) try { const k = await unlock(env, old.secret); await askNifty(`${NIFTY_AUTH}/revoke`, { 'content-type': 'application/x-www-form-urlencoded' }, new URLSearchParams({ token: k.refresh, token_type_hint: 'refresh_token', client_id: k.client })); } catch { /* Gone from here either way. */ }
+}
+async function watchRoutes(request, env, path, id) {
+  const { method } = request, body = method === 'GET' ? {} : await request.json().catch(() => null) || {}, text = (v, most) => typeof v === 'string' && v.length > 0 && v.length <= most;
+  if (path === '/watch' && method === 'GET') {
+    const w = await env.DB.prepare('SELECT status, ok FROM watches WHERE account = ?1').bind(id).first(), { results } = await env.DB.prepare('SELECT endpoint FROM phones WHERE account = ?1').bind(id).all();
+    return reply({ on: !!w, status: w?.status || '', ok: w?.ok || 0, phones: results.map((p) => p.endpoint), key: (await pushKey(env)).open });
+  }
+  if (path === '/watch' && method === 'PUT') {
+    if (!env.TOKEN || !text(body.client, 500) || !text(body.refresh, 4000)) return no('Nifty did not allow a lasting connection. Try again.', 400);
+    await stopWatch(env, id);
+    const w = { account: id, secret: await lock(env, { client: body.client, refresh: body.refresh }), seen: null };
+    await env.DB.prepare("INSERT INTO watches (account, secret, checked, status, ok) VALUES (?1, ?2, ?3, '', 0)").bind(id, w.secret, Date.now()).run();
+    await checkSales(env, w);
+    return reply({ ok: true });
+  }
+  if (path === '/watch' && method === 'DELETE') { await stopWatch(env, id); return reply({ ok: true }); }
+  if (path === '/watch/phone' && method === 'DELETE') { await env.DB.prepare('DELETE FROM phones WHERE account = ?1 AND endpoint = ?2').bind(id, String(body.endpoint)).run(); return reply({ ok: true }); }
+  if (path !== '/watch/phone' || method !== 'POST') return no('Not found.', 404);
+  let site; try { site = new URL(body.endpoint); } catch { /* Refused below. */ }
+  if (!text(body.endpoint, 1000) || site?.protocol !== 'https:' || !PUSH_SITES.test(site.hostname) || !/^[\w-]{87}$/.test(body.p256dh) || !/^[\w-]{22}$/.test(body.auth)) return no('This browser’s alerts can’t be used. Try Chrome on your phone.', 400);
+  const saved = await env.DB.prepare('INSERT INTO phones (id, account, endpoint, p256dh, auth) SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT COUNT(*) FROM phones WHERE account = ?2 AND id <> ?1) < ?6 ON CONFLICT (id) DO UPDATE SET account = excluded.account, p256dh = excluded.p256dh, auth = excluded.auth RETURNING id').bind(await hash(body.endpoint), id, body.endpoint, body.p256dh, body.auth, MOST_PHONES).first();
+  if (!saved) return no(`Alerts are already on for ${MOST_PHONES} devices. Turn one off first.`, 400);
+  return reply({ sent: await alertPhones(env, id, { title: 'Alerts are on', body: 'TinyHub will tell you here when something sells.' }) > 0 });
+}
+
 async function answer(request, env) {
   const url = new URL(request.url), { pathname } = url, google = !!(env.GOOGLE_ID && env.GOOGLE_SECRET), day = new Date().toISOString().slice(0, 10), month = day.slice(0, 7), ai = Object.hasOwn(AIS, pathname) && AIS[pathname];
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -317,12 +466,12 @@ async function answer(request, env) {
   if (pathname === '/reset' && request.method === 'POST') return useReset(request, env);
   if (pathname === '/pair/take' && request.method === 'POST') return takePair(request, env);
   if (pathname === '/pair' && request.method === 'POST' && isOwner(request, env)) return leavePair(request, env); // your own devices
-  const signing = ['/login', '/login/new', '/login/google'].includes(pathname), synced = /^\/(rows$|photos$|photo\/)/.test(pathname);
+  const signing = ['/login', '/login/new', '/login/google'].includes(pathname), synced = /^\/(rows$|photos$|photo\/)/.test(pathname), watching = /^\/watch(\/phone)?$/.test(pathname);
   if (pathname === '/login' && request.method === 'GET') return reply({ google: google ? env.GOOGLE_ID : '' });
   if (signing && request.method !== 'POST') return no('Not found.', 404);
   const mine = { '/pair': 'POST', '/sync': 'POST', '/profile': 'PUT', '/key': 'POST', '/password': 'PUT' }[pathname] === request.method;
   if (signing && !request.headers.get('authorization')) return login(request, env, url, month, day, null);
-  if (!mine && !signing && !synced && !['/me', '/google', '/google/token'].includes(pathname) && (!ai || request.method !== 'POST')) return no('Not found.', 404);
+  if (!mine && !signing && !synced && !watching && !['/me', '/google', '/google/token'].includes(pathname) && (!ai || request.method !== 'POST')) return no('Not found.', 404);
 
   const code = await hash(request.headers.get('x-api-key') || (request.headers.get('authorization') || '').slice(7));
   // A code is one signed-in device's, or one you made by hand for an account.
@@ -332,6 +481,7 @@ async function answer(request, env) {
   const { id } = who;
   if (signing) return login(request, env, url, month, day, who);
   if (synced) return space(request, env, url, id);
+  if (watching) return watchRoutes(request, env, pathname, id);
   if (mine) return { '/pair': leavePair, '/sync': openSpace, '/profile': profile, '/key': syncKey, '/password': newPass }[pathname](request, env, id, code);
   if (pathname.startsWith('/google')) {
     if (!google) return no('Google sign-in isn’t set up on the server yet.', 501);
@@ -356,4 +506,5 @@ async function answer(request, env) {
 
 export default {
   fetch: (request, env) => answer(request, env).catch((e) => no(`The AI server had a problem: ${e.message || e}`, 500)),
+  scheduled: (event, env) => checkAll(env),
 };

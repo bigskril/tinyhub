@@ -1280,6 +1280,7 @@ const TASKS = {
     await change((s) => Object.assign(s.nifty, { on: true, since: s.nifty.since || Date.now(), status: 'ok', detail: '' }));
     return syncNifty();
   },
+  watchOn: async () => { const { token } = await onServer(), t = await nifty.signIn(); await cloud.account(SHARED_AI, 'PUT', '/watch', token, { client: t.client, refresh: t.refresh_token }); },
   niftySync: async () => { await chrome.storage.session.remove('photoWait'); return syncNifty(); },
   niftyDisconnect: async () => { await nifty.disconnect(); await change((s) => Object.assign(s.nifty, { on: false, status: '', detail: '' })); },
   mailConnect: async () => {

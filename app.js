@@ -1233,10 +1233,38 @@ async function resetForm(code) {
     modal('New password', el('p', { class: 'muted' }, `For ${email}. Every device signed in to it is signed out.`), el('form', { onsubmit: async (e) => { e.preventDefault(); if (await act('resetPassword', { code, email, pass: e.target.elements.pass.value }, 'Password changed. Sign in with it now.')) { closeModal(); signing = true; render(); } } }, password('pass', 'New password', 'new-password', 'At least 8 characters.'), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save password'))));
   } catch (err) { toast(err.message, true); }
 }
+const watchCall = (method, path = '/watch', body) => account(SHARED_AI, method, path, keys.aiCode.split('#')[1], body);
+const thisPhone = async () => (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription()) || null;
+async function phoneAlerts(on, key) {
+  const old = await thisPhone();
+  if (!on) { if (old) { await watchCall('DELETE', '/watch/phone', { endpoint: old.endpoint }); await old.unsubscribe(); } return; }
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Your phone is blocking alerts from TinyHub. Allow notifications for it in your phone’s settings, then try again.');
+  const sub = old || await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }), { endpoint, keys: k } = sub.toJSON();
+  if (!(await watchCall('POST', '/watch/phone', { endpoint, ...k })).sent) throw new Error('Alerts were saved, but the first one could not be sent. Turn them off and on again.');
+}
+/** Sale checks on the server, for when the PC is off, and which phones hear about them. */
+function watchPanel() {
+  const out = el('section', { class: 'panel' }, el('h2', {}, 'Online sale checks'), el('p', { class: 'muted' }, 'Checking…'));
+  const does = (label, during, fn, done, cls) => slow(label, during, async () => { await fn(); toast(done); render(); }, cls);
+  (async () => {
+    const r = await watchCall('GET'), sub = WEB && await thisPhone(), mine = !!sub && r.phones.includes(sub.endpoint), can = WEB && 'PushManager' in window && 'Notification' in window;
+    const late = r.on && !r.status && Date.now() - r.ok > 30 * 60000;
+    out.lastChild.replaceWith(el('div', {},
+      el('p', { class: !r.on ? 'muted' : r.status || late ? 'error' : 'good' }, !r.on ? 'Off.' : r.status ? 'Nifty needs you to connect again on your PC.' : late ? `On, but Nifty isn’t answering. ${r.ok ? `The last check that worked was ${ago(r.ok)}. ` : ''}It keeps trying.` : `On. Last checked ${ago(r.ok)}.`),
+      el('p', { class: 'muted' }, 'Your TinyHub server asks Nifty for new sales every 2 minutes, even with your PC off, and sends an alert to your phone. The server keeps its own Nifty sign-in for this, which can only read. TinyHub takes sold items down from other shops when your PC is on, so keep Nifty’s auto-delist on.'),
+      el('p', {}, r.phones.length ? `Alerts go to ${plural(r.phones.length, 'device')}${mine ? ', this one included' : ''}.` : WEB ? 'No phone gets alerts yet.' : 'No phone gets alerts yet. Open TinyHub on your phone, sign in to this account, and turn them on here in My Account.'),
+      el('div', { class: 'foot' },
+        !WEB && (!r.on || r.status) && does(r.on ? 'Connect Nifty again' : 'Turn on', 'Waiting for Nifty…', () => send('watchOn'), 'Online sale checks are on.', 'primary'),
+        can && (mine ? does('Stop alerts here', 'One moment…', () => phoneAlerts(false), 'Alerts are off on this device.') : does('Send alerts here', 'One moment…', () => phoneAlerts(true, r.key), 'Alerts are on. A first one is on its way.', 'primary')),
+        r.on && does('Turn off', 'One moment…', () => watchCall('DELETE', '/watch', {}), 'Online sale checks are off.')),
+      WEB && !can && el('p', { class: 'muted' }, 'This browser can’t show alerts. Open TinyHub from its home screen icon, or in Chrome.'), WEB && !r.on && el('p', { class: 'muted' }, 'Turn the checks on in TinyHub on your PC, under My Account.')));
+  })().catch((err) => { out.lastChild.textContent = err.message; });
+  return out;
+}
 /** How you sign in to this account, once the server has said. */
 function signInPanel() {
   const out = el('section', { class: 'panel' }, el('h2', {}, 'Sign-in'), el('p', { class: 'muted' }, 'Checking…'));
-  const again = async (done) => { if (await act('logOut', {}, done)) { signing = true; keys = await secrets.get(); await refresh(); render(); } };
+  const again = async (done) => { if (WEB) await phoneAlerts(false).catch(() => {}); if (await act('logOut', {}, done)) { signing = true; keys = await secrets.get(); await refresh(); render(); } };
   const leave = button('Sign out', () => confirm('Sign out on this device? What is on it now stays here, but stops updating.') && again('Signed out.'));
   const change = (email) => button('Change password', () => modal('New password', el('p', { class: 'muted' }, 'Your other devices are signed out.'), el('form', { onsubmit: async (e) => { e.preventDefault(); if (await act('newPassword', { email, pass: e.target.elements.pass.value }, 'Password changed.')) closeModal(); } }, password('pass', 'New password', 'new-password', 'At least 8 characters.'), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save password')))));
   creditsLeft(keys).then((r) => out.lastChild.replaceWith(el('div', {}, r.email ? [el('p', {}, 'Email: ', el('b', {}, r.email)), !r.password && el('p', { class: 'muted' }, 'You sign in with Google, so you change that password at Google.')] : [el('p', { class: 'muted' }, 'Add a sign-in, so you can open this account on other devices.'), signForm()], el('div', { class: 'foot' }, r.password && change(r.password), leave))),
@@ -1260,7 +1288,7 @@ function viewAccount() {
         el('div', { class: 'row' }, me.name && !join && !editMe && button('Edit details', () => { editMe = true; render(); }), button(me.photo ? 'Change photo' : 'Add photo', () => pick.click()), me.photo && button('Remove photo', () => setMe({ photo: '' }, 'Photo removed.'), 'plain'),
           button(me.banner ? 'Change banner' : 'Add banner', () => pickBanner.click()), me.banner && button('Remove banner', () => setMe({ banner: '' }, 'Banner removed.'), 'plain'))),
       join ? signForm() : (!me.name || editMe) && detailsForm()),
-    onShared() ? signInPanel() : !join && noAccount(),
+    onShared() ? [signInPanel(), watchPanel()] : !join && noAccount(),
     tiles([['For sale', selling], ['Sold', sold.length], ['Total sales', whole(sold.reduce((n, x) => n + (x.price || 0), 0))]]),
     firstStore(),
     canPair() && el('section', { class: 'panel' }, el('h2', {}, PHONE ? 'Your other devices' : 'Your phone'), el('p', { class: 'muted' }, 'Keeps your items, sales and expenses the same on every device you connect. Signing in on the other device works too.'), el('div', { class: 'foot' }, pairButton('primary'))),

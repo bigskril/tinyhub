@@ -8,7 +8,7 @@ import { needPhotos } from './lib/nifty-sync.js';
 import { account, cleanPair } from './lib/cloud.js';
 import { AIS, canJoin, chosenAi, creditsLeft, noAi, SHARED_AI, viaAi, writeListing, assist } from './lib/ai.js';
 import { makeLock, opens } from './lib/lock.js';
-import { canSignIn, webAnswer } from './lib/gmail.js';
+import { canSignIn, webAnswer, label as mailLabel } from './lib/gmail.js';
 import { SENDERS } from './lib/sale-words.js';
 import { reportLine, mailWorks } from './lib/quiet.js';
 import { STORES } from './lib/store.js';
@@ -21,7 +21,7 @@ import { bulkPage, bulkPhotos } from './bulk.js';
 import { subsPage } from './subs.js';
 import { finderPage } from './finder.js';
 import { valuePage, pricer } from './value.js';
-import { STEPS, CARRIERS, toShip, onTheWay, trackUrl, untracked, orderPage, askQr, noQr } from './lib/shipping.js';
+import { STEPS, CARRIERS, toShip, onTheWay, trackUrl, untracked, orderPage, askQr, noLabel } from './lib/shipping.js';
 import { listPhotos, estimate, COUNTS } from './lib/finder.js';
 import { cleanUrl, keysFor, makeCode, newKey, readCode } from './lib/cloud.js';
 import { STATES, TELLS, byPlace } from './lib/places.js';
@@ -359,6 +359,7 @@ function trackForm(s) {
 function qrDialog(s, item) {
   modal('Shipping QR code', el('div', { class: 'qrbig' }, el('div', { class: 'row' }, el('div', { class: 'thumb' }, item?.d.photos[0] ? photo(item.d.photos[0]) : icon(ICONS.inventory)), el('b', {}, s.title)), el('img', { src: s.ship.qr, alt: 'QR code for this order’s shipping label' }), el('p', { class: 'muted' }, 'Show this at USPS. They scan it and print the label.')));
 }
+const showLabel = async (s) => { const url = URL.createObjectURL(await mailLabel(s.ship.mail)); await chrome.tabs.create({ url }); setTimeout(() => URL.revokeObjectURL(url), 60000); };
 function parcel(s, sent) {
   const item = cat.findItem(state, s.itemId), { st, by, no, carrier } = s.ship || {}, at = STEPS.findIndex(([k]) => k === st), url = trackUrl(s.ship), late = by && by - Date.now() < 86400000;
   const day = (t) => new Date(t).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
@@ -367,7 +368,7 @@ function parcel(s, sent) {
       !sent && by && el('span', { class: late ? 'error' : 'muted' }, `Ship by ${day(by)}`),
       (sent || no) && el('ol', { class: 'steps', 'aria-label': 'Where it is' }, STEPS.map(([k, l], n) => el('li', { class: n <= at ? 'on' : '', 'aria-current': n === at ? 'step' : null }, l))),
       no && el('span', { class: 'muted' }, ` ${no}`))),
-    el('div', { class: 'row' }, !sent && askQr(s) && link('Get QR code', askQr(s)), !sent && button('Already shipped', () => shipIt([s.id], { st: 'shipped' }, 'Marked as shipped.'), 'primary'), PHONE && !sent && button(no ? 'Change tracking' : 'Add tracking', () => trackForm(s)), url && el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Track'),
+    el('div', { class: 'row' }, !WEB && !sent && s.ship?.mail && slow('Print label', 'Getting it…', () => showLabel(s)), !sent && askQr(s) && link('Get QR code', askQr(s)), !sent && button('Already shipped', () => shipIt([s.id], { st: 'shipped' }, 'Marked as shipped.'), 'primary'), PHONE && !sent && button(no ? 'Change tracking' : 'Add tracking', () => trackForm(s)), url && el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Track'),
       dropdown(`ship-${s.id}`, 'More', [(!PHONE || sent) && [no ? 'Change tracking number' : 'Add tracking number', () => trackForm(s)], sent && st !== 'delivered' && ['Mark as delivered', () => shipIt([s.id], { st: 'delivered' }, 'Marked as delivered.')], sent && ['Not shipped yet', () => shipIt([s.id], { st: '' }, 'Back under To ship.')],
         ['Open the order', () => open(orderPage(s) || s.orderUrl || state.settings.markets[s.mp].soldUrl, '_blank', 'noopener')]].filter(Boolean))));
 }
@@ -377,8 +378,8 @@ function viewShip() {
     el('div', { class: 'row' }, el('h2', { class: 'grow' }, `To ship (${todo.length})`), todo.length > 1 && button('All already shipped', () => { if (confirm(`Mark all ${todo.length} as shipped?`)) shipIt(todo.map((x) => x.id), { st: 'shipped' }, `${plural(todo.length, 'order')} marked as shipped.`); }, 'plain')),
     todo.length ? el('div', { class: 'sales parcels' }, todo.map((s) => parcel(s))) : el('div', { class: 'panel empty' }, 'Nothing to ship. New sales appear here by themselves.'),
     way.length > 0 && [el('h2', {}, `Shipped (${way.length})`), el('div', { class: 'sales parcels' }, way.map((s) => parcel(s, true)))],
-    !WEB && state.mail.on && noQr(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(noQr(state).length, 'order')} without a QR code yet. New ones come in with the sale emails.`),
-      slow('Find QR codes', 'Reading emails…', async () => { const n = await send('findQr'); await refresh(); render(); toast(n ? `Found ${plural(n, 'QR code')}.` : 'No QR codes in your emails for these orders.'); })),
+    !WEB && state.mail.on && noLabel(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(noLabel(state).length, 'order')} without a label yet. eBay, Poshmark and Depop send them by email, and new ones come in by themselves.`),
+      slow('Find labels', 'Reading emails…', async () => { const n = await send('findLabels'); await refresh(); render(); toast(n ? `Found ${plural(n, 'label')}.` : 'No labels in your emails for these orders.'); })),
     !WEB && untracked(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(untracked(state).length, 'order')} without a tracking number. Look now reads the order pages in a minimized window.`),
       slow('Look now', 'Reading order pages…', async () => { const { found, left, why } = await send('findTracking'); await refresh(); render(); toast(`${found ? `Found ${plural(found, 'tracking number')}.` : 'No new tracking numbers.'}${why ? ` ${why}` : left ? ` ${plural(left, 'order')} ${left === 1 ? 'doesn’t' : 'don’t'} show one yet.` : ''}`, !!why && !found); })),
     el('p', { class: 'muted' }, 'Updated with every sales check, and from marketplace emails when Gmail is connected. If a site doesn’t say an order was shipped, choose Already shipped. Add the tracking number for a direct link to the carrier. Sales in person don’t show here.'),

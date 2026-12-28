@@ -576,15 +576,15 @@ async function tryPastMails() {
   } finally { clearInterval(awake); }
 }
 
-// Looks again at older emails for the QR codes of orders still to ship. Emails already read are otherwise skipped.
-async function findQr() {
+// Looks again at older emails for the labels and QR codes of orders still to ship. Emails already read are otherwise skipped.
+async function findLabels() {
   const awake = keepAwake();
   try {
-    const wants = ship.noQr(await load());
+    const wants = ship.noLabel(await load());
     if (!wants.length) return 0;
-    const ids = await gmail.list(Math.min(...wants.map((x) => x.foundAt)) - 86400000, 300, [...mail.SENDERS.depop, ...mail.SENDERS.poshmark], 0, 'subject:(sale OR sold OR ship OR label)');
+    const ids = await gmail.list(Math.min(...wants.map((x) => x.foundAt)) - 86400000, 300, [...mail.SENDERS.depop, ...mail.SENDERS.poshmark, ...mail.SENDERS.ebay], 0, 'subject:(sale OR sold OR ship OR label)');
     const mails = await readMails(ids, (await load()).items);
-    return await change((s) => { ship.applyMails(s, mails); return wants.length - ship.noQr(s).length; });
+    return await change((s) => { ship.applyMails(s, mails); return wants.length - ship.noLabel(s).length; });
   } finally { clearInterval(awake); }
 }
 
@@ -1382,7 +1382,7 @@ const TASKS = {
   signIn: (m) => signIn(m.mp),
   readStore: (m) => readStore(m.mp),
   addStore: async (m) => { const { photos, ...r } = await change((s) => store.addListings(s, m.mp, m.list)); storePhotos(photos).catch(() => {}); return r; },
-  findQr: () => findQr(),
+  findLabels: () => findLabels(),
   mailDisconnect: async () => { await gmail.disconnect(); await change((s) => Object.assign(s.mail, { on: false, status: '', detail: '', since: 0 })); },
   deleteItems: async (m) => {
     const { n, photos } = await change((s) => cat.deleteItems(s, m.ids));

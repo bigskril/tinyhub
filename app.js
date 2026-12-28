@@ -22,7 +22,7 @@ import { USES, monthOf, readLog, startLog } from './lib/usage.js';
 import { siteForms } from './sites.js';
 import { MODES, SCHEMES, LAYOUTS, applyLook, watchPc } from './lib/look.js';
 import { lineChart, columnChart, splitBar, bars } from './lib/chart.js';
-import { send, el, button, link, field, select, check, usd, ago, photo, download, icon, segments, toCheck } from './lib/ui.js';
+import { send, el, button, link, field, select, check, usd, ago, photo, download, icon, segments, toCheck, catchUp } from './lib/ui.js';
 
 const $ = (id) => document.getElementById(id);
 const ICONS = {
@@ -1329,6 +1329,7 @@ chrome.storage.onChanged.addListener((c) => { if (c.state || c.busy || c.niftyBu
   if (c.syncInfo) { synced = c.syncInfo.newValue || {}; showSync(); }
   if (c.aiLog) { aiLog = c.aiLog.newValue || null; $('dev')?.replaceChildren(...developer()); } });
 
+if (!PHONE) await catchUp().catch(() => {});
 watchPc();
 if (!PHONE) $('update').onclick = () => { if (confirm('Update TinyHub now? This page closes and opens again, so save what you are typing first.')) act('updateNow'); };
 await refresh();

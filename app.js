@@ -76,8 +76,8 @@ async function act(type, data, done) {
 }
 // Runs slow work with the button showing progress.
 const slow = (label, during, fn, cls) => button(label, async (e) => {
-  const b = e.currentTarget; b.disabled = true; b.textContent = during;
-  try { await fn(); } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = label; }
+  const b = e.currentTarget, was = [...b.childNodes]; b.disabled = true; b.textContent = during;
+  try { await fn(); } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.replaceChildren(...was); }
 }, cls);
 
 let guard = null; // asks before typed work in a pop-up is thrown away
@@ -1179,26 +1179,49 @@ async function signIn(m) {
   keys = await secrets.get(); signing = false; await refresh(); render(); sendProfile();
   toast(r.problem ? `You’re signed in, but sync didn’t start: ${r.problem}` : 'You’re signed in.', !!r.problem);
 }
-function signForm() {
+const GOOGLE = [['#4285F4', 'M22.560 12.250c0-.780-.070-1.530-.200-2.250H12v4.260h5.920c-.260 1.370-1.040 2.530-2.210 3.310v2.770h3.570c2.080-1.920 3.280-4.740 3.280-8.090z'], ['#34A853', 'M12 23c2.970 0 5.460-.980 7.280-2.660l-3.570-2.770c-.980.660-2.230 1.060-3.710 1.060-2.860 0-5.290-1.930-6.160-4.530H2.180v2.840C3.990 20.530 7.700 23 12 23z'], ['#FBBC05', 'M5.840 14.090c-.220-.660-.350-1.360-.350-2.090s.130-1.430.350-2.090V7.070H2.180C1.430 8.550 1 10.220 1 12s.430 3.450 1.180 4.930l2.850-2.220.810-.620z'], ['#EA4335', 'M12 5.380c1.620 0 3.060.560 4.210 1.640l3.150-3.150C17.450 2.090 14.970 1 12 1 7.700 1 3.990 3.470 2.180 7.070l3.660 2.840c.870-2.600 3.300-4.530 6.160-4.530z']];
+const googleMark = () => { const [svg, ...rest] = GOOGLE.map(([fill, d]) => { const s = icon(d); s.style.cssText = `fill:${fill};stroke:none`; return s; }); for (const s of rest) { s.firstChild.style.fill = s.style.fill; svg.append(s.firstChild); } return svg; };
+const FORM = { shop: 'M4 10v10h16V10M3 10l2-6h14l2 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0ZM10 20v-5h4v5', email: 'M3 5h18v14H3zM3 7l9 6 9-6', eye: 'M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z', closed: 'M4 4l16 16M9.900 5.200A10 10 0 0 1 12 5c6.500 0 10 7 10 7a17 17 0 0 1-3 3.800M6.500 6.800C3.600 8.600 2 12 2 12s3.500 7 10 7a10 10 0 0 0 4.500-1M9.900 9.900a3 3 0 0 0 4.200 4.200', arrow: 'M4 12h16M14 6l6 6-6 6' };
+const input = (pic, label, props) => el('label', { class: 'inp' }, icon(pic), el('input', { placeholder: ' ', required: true, ...props }), el('span', {}, label)); // the label sits in the box and moves up when you type
+const agreeTo = (words) => [words, ' ', link('Terms of Service', 'terms.html'), ' and ', link('Privacy Policy', 'privacy.html'), '.'];
+function forgot() {
+  modal('Forgot your password?', el('p', {}, 'Ask whoever shared TinyHub with you for a reset link. It lets you set a new password right away.'), el('p', { class: 'muted' }, 'If you signed up with Google, use Continue with Google instead.'), el('div', { class: 'foot' }, button('OK', closeModal, 'primary')));
+}
+function signForm(title = 'h2') {
   const { me } = state.settings, adding = onShared(), making = adding || !signing;
-  const google = el('div', { class: 'viagoogle', hidden: !hasGoogle }, slow('Continue with Google', 'Waiting for Google…', () => signIn({ how: 'google' })), el('p', { class: 'muted' }, 'or'));
+  const turn = (to) => { signing = to; render(); document.querySelector('.signform [aria-pressed=true]')?.focus(); };
+  const or = el('p', { class: 'or' }, 'or'), viaGoogle = [slow([googleMark(), 'Continue with Google'], 'Waiting for Google…', () => signIn({ how: 'google' })), el('p', { class: 'muted' }, agreeTo('By using Google you agree to the'))];
+  const google = el('div', { class: 'viagoogle', hidden: !hasGoogle }, making ? [viaGoogle, or] : [or, viaGoogle]);
   if (hasGoogle === null) account(SHARED_AI, 'GET', '/login').then((r) => { hasGoogle = !!r.google; google.hidden = !hasGoogle; }, () => {});
   const go = async (e) => {
-    e.preventDefault(); const x = e.target.elements, b = e.target.querySelector('button.primary'), label = b.textContent; b.disabled = true; b.textContent = 'One moment…';
-    try { await signIn({ how: making ? 'new' : 'in', email: x.email.value, pass: x.pass.value, name: adding ? me.name : x.who?.value, shop: x.shop?.value }); } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.textContent = label; }
+    e.preventDefault(); const x = e.target.elements, b = e.target.querySelector('button.primary'), was = [...b.childNodes]; b.disabled = true; b.textContent = 'One moment…';
+    try { await signIn({ how: making ? 'new' : 'in', email: x.email.value, pass: x.pass.value, name: adding ? me.name : x.who?.value, shop: x.shop?.value }); } catch (err) { toast(err.message, true); } finally { b.disabled = false; b.replaceChildren(...was); }
   };
-  return el('div', { class: 'signform' }, google, el('form', { onsubmit: go },
-    el('div', { class: 'grid' }, making && !adding && [field('Name', el('input', { name: 'who', value: me.name, maxLength: 60, required: true, autocomplete: 'name' })), field('Shop name (optional)', el('input', { name: 'shop', value: me.shop, maxLength: 60, autocomplete: 'off' }))],
-      field('Email', el('input', { name: 'email', type: 'email', maxLength: 200, required: true, autocomplete: 'username' })), password('pass', 'Password', making ? 'new-password' : 'current-password', making && 'At least 8 characters.')),
-    making && el('p', { class: 'muted' }, 'Whoever runs this TinyHub sees your name, email, shop name, pictures and credits used. Your items are locked on their server, though they could technically unlock them. ', link('Privacy policy', 'privacy.html')),
-    el('div', { class: 'foot' }, el('button', { class: 'primary' }, adding ? 'Add sign-in' : making ? 'Create account' : 'Sign in'))),
-    !adding && el('p', { class: 'swap' }, making ? 'Already have an account?' : 'New here?', ' ', button(making ? 'Sign in' : 'Create an account', () => { signing = making; render(); }, 'plain')),
-    !making && el('p', { class: 'muted' }, 'Forgot your password? Ask whoever shared TinyHub with you for a reset link.'),
+  const pass = input(ICONS.developer, 'Password', { name: 'pass', type: 'password', autocomplete: making ? 'new-password' : 'current-password', minLength: making ? 8 : null, maxLength: 200 }), box = pass.querySelector('input');
+  const eye = el('button', { type: 'button', class: 'eye', 'aria-label': 'Show password', 'aria-pressed': 'false', onclick: () => { const show = box.type === 'password'; box.type = show ? 'text' : 'password'; eye.setAttribute('aria-pressed', String(show)); eye.replaceChildren(icon(show ? FORM.eye : FORM.closed)); } }, icon(FORM.closed));
+  const form = el('form', { onsubmit: go },
+    making && !adding && [input(ICONS.account, 'Name', { name: 'who', value: me.name, maxLength: 60, autocomplete: 'name' }), input(FORM.shop, 'Shop name (optional)', { name: 'shop', value: me.shop, maxLength: 60, required: false, autocomplete: 'organization' })],
+    input(FORM.email, 'Email', { name: 'email', type: 'email', maxLength: 200, autocomplete: 'username' }), el('div', { class: 'passbox' }, pass, eye),
+    making ? [el('small', {}, 'At least 8 characters.'), el('label', { class: 'check agree' }, el('input', { type: 'checkbox', name: 'agree', required: true }), el('span', {}, agreeTo('I agree to the')))] : button('Forgot password?', forgot, 'plain forgot'),
+    el('button', { class: 'primary' }, adding ? 'Add sign-in' : making ? 'Create Account' : 'Sign In', icon(FORM.arrow)));
+  return el('div', { class: 'signform' },
+    !adding && [segments('Account', [['new', 'Create Account'], ['in', 'Sign In']], signing ? 'in' : 'new', (id) => turn(id === 'in')), el(title, {}, making ? 'Create Your Account' : 'Welcome Back'), el('p', { class: 'muted lede' }, making ? 'Get started with TinyHub in seconds.' : 'Sign in and your items appear by themselves.')],
+    making ? [google, form] : [form, google],
+    making && el('p', { class: 'muted' }, 'Whoever runs this TinyHub sees your profile and credits used, and could technically unlock your items.'),
+    !adding && el('p', { class: 'swap' }, making ? 'Already have an account?' : 'New here?', ' ', button(making ? 'Sign In' : 'Create Account', () => turn(making), 'plain')),
     !making && WEB && el('details', {}, el('summary', {}, 'Have a code from your other device?'), pairForm()));
 }
 // The only screen a new person sees. Anyone who already has items or sync is never stopped by it.
 const newHere = () => canJoin(keys) && !state.items.length && !keys.syncKey && !state.settings.me.name;
-const viewSignUp = () => el('section', { class: 'panel signup-card' }, el('h1', {}, signing ? 'Sign in' : 'Create your account'), el('p', { class: 'muted' }, 'Run your reselling business from one place.'), signForm());
+const FEATURES = [
+  ['M4 8h3l2-3h6l2 3h3v11H4zM12 16.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7Z', 'Identify & Value', 'Know what it is and what it’s worth'], [ICONS.finder, 'Inventory Finder', 'Discover brands and items in demand'],
+  ['M12 3c.800 5 3 7.200 9 9-6 1.800-8.200 4-9 9-.800-5-3-7.200-9-9 6-1.800 8.200-4 9-9Z', 'AI Listing Generator', 'Create listings from your photos'], ['M4 20v-6h4v6zM10 20V9h4v11zM16 20V4h4v16z', 'Business Tools', 'Track inventory, sales, expenses and more']];
+const viewSignUp = () => [
+  el('section', { class: 'promo' }, el('p', { class: 'tagline' }, 'The All-in-One Reseller Assistant'), el('p', { class: 'headline' }, 'Run Your Reselling Business ', el('em', {}, 'Smarter.')),
+    el('p', { class: 'pitch' }, 'Identify items, find profitable inventory, create listings and manage your business, all in one place.'),
+    el('ul', { class: 'features' }, FEATURES.map(([pic, title, text]) => el('li', {}, icon(pic), el('div', {}, el('b', {}, title), el('span', {}, text))))),
+    el('ul', { class: 'works', 'aria-label': 'Works with' }, MARKET_IDS.map((mp) => el('li', { class: mp }, name(mp))))),
+  el('section', { class: 'signup-card' }, signForm('h1'))];
 /** Opened from a reset link made in Developer > People. */
 async function resetForm(code) {
   try {
@@ -1535,7 +1558,7 @@ function renderNav() {
 }
 function render() {
   const first = newHere(); document.documentElement.classList.toggle('signup', first);
-  if (first) return void $('view').replaceChildren(viewSignUp());
+  if (first) return void $('view').replaceChildren(...viewSignUp());
   if (tab === 'sales' && !document.hidden) sawSales(); renderNav(); $('view').replaceChildren(...VIEWS[tab][1]().flat().filter(Boolean)); if (tab === 'home') subs.popup();
 }
 function go(id) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } tab = id; unfolded = UNDER[id] || (Object.values(UNDER).includes(id) ? id : ''); history.replaceState(null, '', `#${id}`); render(); scrollTo(0, 0); }

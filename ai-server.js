@@ -2,6 +2,7 @@
 // Cloudflare updates it from GitHub by itself (wrangler.toml).
 // Bindings: DB (a D1 database), and the secrets TOKEN (Developer > People > Copy server token), CLAUDE_KEY and OPENAI_KEY (one is enough). GOOGLE_ID and GOOGLE_SECRET add Sign in with Google.
 // EMAIL (wrangler.toml) and the secret OWNER_EMAIL let the Developer password ask for a code by email.
+// GITHUB_KEY lets Put to live move the test version to tinyhub.us.
 // For phone and PC sync: photos need a third binding, PHOTOS (an R2 bucket used for nothing else).
 // The timer in wrangler.toml runs online sale checks for people who turned them on. For those, a Nifty sign-in that can only read is kept here, locked with TOKEN.
 // Shop sign-ins that people connect for sale checks are kept the same way: locked with TOKEN, and deleted when turned off.
@@ -295,7 +296,8 @@ async function takePair(request, env) {
 // This server adds the secret to the exchange. Sign-ins pass through and are never kept, and no email is read here.
 const WEB_APP = 'https://tinyhub.us/'; // where the web version lives
 function googleBack(url) {
-  const id = /^[\w-]+\.([a-p]{32}|web)$/.exec(url.searchParams.get('state') || '')?.[1]; // only ever to a browser extension or the web version
+  const id = /^[\w-]+\.([a-p]{32}|web|test)$/.exec(url.searchParams.get('state') || '')?.[1]; // only ever to a browser extension or the web version
+  if (id === 'test') return Response.redirect(`https://${TEST_HOST}/t/phone.html#google&${url.searchParams}`, 302);
   if (id === 'web') return Response.redirect(`${WEB_APP}#google&${url.searchParams}`, 302);
   return id ? Response.redirect(`https://${id}.chromiumapp.org/gmail?${url.searchParams}`, 302) : no('This Google sign-in didn’t come from TinyHub.', 400);
 }
@@ -321,6 +323,34 @@ async function website(url, env) {
   const page = await env.ASSETS.fetch('https://tinyhub.us/phone.html');
   return new Response(page.body, { status: page.status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'strict-transport-security': 'max-age=31536000' } });
 }
+
+// ---------- The test version ----------
+
+const REPO = 'bigskril/tinyhub', TEST_HOST = 'test.tinyhub.us';
+const KINDS = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json', png: 'image/png', svg: 'image/svg+xml', jpg: 'image/jpeg' };
+/** test.tinyhub.us shows the branch named test, and only that one. It uses the live server, so changes to this file only count once they are live. */
+async function testSite(path, env) {
+  const [, file, kind] = /^\/t\/((?:[\w-]+\/)*[\w-]+\.(\w+))$/.exec(path) || [];
+  if (!Object.hasOwn(KINDS, kind || '')) return Response.redirect(`https://${TEST_HOST}/t/phone.html`, 302);
+  const res = await fetch(`https://raw.githubusercontent.com/${REPO}/test/${file}`, { headers: env.GITHUB_KEY ? { authorization: `Bearer ${env.GITHUB_KEY}` } : {}, cf: { cacheTtlByStatus: { '200-299': 60, '300-599': 0 } } });
+  return new Response(res.body, { status: res.status, headers: { 'content-type': res.ok ? KINDS[kind] : 'text/plain', 'cache-control': 'no-cache', 'x-robots-tag': 'noindex' } });
+}
+/** What the test version has that the live one doesn't, and putting exactly that live. Cloudflare then updates tinyhub.us by itself. */
+async function goLive(request, env) {
+  if (!env.GITHUB_KEY) return no('Put to live isn’t set up yet. In Cloudflare, add the secret GITHUB_KEY. The README has the steps.', 501);
+  const ask = (path, o) => fetch(`https://api.github.com/repos/${REPO}/${path}`, { ...o, headers: { authorization: `Bearer ${env.GITHUB_KEY}`, accept: 'application/vnd.github+json', 'user-agent': 'TinyHub' } });
+  const res = await ask('compare/main...test');
+  if (!res.ok) return no(res.status === 401 ? 'GitHub no longer accepts the key. Make a new one and save it in Cloudflare as GITHUB_KEY.' : `GitHub answered ${res.status}. Try again in a minute.`, 502);
+  const { commits } = await res.json(), sha = commits.at(-1)?.sha || '';
+  if (request.method === 'GET') return reply({ ok: true, sha, changes: commits.map((c) => c.commit.message.split('\n')[0]).reverse() });
+  if (request.method !== 'POST') return no('Not found.', 404);
+  const seen = (await request.json().catch(() => ({}))).sha;
+  if (!sha || seen !== sha) return no('The test version changed since you looked. Press Put to live again.', 409);
+  const done = await ask('git/refs/heads/main', { method: 'PATCH', body: JSON.stringify({ sha, force: false }) }); // never overwrites something only the live version has
+  if (done.ok) return reply({ ok: true });
+  return no([401, 403, 404].includes(done.status) ? 'The GitHub key may only read. It needs Contents: Read and write for the tinyhub repository.' : 'The live version has a change the test version doesn’t, so nothing was changed.', 502);
+}
+
 // ---------- Online sale checks: Nifty's newest sales every 2 minutes, and an alert on the person's phones ----------
 // Only for people who turn it on. The server has a Nifty sign-in of its own, because renewing one replaces it and would cut off the PC. It can only read.
 
@@ -556,10 +586,11 @@ async function watchRoutes(request, env, path, id) {
   return reply({ sent: await alertPhones(env, id, { title: 'Alerts are on', body: 'TinyHub will tell you here when something sells.' }) > 0 });
 }
 
-const LINKS = { '/download': 'https://github.com/bigskril/tinyhub/archive/refs/heads/main.zip', '/help': 'https://github.com/bigskril/tinyhub/issues' }; // so people see tinyhub.us
+const LINKS = { '/download': `https://github.com/${REPO}/archive/refs/heads/main.zip`, '/help': `https://github.com/${REPO}/issues` }; // so people see tinyhub.us
 async function answer(request, env) {
   const url = new URL(request.url), { pathname } = url, google = !!(env.GOOGLE_ID && env.GOOGLE_SECRET), day = new Date().toISOString().slice(0, 10), month = day.slice(0, 7), ai = Object.hasOwn(AIS, pathname) && AIS[pathname];
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  if (url.hostname === TEST_HOST) return testSite(pathname, env);
   if (pathname === '/' && /^(www\.)?tinyhub\.us$/.test(url.hostname)) return website(url, env);
   if (pathname === '/') return reply({ tinyhub: 'ai', working: true });
   if (Object.hasOwn(LINKS, pathname)) return Response.redirect(LINKS[pathname], 302);
@@ -567,6 +598,7 @@ async function answer(request, env) {
   if (!env.DB) return no('The AI server has no database yet. Add the DB binding in Cloudflare.', 501);
   await setUp(env.DB);
   if (/^\/(people(\/|$)|limits$|owner\/(code|check)$)/.test(pathname)) return owner(request, env, pathname, month, day);
+  if (pathname === '/live' && isOwner(request, env)) return goLive(request, env);
   if (pathname === '/reset' && request.method === 'POST') return useReset(request, env);
   if (pathname === '/pair/take' && request.method === 'POST') return takePair(request, env);
   if (pathname === '/pair' && request.method === 'POST' && isOwner(request, env)) return leavePair(request, env); // your own devices
@@ -575,7 +607,7 @@ async function answer(request, env) {
   if (signing && request.method !== 'POST') return no('Not found.', 404);
   const mine = { '/pair': 'POST', '/sync': 'POST', '/profile': 'PUT', '/key': 'POST', '/password': 'PUT' }[pathname] === request.method;
   if (signing && !request.headers.get('authorization')) return login(request, env, url, month, day, null);
-  if (!mine && !signing && !synced && !watching && !['/me', '/google', '/google/token'].includes(pathname) && (!ai || request.method !== 'POST')) return no('Not found.', 404);
+  if (!mine && !signing && !synced && !watching && !['/me', '/google', '/google/token', '/live'].includes(pathname) && (!ai || request.method !== 'POST')) return no('Not found.', 404);
 
   const code = await hash(request.headers.get('x-api-key') || (request.headers.get('authorization') || '').slice(7));
   // A code is one signed-in device's, or one you made by hand for an account.
@@ -583,6 +615,7 @@ async function answer(request, env) {
   if (!who) return no('This device is signed out, or its account was removed. Sign in again in My Account.', 401);
   if (who.stopped) return no(OFF, 401);
   const { id } = who;
+  if (pathname === '/live') return who.admin ? goLive(request, env) : no('Only the admin can put a version live.', 403);
   if (signing) return login(request, env, url, month, day, who);
   if (synced) return space(request, env, url, id);
   if (watching) return watchRoutes(request, env, pathname, id);

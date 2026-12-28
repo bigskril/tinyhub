@@ -1506,8 +1506,17 @@ function viewDeveloper() {
         await secrets.set({ devLock: null, claude: '', openai: '', aiAdmin: '', aiServer: '', ebayId: '', ebaySecret: '', ebayRuName: '' }); keys = await secrets.get(); invites = null; render();
       }, 'plain'))))];
   if (!invites && !asked && keys.aiAdmin && keys.aiServer) { asked = true; loadInvites().then(render, (err) => toast(err.message, true)); }
-  return [top, canMail() && el('section', { class: 'panel row' }, el('div', { class: 'grow' }, el('b', {}, 'Code by email'), el('p', { class: 'muted' }, 'Asks for a code sent to your email after the password, on this device.')),
+  return [top, canMail() && el('section', { class: 'panel row' }, el('div', { class: 'grow' }, el('b', {}, 'Test version'), el('p', { class: 'muted' }, 'New updates come to this PC and to ', link('test.tinyhub.us', 'https://test.tinyhub.us/'), ' first. Everyone else gets them when you put them live.')), slow('Put to live', 'Checking…', liveDialog, 'primary')),
+    canMail() && el('section', { class: 'panel row' }, el('div', { class: 'grow' }, el('b', {}, 'Code by email'), el('p', { class: 'muted' }, 'Asks for a code sent to your email after the password, on this device.')),
     keys.devLock.mail ? button('Turn off', () => setMail(false)) : slow('Turn on', 'Sending…', async () => { await mailCode(); render(); })), ...settingParts().filter((x) => DEV_PARTS.includes(x.id)).sort((a, b) => DEV_PARTS.indexOf(a.id) - DEV_PARTS.indexOf(b.id))];
+}
+// Shows what is new in the test version. Nothing goes live until you press the button in here.
+async function liveDialog() {
+  const call = (method, body) => (canMail() ? aiServer(method, '/live', body) : onShared() ? watchCall(method, '/live', body) : Promise.reject(new Error('Sign in with the admin account in My Account first.')));
+  const { changes, sha } = await call('GET');
+  if (!changes.length) return toast('Nothing new: the live version already has everything.');
+  modal('Put to live', el('p', {}, `${plural(changes.length, 'change')} will go to tinyhub.us, for everyone:`), el('ul', {}, changes.map((c) => el('li', {}, c))),
+    el('div', { class: 'foot' }, slow('Put to live', 'Publishing…', async () => { await call('POST', { sha }); closeModal(); toast('Done. tinyhub.us updates in a minute or two.'); }, 'primary'), button('Cancel', closeModal)));
 }
 async function aiServer(method, path, body) {
   const { token } = await keysFor('', keys.aiAdmin); let res;
@@ -1748,6 +1757,7 @@ const back = WEB && location.hash.startsWith('#google&') && new URLSearchParams(
 const RESET = /^#reset=([0-9a-f]{43})$/, resetting = RESET.exec(location.hash)?.[1];
 const pairing = /^#connect=/i.test(location.hash) && cleanPair(location.hash);
 go(Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'home');
+if (WEB && location.hostname === 'test.tinyhub.us') document.body.append(el('div', { class: 'testbar' }, 'Test version', slow('Put to live', 'Checking…', liveDialog, 'primary')));
 sendProfile();
 if (back) { toast('Signing in…'); try { await signIn({ how: 'google', google: webAnswer(back) }); } catch (err) { toast(err.message, true); } }
 // Opened from a Connect my phone link.

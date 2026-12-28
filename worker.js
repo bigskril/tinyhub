@@ -193,18 +193,30 @@ async function alone(fn) {
 
 // ---------- Tracking numbers ----------
 
-// Marketplaces show the number only on the order's own page. Opened out of sight, and only when you ask.
-const findTracking = () => alone(async () => {
+// Marketplaces show the number only on the order's own page. Opened out of sight: by itself for each new order, then every 3 hours until it has a number, or when you ask.
+const TRACK_AGAIN = 3 * 3600000;
+async function autoTracking(now = Date.now()) {
+  const s = await load();
+  if (PHONE || working || s.settings.paused) return;
+  const { tracked = {} } = await chrome.storage.local.get('tracked'), open = ship.untracked(s, now);
+  const due = open.filter((x) => now - (tracked[x.id] || 0) >= TRACK_AGAIN && now - x.foundAt > 10 * 60000 // by then Nifty knows the order number
+    && s.settings.markets[x.mp].on && !['signin', 'blocked'].includes(s.checks[x.mp]?.status) && (ship.orderPage(x) || (x.mp === 'depop' && s.nifty.on))).slice(0, 5);
+  if (!due.length) return;
+  // Noted first, so a page that fails can't be opened again every minute. Finished orders drop out.
+  await chrome.storage.local.set({ tracked: Object.fromEntries(open.map((x) => [x.id, due.includes(x) ? now : tracked[x.id]]).filter(([, at]) => at)) });
+  await findTracking(due.map((x) => x.id));
+}
+const findTracking = (only) => alone(async () => {
   const lost = (s) => ship.untracked(s).filter((x) => !ship.orderPage(x)), stop = new Map();
   let s = await load(), found = 0;
   if (s.nifty.on && lost(s).some((x) => x.mp === 'depop')) try { const orders = await nifty.latestOrders(); await change((now) => sync.linkOrders(now, orders)); s = await load(); } catch { /* The sold page can still tell. */ }
-  for (const mp of new Set(lost(s).map((x) => x.mp))) if (s.settings.markets[mp].on && s.checks[mp]?.status !== 'blocked') await checkMarket(mp);
-  for (const x of ship.untracked(await load()).filter(ship.orderPage).slice(0, 15)) {
+  if (!only) for (const mp of new Set(lost(s).map((x) => x.mp))) if (s.settings.markets[mp].on && s.checks[mp]?.status !== 'blocked') await checkMarket(mp);
+  for (const x of ship.untracked(await load()).filter((x) => ship.orderPage(x) && (!only || only.includes(x.id))).slice(0, 15)) {
     if (stop.has(x.mp)) continue;
     const url = ship.orderPage(x);
     try {
       const page = await withTab(url, (id) => inPage(id, extractPage, 12000)), [status, why] = core.classify(page, url);
-      if (['signin', 'blocked'].includes(status)) { stop.set(x.mp, `${MARKETS[x.mp].name}: ${why}`); continue; }
+      if (['signin', 'blocked'].includes(status)) { stop.set(x.mp, `${MARKETS[x.mp].name}: ${why}`); await change((now) => { now.checks[x.mp] = { ...now.checks[x.mp], at: Date.now(), status, detail: why }; }); continue; }
       const track = status === 'ok' && ship.trackingOn(page);
       if (track) found += await change((now) => ship.addTracking(now, x.id, track));
     } catch { /* The next order may still open. */ }
@@ -1010,7 +1022,7 @@ async function reopen() {
   if (update?.reopen) { await chrome.storage.local.set({ update: { ...update, reopen: false } }); await openApp(); }
 }
 chrome.runtime.onStartup.addListener(startUp);
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'between') return Promise.all([watch(), watchMail()]); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {}).then(selfUpdate).catch(() => {})); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'between') return Promise.all([watch(), watchMail()]); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {}).then(() => autoTracking()).catch(() => {}).then(selfUpdate).catch(() => {})); });
 
 async function openApp() {
   const [tab] = await chrome.tabs.query({ url: `${APP}*` });

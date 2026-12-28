@@ -360,19 +360,31 @@ function trackForm(s) {
 function qrDialog(s, item) {
   modal('Shipping QR code', el('div', { class: 'qrbig' }, el('div', { class: 'row' }, el('div', { class: 'thumb' }, item?.d.photos[0] ? photo(item.d.photos[0]) : icon(ICONS.inventory)), el('b', {}, s.title)), el('img', { src: s.ship.qr, alt: 'QR code for this order’s shipping label' }), el('p', { class: 'muted' }, 'Show this at USPS. They scan it and print the label.')));
 }
+const gmailOn = () => (WEB ? !!keys.gmailRefresh : state.mail.on);
+const googleNote = 'Google shows TinyHub’s name and asks you to allow reading your email. If it says the app isn’t verified, choose Advanced, then continue. The sign-in passes through the server of whoever runs this TinyHub. Your emails never do.';
+const webGmail = (page) => slow([googleMark(), 'Connect Gmail'], 'Waiting for Google…', () => send('mailConnect', { page }), 'primary');
+/** Runs fn, or first asks for Gmail when this device can't read it yet. */
+function withGmail(why, page, fn) {
+  if (gmailOn()) return fn();
+  if (!WEB) return openSetting('gmail');
+  modal('Connect Gmail on this device', el('p', {}, why), el('p', {}, 'Choose the Google account that gets your shops’ emails. TinyHub can only read them, never send or delete.'), el('p', { class: 'muted' }, googleNote), el('div', { class: 'foot' }, webGmail(page), button('Not now', closeModal)));
+}
 /** One PDF with every label, each with its SKU or your own text at the bottom. */
 function printLabels(orders) {
   const items = orders.map((s) => cat.findItem(state, s.itemId)), texts = orders.map((s, n) => el('input', { value: (items[n] || s).sku || '', maxLength: 60, placeholder: 'No text', autocomplete: 'off', 'aria-label': `Text on the label for ${s.title}` }));
-  const go = slow(orders.length > 1 ? `Open ${orders.length} labels` : 'Open label', 'Getting labels…', async () => {
+  const go = slow(WEB ? (orders.length > 1 ? `Get ${orders.length} labels` : 'Get label') : orders.length > 1 ? `Open ${orders.length} labels` : 'Open label', 'Getting labels…', async () => {
     const got = [], missed = [];
-    for (const [n, s] of orders.entries()) try { got.push({ s, pdf: await mailLabel(s.ship.mail), text: texts[n].value }); } catch (e) { missed.push([s, e.message]); }
+    for (const [n, s] of orders.entries()) try { got.push({ s, pdf: await mailLabel(s.ship.mail), text: texts[n].value }); } catch (e) { missed.push([s, e.message, e.url]); }
     const { pdf, bad } = await (await import('./lib/labels.js')).joinLabels(got);
     missed.push(...bad.map((n) => [got[n].s, 'That label could not be read. Choose More > Open the order and print it there.']));
-    if (pdf) { const url = URL.createObjectURL(pdf); await chrome.tabs.create({ url }); setTimeout(() => URL.revokeObjectURL(url), 60000); }
-    if (!missed.length) return closeModal();
-    left.replaceChildren(el('p', { class: 'error' }, pdf ? 'Not in the PDF:' : 'No label could be opened:'), el('ul', {}, missed.map(([s, why]) => el('li', {}, `${s.title}: ${why}`))));
+    if (pdf && !WEB) { const url = URL.createObjectURL(pdf); await chrome.tabs.create({ url }); setTimeout(() => URL.revokeObjectURL(url), 60000); }
+    if (!missed.length && !WEB) return closeModal();
+    const file = pdf && new File([pdf], 'labels.pdf', { type: 'application/pdf' }), files = { files: [file] };
+    left.replaceChildren(...[pdf && WEB && el('div', { class: 'row' }, el('b', { class: 'grow' }, got.length - bad.length > 1 ? `${got.length - bad.length} labels are ready.` : 'Your label is ready.'),
+      navigator.canShare?.(files) && button('Print or share', () => navigator.share(files).catch((e) => { if (e.name !== 'AbortError') toast('Sharing didn’t work. Save the PDF instead.', true); }), 'primary'), button('Save PDF', () => download('labels.pdf', pdf))),
+    missed.length > 0 && el('p', { class: 'error' }, pdf ? 'Not in the PDF:' : 'No label could be added:'), missed.length > 0 && el('ul', {}, missed.map(([s, why, url]) => el('li', {}, `${s.title}: ${why} `, url && link('Open the label', url))))].filter(Boolean));
   }, 'primary'), left = el('div', { role: 'status' });
-  modal(orders.length > 1 ? 'Print all labels' : 'Print label', el('p', { class: 'muted' }, 'Each label gets the SKU from your inventory at the bottom. Change it to anything you like, or empty it. The labels open in a new tab, ready to print.'),
+  modal(orders.length > 1 ? 'Print all labels' : 'Print label', el('p', { class: 'muted' }, `Each label gets the SKU from your inventory at the bottom. Change it to anything you like, or empty it. ${WEB ? 'Then print, share or save the PDF.' : 'The labels open in a new tab, ready to print.'}`),
     el('div', { class: 'typed labels' }, orders.map((s, n) => [el('span', {}, s.title, el('small', { class: 'muted' }, `${name(s.mp)} · ${!items[n] ? 'no matching item in your inventory' : `inventory item: ${items[n].title}${items[n].sku ? '' : ' (no SKU yet)'}`}`)), texts[n]])), left, el('div', { class: 'foot stay' }, go, button('Cancel', closeModal)));
 }
 function parcel(s, sent) {
@@ -383,18 +395,19 @@ function parcel(s, sent) {
       !sent && by && el('span', { class: late ? 'error' : 'muted' }, `Ship by ${day(by)}`),
       (sent || no) && el('ol', { class: 'steps', 'aria-label': 'Where it is' }, STEPS.map(([k, l], n) => el('li', { class: n <= at ? 'on' : '', 'aria-current': n === at ? 'step' : null }, l))),
       no && el('span', { class: 'muted' }, ` ${no}`))),
-    el('div', { class: 'row' }, !WEB && !sent && s.ship?.mail && button('Print label', () => printLabels([s])), !sent && askQr(s) && link('Get QR code', askQr(s)), !sent && button('Already shipped', () => shipIt([s.id], { st: 'shipped' }, 'Marked as shipped.'), 'primary'), PHONE && !sent && button(no ? 'Change tracking' : 'Add tracking', () => trackForm(s)), url && el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Track'),
+    el('div', { class: 'row' }, !sent && s.ship?.mail && button('Print label', () => askPrint([s])), !sent && askQr(s) && link('Get QR code', askQr(s)), !sent && button('Already shipped', () => shipIt([s.id], { st: 'shipped' }, 'Marked as shipped.'), 'primary'), PHONE && !sent && button(no ? 'Change tracking' : 'Add tracking', () => trackForm(s)), url && el('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, 'Track'),
       dropdown(`ship-${s.id}`, 'More', [(!PHONE || sent) && [no ? 'Change tracking number' : 'Add tracking number', () => trackForm(s)], sent && st !== 'delivered' && ['Mark as delivered', () => shipIt([s.id], { st: 'delivered' }, 'Marked as delivered.')], sent && ['Not shipped yet', () => shipIt([s.id], { st: '' }, 'Back under To ship.')],
         ['Open the order', () => open(orderPage(s) || s.orderUrl || state.settings.markets[s.mp].soldUrl, '_blank', 'noopener')]].filter(Boolean))));
 }
+const askPrint = (orders) => withGmail('Shipping labels come from your shops’ emails, so this device needs to read them.', 'ship', () => printLabels(orders));
 function viewShip() {
-  const todo = toShip(state), way = onTheWay(state), ready = WEB ? [] : todo.filter((x) => x.ship?.mail);
+  const todo = toShip(state), way = onTheWay(state), ready = todo.filter((x) => x.ship?.mail);
   return [
-    el('div', { class: 'row' }, el('h2', { class: 'grow' }, `To ship (${todo.length})`), ready.length > 1 && button(`Print all labels (${ready.length})`, () => printLabels(ready), 'primary'), todo.length > 1 && button('All already shipped', () => { if (confirm(`Mark all ${todo.length} as shipped?`)) shipIt(todo.map((x) => x.id), { st: 'shipped' }, `${plural(todo.length, 'order')} marked as shipped.`); }, 'plain')),
+    el('div', { class: 'row' }, el('h2', { class: 'grow' }, `To ship (${todo.length})`), ready.length > 1 && button(`Print all labels (${ready.length})`, () => askPrint(ready), 'primary'), todo.length > 1 && button('All already shipped', () => { if (confirm(`Mark all ${todo.length} as shipped?`)) shipIt(todo.map((x) => x.id), { st: 'shipped' }, `${plural(todo.length, 'order')} marked as shipped.`); }, 'plain')),
     todo.length ? el('div', { class: 'sales parcels' }, todo.map((s) => parcel(s))) : el('div', { class: 'panel empty' }, 'Nothing to ship. New sales appear here by themselves.'),
     way.length > 0 && [el('h2', {}, `Shipped (${way.length})`), el('div', { class: 'sales parcels' }, way.map((s) => parcel(s, true)))],
-    !WEB && state.mail.on && noLabel(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(noLabel(state).length, 'order')} without a label yet. eBay, Poshmark and Depop send them by email, and new ones come in by themselves.`),
-      slow('Find labels', 'Reading emails…', async () => { const n = await send('findLabels'); await refresh(); render(); toast(n ? `Found ${plural(n, 'label')}.` : 'No labels in your emails for these orders.'); })),
+    (WEB || state.mail.on) && noLabel(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(noLabel(state).length, 'order')} without a label yet. eBay, Poshmark and Depop send them by email, and new ones come in by themselves.`),
+      slow('Find labels', 'Reading emails…', () => withGmail('Shipping labels come from your shops’ emails, so this device needs to read them.', 'ship', async () => { const n = await send('findLabels'); await refresh(); render(); toast(n ? `Found ${plural(n, 'label')}.` : 'No labels in your emails for these orders.'); }))),
     !WEB && untracked(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(untracked(state).length, 'order')} without a tracking number. Look now reads the order pages in a minimized window.`),
       slow('Look now', 'Reading order pages…', async () => { const { found, left, why } = await send('findTracking'); await refresh(); render(); toast(`${found ? `Found ${plural(found, 'tracking number')}.` : 'No new tracking numbers.'}${why ? ` ${why}` : left ? ` ${plural(left, 'order')} ${left === 1 ? 'doesn’t' : 'don’t'} show one yet.` : ''}`, !!why && !found); })),
     el('p', { class: 'muted' }, 'Updated with every sales check, and from marketplace emails when Gmail is connected. If a site doesn’t say an order was shipped, choose Already shipped. Add the tracking number for a direct link to the carrier. Sales in person don’t show here.'),
@@ -903,10 +916,10 @@ function shippedMap() {
       el('div', { class: 'shipped' }, el('div', { class: 'usmap', role: 'group', 'aria-label': 'Sales by state' }, Object.entries(STATES).map(tile)),
         el('div', { class: 'spots' }, el('div', { class: 'row' }, el('h3', { class: 'grow' }, at ? at.name : 'All states'), at && button('All states', () => pick(at.st), 'plain')), at && el('p', { class: 'muted' }, sums(at)),
           bars((at ? at.cities : p.states).map((x) => [x.name, x[by], sums(x)]))))],
-    missing > 0 && el('div', { class: 'row', style: p.states.length ? 'margin-top:14px' : '' }, el('span', { class: 'muted grow' }, `${p.known ? `${p.known} of ${p.total} sales are on the map.` : 'No locations found yet.'} Cities and states come from ${TELLS.map(name).join(' and ')} sale emails. Other marketplaces leave them out.`),
-      !WEB && state.mail.on && slow('Find past locations', 'Reading emails…', async () => { const n = await send('findPlaces'); toast(n ? `Found where ${plural(n, 'sale')} went.` : 'No new locations found in your emails.'); await refresh(); render(); })),
-    el('div', { class: 'row', style: p.states.length || missing ? 'margin-top:14px' : '' }, el('span', { class: 'muted grow' }, !p.typed ? 'You can also type in what you shipped to each state.' : days === '0' ? `Includes ${plural(p.typed, 'item')} you typed in.` : `The ${plural(p.typed, 'item')} you typed in have no dates, so they only show under All time.`),
-      p.typed > 0 && days !== '0' && button('Show all time', () => { days = '0'; render(); }, 'plain'), button(p.typed ? 'Edit what I typed' : 'Type in states', shippedDialog)))];
+    missing > 0 && el('div', { class: 'row', style: p.states.length ? 'margin-top:14px' : '' }, el('span', { class: 'muted grow' }, `${p.known ? `${p.known} of ${p.total} sales are on the map.` : 'No locations found yet.'} Cities and states come from ${TELLS.map(name).join(' and ')} sale emails. Other marketplaces leave them out.`)),
+    el('div', { class: 'row', style: p.states.length || missing ? 'margin-top:14px' : '' }, el('span', { class: 'muted grow' }, !p.typed ? 'TinyHub can check your sale emails for you, or you can type in what you shipped to each state. You can do both.' : days === '0' ? `Includes ${plural(p.typed, 'item')} you typed in.` : `The ${plural(p.typed, 'item')} you typed in have no dates, so they only show under All time.`),
+      p.typed > 0 && days !== '0' && button('Show all time', () => { days = '0'; render(); }, 'plain'),
+      slow('Check automatically', 'Reading emails…', () => withGmail('The map gets cities and states from your shops’ sale emails, so this device needs to read them.', 'insights', async () => { const n = await send('findPlaces'); await refresh(); render(); toast(n ? `Found where ${plural(n, 'sale')} went.` : 'No new locations found in your emails.'); })), button(p.typed ? 'Edit what I typed' : 'Type in states', shippedDialog)))];
 }
 function shippedDialog() {
   const found = new Map(byPlace({ ...state, shipped: [] }, 0, Infinity).states.map((x) => [x.st, x.sales])), typed = new Map(state.shipped.map((x) => [x.id, x]));
@@ -1701,9 +1714,10 @@ function settingParts() {
         state.nifty.on && slow('Sync now', 'Syncing…', async () => { toast(syncText(await send('niftySync'))); await refresh(); render(); }, 'primary'),
         state.nifty.skip?.length > 0 && button(`Bring back ${plural(state.nifty.skip.length, 'deleted item')}`, async () => { if (await act('niftyBringBack', {}, 'They come back with the next sync.')) { await refresh(); render(); } }, 'plain'),
         state.nifty.on && button('Disconnect', async () => { if (await act('niftyDisconnect', {}, 'Nifty disconnected. Your items stay in TinyHub.')) { await refresh(); render(); } }))),
-    setting('gmail', 'Gmail sale emails', light(!state.mail.on ? 'off' : state.mail.status === 'ok' ? 'good' : 'bad', !state.mail.on ? 'Not connected' : state.mail.status === 'ok' ? 'Connected' : 'Needs you'), el('p', { class: !state.mail.on ? 'muted' : state.mail.status === 'ok' ? 'good' : 'error' }, !state.mail.on ? canSignIn(keys) ? 'Not connected. Sign in with the Google account that gets your sale emails.' : 'Not connected. The README has the one-time Google setup.' : state.mail.status === 'ok' ? 'Watching for new sale emails every 30 seconds.' : state.mail.detail),
+    WEB ? setting('gmail', 'Gmail', light(gmailOn() ? 'good' : 'off', gmailOn() ? 'Connected' : 'Not connected'), el('p', { class: 'muted' }, 'Lets this device get shipping labels and fill in your sales map from your shops’ emails, even with your PC off. It only reads email when you press a button.'), el('p', { class: 'muted' }, googleNote),
+      el('div', { class: 'foot' }, webGmail('settings'), gmailOn() && button('Disconnect', async () => { if (await act('mailDisconnect', {}, 'Gmail disconnected.')) { keys = await secrets.get(); await refresh(); render(); } }))) : setting('gmail', 'Gmail sale emails', light(!state.mail.on ? 'off' : state.mail.status === 'ok' ? 'good' : 'bad', !state.mail.on ? 'Not connected' : state.mail.status === 'ok' ? 'Connected' : 'Needs you'), el('p', { class: !state.mail.on ? 'muted' : state.mail.status === 'ok' ? 'good' : 'error' }, !state.mail.on ? canSignIn(keys) ? 'Not connected. Sign in with the Google account that gets your sale emails.' : 'Not connected. The README has the one-time Google setup.' : state.mail.status === 'ok' ? 'Watching for new sale emails every 30 seconds.' : state.mail.detail),
       el('p', { class: 'muted' }, 'Catches sales on any marketplace that emails you, without Nifty. TinyHub asks only for emails from eBay, Poshmark, Mercari, Depop, Vinted and Facebook, and opens the ones that look like a sale or news about a parcel. It can’t send or delete email, and email text stays on this PC.'),
-      canSignIn(keys) && el('p', { class: 'muted' }, 'Google shows TinyHub’s name and asks you to allow reading your email. If it says the app isn’t verified, choose Advanced, then continue. The sign-in passes through the server of whoever runs this TinyHub. Your emails never do.'),
+      canSignIn(keys) && el('p', { class: 'muted' }, googleNote),
       canSignIn(keys) && el('div', { class: 'foot' }, mailButtons),
       canSignIn(keys) ? el('details', { style: 'margin-top:16px' }, el('summary', {}, 'Use my own Google keys instead'), ownGoogle) : ownGoogle),
     el('h2', {}, 'Sync and AI'),
@@ -1735,7 +1749,7 @@ function settingParts() {
           keys.ebayRefresh && slow('Import my eBay listings', 'Importing…', async () => { const r = await send('ebayImport'); toast(`${r.added} added, ${r.updated} matched, ${r.known} already linked.`); }), keys.ebayRefresh && slow('Load my policies', 'Loading…', loadAcct), keys.ebayRefresh && button('Disconnect', async () => { await act('ebayDisconnect'); keys = await secrets.get(); render(); }))),
       acct && !acct.loc.length && el('div', { class: 'row' }, 'Add where you ship from: ', zip, slow('Add', 'Adding…', async () => { await send('ebayLocation', { zip: zip.value }); await loadAcct(); })), defaults),
     setting('costs', 'AI costs', null, el('div', { id: 'dev' }, developer())),
-  ].filter((x) => x && (!WEB || !['set-sites', 'set-checks', 'set-nifty', 'set-ebay', 'set-gmail'].includes(x.id))); // those connections live on the PC
+  ].filter((x) => x && (!WEB || !['set-sites', 'set-checks', 'set-nifty', 'set-ebay'].includes(x.id))); // those connections live on the PC
 }
 
 // ---------- Page ----------
@@ -1833,7 +1847,10 @@ const pairing = /^#connect=/i.test(location.hash) && cleanPair(location.hash);
 go(Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'home');
 if (TEST_SITE) document.body.append(el('div', { class: 'testbar' }, 'Test version', TESTER ? button('End test', endTest, 'primary') : slow('Put to live', 'Checking…', liveDialog, 'primary')));
 sendProfile();
-if (back) { toast('Signing in…'); try { await signIn({ how: 'google', google: webAnswer(back) }); } catch (err) { toast(err.message, true); } }
+if (back) { toast('Signing in…'); try {
+  const google = webAnswer(back);
+  if (google.gmail) { await send('mailConnect', { google }); keys = await secrets.get(); go(google.gmail); toast('Gmail connected. Press the button again.'); } else await signIn({ how: 'google', google });
+} catch (err) { toast(err.message, true); } }
 // Opened from a Connect my phone link.
 async function follow(code) { toast('Connecting…'); try { await connect(code); } catch (err) { toast(err.message, true); } }
 if (pairing) follow(pairing);

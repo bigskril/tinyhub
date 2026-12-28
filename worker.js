@@ -1370,8 +1370,8 @@ const TASKS = {
   watchOn: async () => { const { token } = await onServer(), t = await nifty.signIn(); await cloud.account(SHARED_AI, 'PUT', '/watch', token, { client: t.client, refresh: t.refresh_token }); },
   niftySync: async () => { await chrome.storage.session.remove('photoWait'); return syncNifty(); },
   niftyDisconnect: async () => { await nifty.disconnect(); await change((s) => Object.assign(s.nifty, { on: false, status: '', detail: '' })); },
-  mailConnect: async () => {
-    await gmail.connect();
+  mailConnect: async (m) => {
+    if (await gmail.connect(m) || globalThis.WEB) return; // the web version reads email when you ask. Watching for sales stays with the PC, so no sale is counted twice
     await chrome.storage.session.remove('mailWait');
     await change((s) => Object.assign(s.mail, { on: true, since: s.mail.since || Date.now(), status: 'ok', detail: '' }));
     watchMail().catch(() => {});

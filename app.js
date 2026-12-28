@@ -174,6 +174,7 @@ function viewHome() {
     todo.length ? el('div', { class: 'sales' }, todo.map(([text, label, to, part]) => el('div', { class: 'need' }, el('span', { class: 'grow' }, text), button(label, () => { if (to === 'social') social.show('waiting'); if (part) openSetting(part); else go(to); })))) : el('div', { class: 'panel' }, el('span', { class: 'state good' }, 'Nothing needs you right now.'))];
   return [
     el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, `${hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}${who && `, ${who}`}!`), el('p', { class: 'muted' }, `Here’s how ${me.shop || 'your business'} is doing.`)), !PHONE && range, checkSales()),
+    moving(),
     subs.due(),
     ...(PHONE ? [tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['To ship', toShip(state).length]]), ...needsYou, el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'How you’re doing'), range)] : []),
     canJoin(keys) && el('div', { class: 'panel' }, el('h3', {}, 'Create your account'), el('p', { class: 'muted' }, 'It turns on AI and keeps your phone and PC the same.'), el('div', { class: 'foot' }, button('Create account', () => go('account'), 'primary'))),
@@ -1087,7 +1088,10 @@ function viewAssistant() {
 // ---------- My account ----------
 
 // Each copy of TinyHub holds one person's data, so your account is this copy. There is no TinyHub server with everyone's accounts.
-const PHONE_APP = 'https://bigskril.github.io/tinyhub/phone.html';
+const PHONE_APP = 'https://tinyhub.us/', OLD_ADDRESS = WEB && location.hostname === 'bigskril.github.io';
+// Data stays with the address it was saved under, so a device that has some syncs, then opens the new address with a one-time code.
+const moving = () => OLD_ADDRESS && el('div', { class: 'panel row' }, el('div', { class: 'grow' }, el('b', {}, 'TinyHub has moved to tinyhub.us'), el('p', { class: 'muted' }, canPair() ? 'Your items come along. Afterwards, add the new page to your home screen and remove the old icon.' : 'Sign in with your account here first, so your items can come along.')),
+  canPair() && slow('Move this device', 'Moving…', async () => { const info = await send('syncNow'); if (info?.error || info?.ask) throw new Error(info.error || 'Sync has a question for you first. Open Settings > Phone and PC sync.'); location.assign(`${PHONE_APP}#connect=${await send('makePair')}`); }, 'primary'));
 const PC_STEPS = ['Open https://github.com/bigskril/tinyhub, choose Code, then Download ZIP.', 'Unzip it into a folder you will keep, like Documents.', 'Open your browser’s extensions page and turn on Developer mode.', 'Choose Load unpacked and pick the unzipped folder that has manifest.json in it.',
   SHARED_AI ? 'Open TinyHub and create your account. That turns on AI.' : 'Open TinyHub. If I gave you an AI code, paste it in Settings > AI.', 'In My Account, connect your first store.'];
 const SHARE = `TinyHub helps you run your reselling business. Your copy starts empty and is only yours.
@@ -1596,6 +1600,7 @@ await startLog(state.finds); aiLog = await readLog();
 keys = await secrets.get();
 await bulk.load();
 if (PHONE) await quick.load();
+if (OLD_ADDRESS && newHere()) { location.replace(PHONE_APP + location.hash); await new Promise(() => {}); } // nothing saved here yet
 const back = WEB && location.hash.startsWith('#google&') && new URLSearchParams(location.hash.slice(8)); // Google sends the web version back here
 const RESET = /^#reset=([0-9a-f]{43})$/, resetting = RESET.exec(location.hash)?.[1];
 const pairing = /^#connect=/i.test(location.hash) && cleanPair(location.hash);

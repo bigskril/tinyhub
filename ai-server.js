@@ -258,7 +258,7 @@ async function takePair(request, env) {
 // ---------- Sign in with Google ----------
 // Google sends people back here, because every copy of TinyHub has its own address and Google only accepts ones it knows.
 // This server adds the secret to the exchange. Sign-ins pass through and are never kept, and emails never come here.
-const WEB_APP = 'https://bigskril.github.io/tinyhub/phone.html'; // where the web version lives
+const WEB_APP = 'https://tinyhub.us/'; // where the web version lives
 function googleBack(url) {
   const id = /^[\w-]+\.([a-p]{32}|web)$/.exec(url.searchParams.get('state') || '')?.[1]; // only ever to a browser extension or the web version
   if (id === 'web') return Response.redirect(`${WEB_APP}#google&${url.searchParams}`, 302);

@@ -6,6 +6,7 @@
 // The timer in wrangler.toml runs online sale checks for people who turned them on. For those, a Nifty sign-in that can only read is kept here, locked with TOKEN.
 // Prompts pass straight through. Kept are each person's name, email, shop name, profile picture and banner, when they joined and how many prompts they sent. Passwords arrive already scrambled and are scrambled again.
 // Synced items and photos arrive encrypted. The key is kept here too, so that they appear when someone signs in on a new device: whoever runs this server could unlock them.
+import { SENDERS, kindOf } from './lib/sale-words.js';
 const isOwner = (request, env) => !!env.TOKEN && request.headers.get('authorization') === `Bearer ${env.TOKEN}`; // a missing token lets nobody in
 
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type, x-api-key, anthropic-version, anthropic-beta, anthropic-dangerous-direct-browser-access', 'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE', 'access-control-max-age': '86400' };
@@ -47,6 +48,7 @@ const setUp = (db) => (ready ||= db.batch([
   'CREATE TABLE IF NOT EXISTS sync_keys (account TEXT PRIMARY KEY, key TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS watches (account TEXT PRIMARY KEY, secret TEXT NOT NULL, seen TEXT, checked INTEGER NOT NULL, ok INTEGER NOT NULL, status TEXT NOT NULL)', // online sale checks
   'CREATE TABLE IF NOT EXISTS phones (id TEXT PRIMARY KEY, account TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL)', // where alerts go
+  'CREATE TABLE IF NOT EXISTS inboxes (id TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE, code TEXT NOT NULL, at INTEGER NOT NULL)', // the private address sale emails are forwarded to
   'CREATE TABLE IF NOT EXISTS kept (id TEXT PRIMARY KEY, value TEXT NOT NULL)', // this server's own key for alerts
   'CREATE TABLE IF NOT EXISTS tries (id TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL)',
   `INSERT OR IGNORE INTO limits (id, open, each, total) VALUES (1, ${LIMITS.open}, ${LIMITS.each}, ${LIMITS.total})`,
@@ -191,7 +193,7 @@ async function owner(request, env, path, month, day) {
     if (!prompts(body.most)) return no('Enter a whole number from 0 to 100,000.', 400);
     await env.DB.prepare('UPDATE accounts SET most = ?2, stopped = ?3 WHERE id = ?1').bind(id, body.most, body.stopped ? 1 : 0).run(); return reply({ ok: true });
   }
-  if (id && method === 'DELETE') { await wipe(env, id); await stopWatch(env, id); await env.DB.batch(['DELETE FROM phones WHERE account = ?1', 'DELETE FROM profiles WHERE id = ?1', 'DELETE FROM logins WHERE account = ?1', 'DELETE FROM sessions WHERE account = ?1', 'DELETE FROM sync_keys WHERE account = ?1'].map((q) => env.DB.prepare(q).bind(id))); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
+  if (id && method === 'DELETE') { await wipe(env, id); await stopWatch(env, id); await env.DB.batch(['DELETE FROM phones WHERE account = ?1', 'DELETE FROM inboxes WHERE account = ?1', 'DELETE FROM profiles WHERE id = ?1', 'DELETE FROM logins WHERE account = ?1', 'DELETE FROM sessions WHERE account = ?1', 'DELETE FROM sync_keys WHERE account = ?1'].map((q) => env.DB.prepare(q).bind(id))); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
   if (path !== '/people' || method !== 'GET') return no('Not found.', 404);
   const { results } = await env.DB.prepare("SELECT accounts.id, name, most, month, used, stopped, tail, day, shop, photo, banner, (SELECT MIN(email) FROM logins WHERE account = accounts.id) AS email, EXISTS (SELECT 1 FROM logins WHERE account = accounts.id AND id LIKE 'e:%') AS password FROM accounts LEFT JOIN profiles ON profiles.id = accounts.id ORDER BY day DESC, name").all();
   return reply({ people: results.map(({ month: m, ...p }) => ({ ...p, used: m === month ? p.used : 0 })), limits: await env.DB.prepare('SELECT open, each, total FROM limits').first(), claude: !!env.CLAUDE_KEY, openai: !!env.OPENAI_KEY, google: !!(env.GOOGLE_ID && env.GOOGLE_SECRET) });
@@ -280,7 +282,7 @@ async function takePair(request, env) {
 
 // ---------- Sign in with Google ----------
 // Google sends people back here, because every copy of TinyHub has its own address and Google only accepts ones it knows.
-// This server adds the secret to the exchange. Sign-ins pass through and are never kept, and emails never come here.
+// This server adds the secret to the exchange. Sign-ins pass through and are never kept, and no email is read here.
 const WEB_APP = 'https://tinyhub.us/'; // where the web version lives
 function googleBack(url) {
   const id = /^[\w-]+\.([a-p]{32}|web)$/.exec(url.searchParams.get('state') || '')?.[1]; // only ever to a browser extension or the web version
@@ -388,6 +390,36 @@ async function checkAll(env) {
   await Promise.all(results.map((w) => checkSales(env, w)));
 }
 
+// ---------- Sale emails, forwarded by the person's own Gmail filter ----------
+// The address is a secret, and that is the only proof: an email can send its owner an alert and nothing else. Nothing is booked, removed or kept from it.
+
+/** Subjects arrive coded when they hold more than plain letters (RFC 2047). */
+const plain = (t) => String(t || '').replace(/(\?=)\s+(?==\?)/g, '$1').replace(/=\?([^?*]+)[^?]*\?([bq])\?([^?]*)\?=/gi, (all, set, how, x) => {
+  try { return new TextDecoder(set).decode(Uint8Array.from(/b/i.test(how) ? atob(x) : x.replace(/_/g, ' ').replace(/=([\da-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))), (c) => c.charCodeAt(0))); } catch { return all; }
+}).replace(/\s+/g, ' ').trim();
+const SHOPS = { ebay: 'eBay', poshmark: 'Poshmark', mercari: 'Mercari', depop: 'Depop', vinted: 'Vinted', facebook: 'Facebook' };
+/** The alert for an email, or null when it isn't about a sale. Only the sender and subject are read. */
+function mailSale(from, coded) {
+  const host = from.match(/@([\w.-]+)>?\s*$/)?.[1].toLowerCase() || '', mp = Object.keys(SENDERS).find((k) => SENDERS[k].some((d) => host === d || host.endsWith(`.${d}`))), subject = plain(coded);
+  const title = subject.match(/^(.+?) just sold to /i)?.[1] || subject.match(/\bmade the sale for (.+)$/i)?.[1] || '';
+  return mp && kindOf({ subject, snippet: '' }, title ? [title] : []) === 'sale' ? { title: `Sold on ${SHOPS[mp]}`, body: (title || subject).slice(0, 160) } : null;
+}
+async function gotMail(message, env) {
+  await setUp(env.DB);
+  const id = message.to.split('@')[0].toLowerCase(), box = await env.DB.prepare('SELECT inboxes.id, account FROM inboxes JOIN accounts ON accounts.id = inboxes.account WHERE inboxes.id = ?1 AND stopped = 0').bind(id).first();
+  if (!box) return message.setReject('No such address.');
+  const from = message.headers.get('from') || '', subject = message.headers.get('subject') || '';
+  if (/\bforwarding-noreply@google\.com>?\s*$/i.test(from)) { // Gmail asks for this code before it forwards anything
+    const code = plain(subject).match(/#(\d{6,12})\b/)?.[1] || (await new Response(message.raw).text()).match(/confirmation code:?\s*(\d{6,12})\b/i)?.[1];
+    if (code) await env.DB.prepare('UPDATE inboxes SET code = ?2 WHERE id = ?1').bind(id, code).run();
+    return;
+  }
+  const sale = mailSale(from, subject);
+  if (!sale) return;
+  await env.DB.prepare("UPDATE inboxes SET code = '', at = ?2 WHERE id = ?1").bind(id, Date.now()).run();
+  await alertPhones(env, box.account, sale);
+}
+
 // ---------- Phone alerts (Web Push) ----------
 
 const P256 = { name: 'ECDSA', namedCurve: 'P-256' };
@@ -434,7 +466,7 @@ async function watchRoutes(request, env, path, id) {
   const { method } = request, body = method === 'GET' ? {} : await request.json().catch(() => null) || {}, text = (v, most) => typeof v === 'string' && v.length > 0 && v.length <= most;
   if (path === '/watch' && method === 'GET') {
     const w = await env.DB.prepare('SELECT status, ok FROM watches WHERE account = ?1').bind(id).first(), { results } = await env.DB.prepare('SELECT endpoint FROM phones WHERE account = ?1').bind(id).all();
-    return reply({ on: !!w, status: w?.status || '', ok: w?.ok || 0, phones: results.map((p) => p.endpoint), key: (await pushKey(env)).open });
+    return reply({ on: !!w, status: w?.status || '', ok: w?.ok || 0, phones: results.map((p) => p.endpoint), key: (await pushKey(env)).open, mail: await env.DB.prepare('SELECT id, code, at FROM inboxes WHERE account = ?1').bind(id).first() });
   }
   if (path === '/watch' && method === 'PUT') {
     if (!env.TOKEN || !text(body.client, 500) || !text(body.refresh, 4000)) return no('Nifty did not allow a lasting connection. Try again.', 400);
@@ -445,6 +477,12 @@ async function watchRoutes(request, env, path, id) {
     return reply({ ok: true });
   }
   if (path === '/watch' && method === 'DELETE') { await stopWatch(env, id); return reply({ ok: true }); }
+  if (path === '/watch/mail') {
+    if (!['POST', 'DELETE'].includes(method)) return no('Not found.', 404);
+    await env.DB.prepare('DELETE FROM inboxes WHERE account = ?1').bind(id).run();
+    if (method === 'POST') await env.DB.prepare("INSERT INTO inboxes (id, account, code, at) VALUES (?1, ?2, '', 0)").bind(`sales-${crypto.randomUUID().replace(/-/g, '')}`, id).run();
+    return reply({ ok: true });
+  }
   if (path === '/watch/phone' && method === 'DELETE') { await env.DB.prepare('DELETE FROM phones WHERE account = ?1 AND endpoint = ?2').bind(id, String(body.endpoint)).run(); return reply({ ok: true }); }
   if (path !== '/watch/phone' || method !== 'POST') return no('Not found.', 404);
   let site; try { site = new URL(body.endpoint); } catch { /* Refused below. */ }
@@ -466,7 +504,7 @@ async function answer(request, env) {
   if (pathname === '/reset' && request.method === 'POST') return useReset(request, env);
   if (pathname === '/pair/take' && request.method === 'POST') return takePair(request, env);
   if (pathname === '/pair' && request.method === 'POST' && isOwner(request, env)) return leavePair(request, env); // your own devices
-  const signing = ['/login', '/login/new', '/login/google'].includes(pathname), synced = /^\/(rows$|photos$|photo\/)/.test(pathname), watching = /^\/watch(\/phone)?$/.test(pathname);
+  const signing = ['/login', '/login/new', '/login/google'].includes(pathname), synced = /^\/(rows$|photos$|photo\/)/.test(pathname), watching = /^\/watch(\/(phone|mail))?$/.test(pathname);
   if (pathname === '/login' && request.method === 'GET') return reply({ google: google ? env.GOOGLE_ID : '' });
   if (signing && request.method !== 'POST') return no('Not found.', 404);
   const mine = { '/pair': 'POST', '/sync': 'POST', '/profile': 'PUT', '/key': 'POST', '/password': 'PUT' }[pathname] === request.method;
@@ -507,4 +545,5 @@ async function answer(request, env) {
 export default {
   fetch: (request, env) => answer(request, env).catch((e) => no(`The AI server had a problem: ${e.message || e}`, 500)),
   scheduled: (event, env) => checkAll(env),
+  email: (message, env) => gotMail(message, env),
 };

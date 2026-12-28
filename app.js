@@ -9,6 +9,7 @@ import { account, cleanPair } from './lib/cloud.js';
 import { AIS, canJoin, chosenAi, creditsLeft, noAi, SHARED_AI, viaAi, writeListing, assist } from './lib/ai.js';
 import { makeLock, opens } from './lib/lock.js';
 import { canSignIn, webAnswer } from './lib/gmail.js';
+import { SENDERS } from './lib/sale-words.js';
 import { STORES } from './lib/store.js';
 import { secrets } from './lib/ebay.js';
 import { GROUPS, SPENDING, LEFT_OUT, readStatement, joinStatements, statementTotals, reviewStatements, planBooks, mustAsk } from './lib/statements.js';
@@ -1242,6 +1243,19 @@ async function phoneAlerts(on, key) {
   const sub = old || await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }), { endpoint, keys: k } = sub.toJSON();
   if (!(await watchCall('POST', '/watch/phone', { endpoint, ...k })).sent) throw new Error('Alerts were saved, but the first one could not be sent. Turn them off and on again.');
 }
+const SALE_MAIL = `from:(${Object.values(SENDERS).flat().join(' OR ')}) subject:(sold OR sale)`;
+/** Alerts from the shops' own sale emails, which need neither Nifty nor the PC. */
+function mailPart(box, does) {
+  const change = (method) => () => watchCall(method, '/watch/mail', {}), address = box && `${box.id}@tinyhub.us`, copy = (text) => el('p', {}, el('code', { style: 'overflow-wrap:anywhere' }, text), ' ', button('Copy', () => copyText(text, 'Copied.')));
+  return [el('h3', {}, 'Sale emails'),
+    el('p', { class: !box?.at ? 'muted' : 'good' }, !box ? 'Off. Gmail can pass the shops’ sale emails to your TinyHub server, which then alerts your phone. This needs no Nifty and no PC.' : box.at ? `Working. Last sale email ${ago(box.at)}.` : 'Set up in Gmail, below. No sale email has arrived yet.'),
+    box && el('details', { open: !box.at }, el('summary', {}, 'Gmail steps'), el('ol', {},
+      el('li', {}, 'On a computer, open Gmail’s settings, then Forwarding and POP/IMAP. Choose Add a forwarding address and paste this one. Keep it private.', copy(address)),
+      el('li', {}, box.code ? el('span', {}, 'Gmail’s confirmation code is ', el('b', {}, box.code), '. Enter it there and press Verify.') : 'Gmail sends a confirmation code. Open this page again after a minute and it shows here.'),
+      el('li', {}, 'Leave “Disable forwarding” selected. Then create a filter with this under “Has the words”, tick “Forward it to”, and pick the address.', copy(SALE_MAIL)))),
+    el('p', { class: 'muted' }, 'With the Nifty checks on too, one sale can alert you twice.'),
+    el('div', { class: 'foot' }, box ? does('Remove address', 'One moment…', change('DELETE'), 'The address no longer works. Delete the filter in Gmail too.') : does('Get my address', 'One moment…', change('POST'), 'Address made. Follow the Gmail steps.'))];
+}
 /** Sale checks on the server, for when the PC is off, and which phones hear about them. */
 function watchPanel() {
   const out = el('section', { class: 'panel' }, el('h2', {}, 'Online sale checks'), el('p', { class: 'muted' }, 'Checking…'));
@@ -1257,7 +1271,7 @@ function watchPanel() {
         !WEB && (!r.on || r.status) && does(r.on ? 'Connect Nifty again' : 'Turn on', 'Waiting for Nifty…', () => send('watchOn'), 'Online sale checks are on.', 'primary'),
         can && (mine ? does('Stop alerts here', 'One moment…', () => phoneAlerts(false), 'Alerts are off on this device.') : does('Send alerts here', 'One moment…', () => phoneAlerts(true, r.key), 'Alerts are on. A first one is on its way.', 'primary')),
         r.on && does('Turn off', 'One moment…', () => watchCall('DELETE', '/watch', {}), 'Online sale checks are off.')),
-      WEB && !can && el('p', { class: 'muted' }, 'This browser can’t show alerts. Open TinyHub from its home screen icon, or in Chrome.'), WEB && !r.on && el('p', { class: 'muted' }, 'Turn the checks on in TinyHub on your PC, under My Account.')));
+      WEB && !can && el('p', { class: 'muted' }, 'This browser can’t show alerts. Open TinyHub from its home screen icon, or in Chrome.'), WEB && !r.on && el('p', { class: 'muted' }, 'Turn the checks on in TinyHub on your PC, under My Account.'), ...mailPart(r.mail, does)));
   })().catch((err) => { out.lastChild.textContent = err.message; });
   return out;
 }

@@ -554,9 +554,8 @@ async function delist(state, item, job) {
   });
   if (!r.ok) throw new NeedsYou(r.why);
   // Pressing the button isn't proof. Look at the listing again before calling it removed.
-  const gone = await withTab(listingUrl(mp, id), async (tab) =>
-    listingId(mp, (await chrome.tabs.get(tab)).url) !== id || inPage(tab, pageGone));
-  if (!gone) throw new NeedsYou('The listing may still be up. Please check it.');
+  const now = await withTab(listingUrl(mp, id), async (tab) => inPage(tab, pageGone, listingId(mp, (await chrome.tabs.get(tab)).url) !== id));
+  if (now !== 'gone') throw new NeedsYou(now === 'stuck' ? `${MARKETS[mp].name} asked for a sign-in or a human check, so TinyHub couldn’t see whether the listing is gone. Please check it.` : 'The listing may still be up. Please check it.');
 }
 
 async function doJob(job) {

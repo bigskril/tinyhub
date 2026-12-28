@@ -55,10 +55,12 @@ const setUp = (db) => (ready ||= db.batch([
   'CREATE TABLE IF NOT EXISTS tries (id TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL)',
   `INSERT OR IGNORE INTO limits (id, open, each, total) VALUES (1, ${LIMITS.open}, ${LIMITS.each}, ${LIMITS.total})`,
 ].map((q) => db.prepare(q))).catch((e) => { ready = null; throw e; }));
+// The one account you marked as admin: no credit limit, and it can't be stopped or removed. What it uses doesn't count toward everyone's limit.
+const ADMIN = "COALESCE((SELECT value FROM kept WHERE id = 'admin'), '')";
 // Each of these checks and saves in one step, so requests at the same moment can't slip past a limit.
 // One request to an AI is one credit.
 const COUNT = `UPDATE accounts SET used = CASE WHEN month = ?2 THEN used + 1 ELSE 1 END, month = ?2
-  WHERE id = ?1 AND stopped = 0 AND (CASE WHEN month = ?2 THEN used ELSE 0 END) < most AND (SELECT COALESCE(SUM(used), 0) FROM accounts WHERE month = ?2) < (SELECT total FROM limits) RETURNING name`;
+  WHERE id = ?1 AND stopped = 0 AND (id = ${ADMIN} OR ((CASE WHEN month = ?2 THEN used ELSE 0 END) < most AND (SELECT COALESCE(SUM(used), 0) FROM accounts WHERE month = ?2 AND id <> ${ADMIN}) < (SELECT total FROM limits))) RETURNING name`;
 const JOIN = `INSERT INTO accounts (id, name, most, month, used, tail, day, origin) SELECT ?1, ?2, limits.each, ?3, 0, ?4, ?5, ?6 FROM limits
   WHERE open = 1 AND (SELECT COUNT(*) FROM accounts WHERE origin = ?6) < ${JOINS.address} AND (SELECT COUNT(*) FROM accounts WHERE day = ?5 AND origin <> '') < ${JOINS.day} RETURNING id`;
 
@@ -191,13 +193,19 @@ async function owner(request, env, path, month, day) {
     return reply({ code });
   }
   if (method === 'POST' && id.endsWith('/reset')) return resetLink(env, id.slice(0, -6));
+  if (method === 'POST' && id.endsWith('/admin')) {
+    const to = id.slice(0, -6);
+    if (!await env.DB.prepare('UPDATE accounts SET stopped = 0 WHERE id = ?1 RETURNING id').bind(to).first()) return no('That account is no longer there.', 404);
+    await env.DB.prepare("INSERT OR REPLACE INTO kept (id, value) VALUES ('admin', ?1)").bind(to).run(); return reply({ ok: true });
+  }
+  if (id && ['PATCH', 'DELETE'].includes(method) && await env.DB.prepare(`SELECT id FROM accounts WHERE id = ?1 AND id = ${ADMIN}`).bind(id).first()) return no('This is the admin account. It has no limit and can’t be stopped or removed.', 409);
   if (id && method === 'PATCH') {
     if (!prompts(body.most)) return no('Enter a whole number from 0 to 100,000.', 400);
     await env.DB.prepare('UPDATE accounts SET most = ?2, stopped = ?3 WHERE id = ?1').bind(id, body.most, body.stopped ? 1 : 0).run(); return reply({ ok: true });
   }
   if (id && method === 'DELETE') { await wipe(env, id); await stopWatch(env, id); await env.DB.batch(['DELETE FROM phones WHERE account = ?1', 'DELETE FROM inboxes WHERE account = ?1', 'DELETE FROM shops WHERE account = ?1', 'DELETE FROM profiles WHERE id = ?1', 'DELETE FROM logins WHERE account = ?1', 'DELETE FROM sessions WHERE account = ?1', 'DELETE FROM sync_keys WHERE account = ?1'].map((q) => env.DB.prepare(q).bind(id))); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
   if (path !== '/people' || method !== 'GET') return no('Not found.', 404);
-  const { results } = await env.DB.prepare("SELECT accounts.id, name, most, month, used, stopped, tail, day, shop, photo, banner, (SELECT MIN(email) FROM logins WHERE account = accounts.id) AS email, EXISTS (SELECT 1 FROM logins WHERE account = accounts.id AND id LIKE 'e:%') AS password FROM accounts LEFT JOIN profiles ON profiles.id = accounts.id ORDER BY day DESC, name").all();
+  const { results } = await env.DB.prepare(`SELECT accounts.id, name, most, month, used, stopped, tail, day, shop, photo, banner, accounts.id = ${ADMIN} AS admin, (SELECT MIN(email) FROM logins WHERE account = accounts.id) AS email, EXISTS (SELECT 1 FROM logins WHERE account = accounts.id AND id LIKE 'e:%') AS password FROM accounts LEFT JOIN profiles ON profiles.id = accounts.id ORDER BY admin DESC, day DESC, name`).all();
   return reply({ people: results.map(({ month: m, ...p }) => ({ ...p, used: m === month ? p.used : 0 })), limits: await env.DB.prepare('SELECT open, each, total FROM limits').first(), claude: !!env.CLAUDE_KEY, openai: !!env.OPENAI_KEY, google: !!(env.GOOGLE_ID && env.GOOGLE_SECRET) });
 }
 
@@ -571,7 +579,7 @@ async function answer(request, env) {
 
   const code = await hash(request.headers.get('x-api-key') || (request.headers.get('authorization') || '').slice(7));
   // A code is one signed-in device's, or one you made by hand for an account.
-  const who = await env.DB.prepare('SELECT id, stopped, most, month, used FROM accounts WHERE id = ?1 OR id = (SELECT account FROM sessions WHERE id = ?1)').bind(code).first();
+  const who = await env.DB.prepare(`SELECT id, stopped, most, month, used, id = ${ADMIN} AS admin FROM accounts WHERE id = ?1 OR id = (SELECT account FROM sessions WHERE id = ?1)`).bind(code).first();
   if (!who) return no('This device is signed out, or its account was removed. Sign in again in My Account.', 401);
   if (who.stopped) return no(OFF, 401);
   const { id } = who;
@@ -584,9 +592,9 @@ async function answer(request, env) {
     return pathname === '/google' ? reply({ id: env.GOOGLE_ID }) : googleToken(request, env, url.origin);
   }
   if (!ai) { // how many credits are left: your own, or what everyone together has left if that is less
-    const { total, all } = await env.DB.prepare('SELECT total, (SELECT COALESCE(SUM(used), 0) FROM accounts WHERE month = ?1) AS "all" FROM limits').bind(month).first();
+    const { total, all } = await env.DB.prepare(`SELECT total, (SELECT COALESCE(SUM(used), 0) FROM accounts WHERE month = ?1 AND id <> ${ADMIN}) AS "all" FROM limits`).bind(month).first();
     const { results: ways } = await env.DB.prepare('SELECT id, email FROM logins WHERE account = ?1').bind(id).all();
-    return reply({ email: ways[0]?.email || '', password: ways.find((w) => w.id.startsWith('e:'))?.email || '', most: who.most, left: Math.max(0, Math.min(who.most - (who.month === month ? who.used : 0), total - all)) });
+    return reply({ email: ways[0]?.email || '', password: ways.find((w) => w.id.startsWith('e:'))?.email || '', admin: !!who.admin, used: who.month === month ? who.used : 0, most: who.most, left: Math.max(0, Math.min(who.most - (who.month === month ? who.used : 0), total - all)) });
   }
   if (!env[ai.key]) return no('This AI isn’t set up on the shared server. Pick the other one in Settings > AI.', 501);
   const body = await request.text();

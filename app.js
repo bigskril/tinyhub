@@ -1195,7 +1195,7 @@ async function cropPhoto(file, width, height) {
 let editMe = false;
 function credits() {
   const out = el('section', { class: 'panel' }, el('h2', {}, 'AI credits'), el('p', { class: 'muted' }, 'Checking…'));
-  creditsLeft(keys).then(({ left, most }) => out.lastChild.replaceWith(el('div', {}, el('p', { class: 'left' }, el('b', {}, String(left)), ` of ${most} left this month`), el('progress', { value: left, max: most || 1, 'aria-label': 'AI credits left' }), el('p', { class: 'muted' }, 'Most AI buttons use 1 credit. A big job, like a brand search or a long statement, can use a few. Your credits start again on the 1st.'))),
+  creditsLeft(keys).then(({ left, most, admin, used }) => out.lastChild.replaceWith(admin ? el('div', {}, el('p', { class: 'left' }, el('b', {}, 'No limit')), el('p', { class: 'muted' }, `You’re the admin. ${used} used this month.`)) : el('div', {}, el('p', { class: 'left' }, el('b', {}, String(left)), ` of ${most} left this month`), el('progress', { value: left, max: most || 1, 'aria-label': 'AI credits left' }), el('p', { class: 'muted' }, 'Most AI buttons use 1 credit. A big job, like a brand search or a long statement, can use a few. Your credits start again on the 1st.'))),
     (err) => { out.lastChild.textContent = err instanceof TypeError ? 'Your credits can’t be checked right now.' : err.message; });
   return out;
 }
@@ -1518,12 +1518,13 @@ async function aiServer(method, path, body) {
 }
 const loadInvites = async () => { invites = await aiServer('GET', '/people'); };
 function personRow(p) {
-  const change = async (method, body, done) => { try { await aiServer(method, `/people/${p.id}`, body); await loadInvites(); render(); toast(done); } catch (err) { toast(err.message, true); } };
+  const change = async (method, body, done, what = '') => { try { await aiServer(method, `/people/${p.id}${what}`, body); await loadInvites(); render(); toast(done); } catch (err) { toast(err.message, true); } };
   const most = el('input', { type: 'number', min: 0, max: 100000, value: p.most, 'aria-label': `Credits a month for ${p.name}` });
   return el('div', { class: 'row person' }, p.banner && el('img', { class: 'banner', src: p.banner, alt: `${p.name}’s banner` }), p.photo ? el('img', { class: 'avatar', src: p.photo, alt: `${p.name}’s photo` }) : el('span', { class: 'avatar', 'aria-hidden': 'true' }, p.name[0].toUpperCase()),
-    el('div', { class: 'grow' }, el('b', {}, p.name), ' ', p.stopped ? light('bad', 'Stopped') : null, el('br'), p.shop && [el('span', {}, p.shop), el('br')], p.email && [el('span', {}, p.email), el('br')], el('span', { class: 'muted' }, [p.day && `Joined ${new Date(`${p.day}T12:00`).toLocaleDateString()}`, p.tail && `code ends in ${p.tail}`, `${p.used} used this month`].filter(Boolean).join(' · '))),
-    el('label', { class: 'row' }, most, 'credits a month'), button('Save', () => change('PATCH', { most: Number(most.value), stopped: p.stopped }, `${p.name}’s limit saved.`)),
-    button(p.stopped ? 'Turn on' : 'Stop', () => change('PATCH', { most: p.most, stopped: !p.stopped }, p.stopped ? `${p.name} can use AI again.` : `${p.name}’s AI is off.`)),
+    el('div', { class: 'grow' }, el('b', {}, p.name), ' ', p.admin ? light('good', 'Admin') : p.stopped ? light('bad', 'Stopped') : null, el('br'), p.shop && [el('span', {}, p.shop), el('br')], p.email && [el('span', {}, p.email), el('br')], el('span', { class: 'muted' }, [p.day && `Joined ${new Date(`${p.day}T12:00`).toLocaleDateString()}`, p.tail && `code ends in ${p.tail}`, `${p.used} used this month`, p.admin && 'no limit'].filter(Boolean).join(' · '))),
+    !p.admin && el('label', { class: 'row' }, most, 'credits a month'), !p.admin && button('Save', () => change('PATCH', { most: Number(most.value), stopped: p.stopped }, `${p.name}’s limit saved.`)),
+    !p.admin && button(p.stopped ? 'Turn on' : 'Stop', () => change('PATCH', { most: p.most, stopped: !p.stopped }, p.stopped ? `${p.name} can use AI again.` : `${p.name}’s AI is off.`)),
+    !p.admin && button('Make admin', () => { if (confirm(`Make ${p.name}${p.email ? ` (${p.email})` : ''} the admin? That account gets AI with no credit limit, and can’t be stopped or removed. There is one admin, so this replaces any other.`)) change('POST', {}, `${p.name} is the admin.`, '/admin'); }, 'plain'),
     !!p.password && button('Reset password', async () => {
       try {
         const url = `${PHONE_APP}#reset=${(await aiServer('POST', `/people/${p.id}/reset`, {})).code}`;
@@ -1548,7 +1549,7 @@ function invitesBody() {
     invites && !invites.limits && el('p', { class: 'error' }, 'The server is out of date, so people can’t join by themselves yet. In Cloudflare, open the Worker’s Settings > Builds and check that it’s connected to GitHub, then press Refresh.'),
     invites?.limits && el('form', { onsubmit: devSay(async (x) => { await aiServer('PUT', '/limits', { open: x.open.checked, each: Number(x.each.value), total: Number(x.total.value) }); await loadInvites(); toast('Limits saved.'); }) },
       check('open', 'Let new people create an account by themselves', !!invites.limits.open),
-      el('div', { class: 'grid' }, field('Credits a month for each new person', el('input', { name: 'each', type: 'number', min: 0, max: 100000, value: invites.limits.each, required: true }), 'People already here keep their own limit.'), field('Credits a month for everyone together', el('input', { name: 'total', type: 'number', min: 0, max: 100000, value: invites.limits.total, required: true }), `${invites.people.reduce((n, p) => n + p.used, 0)} used so far this month.`)),
+      el('div', { class: 'grid' }, field('Credits a month for each new person', el('input', { name: 'each', type: 'number', min: 0, max: 100000, value: invites.limits.each, required: true }), 'People already here keep their own limit.'), field('Credits a month for everyone together', el('input', { name: 'total', type: 'number', min: 0, max: 100000, value: invites.limits.total, required: true }), `${invites.people.reduce((n, p) => n + (p.admin ? 0 : p.used), 0)} used so far this month, not counting the admin.`)),
       el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save limits'))),
     invites?.limits && el('h3', {}, 'Accounts'),
     invites?.limits && (invites.people.length ? el('div', { class: 'signins people' }, invites.people.map(personRow)) : el('p', { class: 'muted' }, 'Nobody has joined yet.')),

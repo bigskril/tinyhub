@@ -1,5 +1,5 @@
 /* Phone app only. phone.html loads this after style.css, so the PC never sees it. */
-:root.phone[data-scheme=purple]:not([data-mode=light], [data-mode=black]) {
+:root.phone[data-scheme=purple]:not([data-mode=light], [data-mode=black], [data-mode=glass]) {
   --bg: #08070d; --side: #12101b; --panel: #191525; --raised: #231d33; --hover: #2c2540; --line: #2d2440; --edge: #43345f; --dash: #5b4a7d; --faint: #8f88a3; --soft: #b8b3c7; --ink: #fff;
   --accent: #9333ea; --accent-deep: #8b2be2; --accent-dark: #6b21a8; --accent-light: #c084fc; --good: #22c55e;
 }

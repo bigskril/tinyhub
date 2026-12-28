@@ -214,7 +214,7 @@ button.thumb { padding: 0; border: 0; } .clip { display: flex; flex-wrap: wrap; 
 #tabs .nest > .fold { position: absolute; top: 3px; right: 4px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; } .fold svg { width: 15px; height: 15px; transition: transform .15s; } .fold[aria-expanded=true] svg { transform: rotate(90deg); } #tabs .parent[aria-current=page] + .fold { color: #fff; } #tabs .parent[aria-current=page] + .fold:hover { background: #ffffff26; }
 
 /* Appearance */
-.swatches { display: flex; flex-wrap: wrap; gap: 8px; } .swatch { display: inline-flex; align-items: center; gap: 9px; padding: 8px 14px 8px 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--side); cursor: pointer; } .swatch i { width: 18px; height: 18px; border-radius: 50%; } .swatch input { position: absolute; opacity: 0; width: 1px; height: 1px; } .swatch:has(:checked) { border-color: var(--accent); background: var(--tint); font-weight: 600; } .swatch:has(:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; } .swatch { display: inline-flex; align-items: center; gap: 9px; padding: 8px 14px 8px 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--side); cursor: pointer; } .swatch:not(:has(i)) { padding-left: 14px; } .swatch i { width: 18px; height: 18px; border-radius: 50%; } .swatch input { position: absolute; opacity: 0; width: 1px; height: 1px; } .swatch:has(:checked) { border-color: var(--accent); background: var(--tint); font-weight: 600; } .swatch:has(:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .setting .spans { max-width: 560px; }
 
 /* Inventory layouts */

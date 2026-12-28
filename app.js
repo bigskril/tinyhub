@@ -1286,7 +1286,7 @@ const lookText = () => `${MODES[state.settings.look.mode]}, ${SCHEMES[state.sett
 function appearance() {
   const { mode, scheme } = state.settings.look;
   const pick = (key) => async (e) => { await setLook({ [key]: e.target.value }); const s = $('look-now'); if (s) s.textContent = lookText(); };
-  return [el('fieldset', {}, el('legend', {}, 'Page colors'), el('div', { class: 'spans' }, Object.entries(MODES).map(([k, l]) => el('label', {}, el('input', { type: 'radio', name: 'mode', value: k, checked: k === mode, onchange: pick('mode') }), l)))),
+  return [el('fieldset', {}, el('legend', {}, 'Look'), el('div', { class: 'swatches' }, Object.entries(MODES).map(([k, l]) => el('label', { class: 'swatch' }, el('input', { type: 'radio', name: 'mode', value: k, checked: k === mode, onchange: pick('mode') }), l)))),
     el('fieldset', { style: 'margin:0' }, el('legend', {}, 'Color scheme'), el('div', { class: 'swatches' }, Object.entries(SCHEMES).map(([k, [l, c]]) => el('label', { class: 'swatch' }, el('input', { type: 'radio', name: 'scheme', value: k, checked: k === scheme, onchange: pick('scheme') }), el('i', { style: `background:${c}` }), l))))];
 }
 // ---------- Developer: what the AI costs ----------

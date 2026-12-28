@@ -1,0 +1,98 @@
+/* The full looks (Settings > Appearance). Loaded last, after style.css and phone.css. The scheme's accent colors each of them, and the sign-up page keeps its own look. */
+
+/* ---------- Pop: bright, thick outlines, hard shadows, and the menu across the top. ---------- */
+:root[data-mode=pop] {
+  color-scheme: light;
+  --bg: color-mix(in srgb, var(--accent) 24%, #fff); --side: #fff; --panel: #fff; --raised: #fff; --hover: #ffe45c;
+  --line: #17131f; --edge: #17131f; --dash: #17131f; --faint: #5d576b; --soft: #4a4457; --ink: #17131f; --gray: #6d6779; --rim: #17131f;
+  --accent-text: color-mix(in srgb, var(--accent-dark) 88%, #000); --tint: color-mix(in srgb, var(--accent) 18%, #fff); --fill: var(--accent-deep); --glow: 3px 3px 0 #17131f; --hard: 5px 5px 0 #17131f;
+  --good: #146c3e; --warn: #7a4d00; --bad: #ad1f14; --warn-line: #17131f; --warn-bg: #fff0b3;
+  --red: #ffe3e0; --red-line: #17131f; --red-chip: #ffc9c4; --red-edge: #17131f; --red-text: #8f1414; --unposted: #dcecff; --unposted-line: #17131f; --unposted-text: #1f4a78;
+}
+:where(:root[data-mode=pop]:not(.signup)) {
+  body, &.phone body { background: var(--bg); }
+  .panel, .stats div, .sales, .tablewrap, .goal, .card, .segments, &.phone .panel, &.phone .stats div, &.phone .sales, &.phone .goal, &.phone .card, &.phone .feat { border: 2px solid var(--ink); border-radius: 12px; box-shadow: var(--hard); }
+  .panel .panel, .segments { box-shadow: none; } .panel { margin-bottom: 18px; } .stats, .goals, .cards, &.phone .feats { gap: 18px; } .goals { margin-bottom: 18px; }
+  .stats div:nth-child(4n + 1) { background: #ffe45c; } .stats div:nth-child(4n + 2) { background: #94efc2; } .stats div:nth-child(4n + 3) { background: #ffb3d6; } .stats div:nth-child(4n) { background: #a9d5ff; }
+  .stats .muted, .stats span, .stats small, .stats .change { color: var(--ink); }
+  h1 { font-size: 38px; font-weight: 900; letter-spacing: -.045em; } h2 { font-size: 20px; font-weight: 800; letter-spacing: -.02em; } h3, b { font-weight: 800; } .stats b { font-size: 32px; font-weight: 900; } &.phone h1 { font-size: 29px; font-weight: 900; }
+  button, .btn, input, select, textarea, .menu summary, .chip, .swatch, .thumb { border: 2px solid var(--ink); }
+  button, .btn, input, select, textarea, .menu summary { border-radius: 9px; font-weight: 600; }
+  button:not(.plain, .tight, .title, .more, .thumb, .fold):hover:enabled { background: var(--hover); color: var(--ink); }
+  button.primary, .btn.primary, &.phone button.primary { background: var(--accent-deep); border-color: var(--ink); box-shadow: var(--glow); }
+  button.primary:active:enabled { translate: 3px 3px; box-shadow: none; }
+  button.plain, button.tight, button.title, button.more, &.phone .burger { border-color: transparent; } .more { border-top-color: var(--ink); }
+  .segments button { border-color: transparent; } .segments button[aria-pressed=true], &.phone .segments button[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: #fff; } #stages .segments button[aria-pressed=true] span, .segments button[aria-pressed=true] span { color: inherit; }
+  input.switch { border: 0; } input.switch:not(:checked) { background: #a7a2b2; }
+  .meter { height: 14px; border: 2px solid var(--ink); border-radius: 99px; } .chart .gridline { stroke: #17131f2e; } .chart .line { stroke-width: 4; }
+  th { font-weight: 800; color: var(--ink); } td { border-bottom: 1px solid #17131f33; }
+  .tip, .menulist { box-shadow: var(--glow); border-width: 2px; } .menulist button { border-color: transparent; }
+  dialog, &.phone dialog { border: 2px solid var(--ink); border-radius: 16px; background: #fff; } dialog { box-shadow: 9px 9px 0 #17131f; } dialog::backdrop { background: color-mix(in srgb, var(--accent-dark) 55%, transparent); }
+  &.phone nav, &.phone .find { background: var(--bg); } &.phone nav { border-bottom: 2px solid var(--ink); }
+  &.phone #tabs { border-top: 2px solid var(--ink); } #tabs button, &.phone #tabs button { border-color: transparent; } &.phone #tabs button.add { border: 2px solid var(--ink); box-shadow: var(--glow); }
+}
+@media (min-width: 761px) {
+  :where(:root[data-mode=pop]:not(.phone, .signup)) {
+    #shell { display: block; }
+    nav { z-index: 6; flex-direction: row; align-items: center; gap: 18px; height: auto; min-height: 72px; padding: 8px 24px; background: #fff; border: 0; border-bottom: 2px solid var(--ink); }
+    .logo { width: 92px; } #pulse { display: none; }
+    #tabs { flex-flow: row wrap; gap: 4px; overflow: visible; } #tabs button.last { margin-top: 0; } #tabs svg.icon:not(.fold svg) { display: none; }
+    #tabs button { gap: 7px; padding: 6px 10px; border-radius: 99px; color: var(--ink); font-weight: 700; } #tabs button:hover { background: var(--hover); }
+    #tabs button[aria-current=page] { background: var(--ink); color: #fff; }
+    #tabs .nest { display: flex; } #tabs .nest > .parent { width: auto; padding-right: 2px; } #tabs .nest > .parent[aria-current=page] { padding-right: 10px; } #tabs .nest > .fold { position: static; width: 26px; height: 34px; } #tabs .parent[aria-current=page] + .fold { color: var(--ink); } #tabs button.sub { padding-left: 10px; font-weight: 500; }
+    main { max-width: 1320px; padding: 40px 32px 90px; } .zone { top: 100px; }
+  }
+}
+
+/* ---------- Gallery: white, no boxes, large thin type, and a slim menu of icons. ---------- */
+:root[data-mode=gallery] {
+  color-scheme: light;
+  --bg: #fff; --side: #fff; --panel: #fff; --raised: #f3f3f5; --hover: #e8e8ec; --line: #e4e4e9; --edge: #c9c9d1; --dash: #a5a5b0; --faint: #6b6b76; --soft: #55555f; --ink: #111114; --gray: #7b7b86; --rim: #e4e4e9;
+  --accent-text: color-mix(in srgb, var(--accent-dark) 90%, #000); --fill: #111114; --glow: none;
+  --good: #146c3e; --warn: #7a4d00; --bad: #ad1f14; --warn-line: #ecdcb4; --warn-bg: #fffaf0; --red: #fff3f2; --red-line: #f3cfcf; --red-chip: #fde2e0; --red-edge: #e5a5a5; --red-text: #a11d1d; --unposted: #f1f6fc; --unposted-line: #cbdcf0; --unposted-text: #2b5a8c;
+}
+:where(:root[data-mode=gallery]:not(.signup)) {
+  body, &.phone body { background: var(--bg); }
+  .panel, .goal, .stats div, .sales, .tablewrap, &.phone .panel, &.phone .goal, &.phone .stats div, &.phone .sales, &.phone .tablewrap { background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+  .panel:not(.account), .goal, &.phone .panel:not(.account) { padding: 20px 0; } .setting, &.phone .setting { padding: 0; } .setting > summary { padding-inline: 0; border-radius: 0; } .setting > summary:hover { background: none; color: var(--accent-text); }
+  .stats, .goals { gap: 0 36px; } .charts { column-gap: 40px; } .stats div, &.phone .stats div { padding: 16px 0 20px; border-top-color: var(--ink); } .stats b { margin: 4px 0; font-size: 46px; font-weight: 300; letter-spacing: -.045em; line-height: 1.1; } &.phone .stats b { font-size: 34px; } &.phone .stats.three div { padding-inline: 0; } &.phone .stats.three b { font-size: 26px; } .goal b { font-size: 30px; font-weight: 300; }
+  h1 { font-size: 46px; font-weight: 300; letter-spacing: -.045em; line-height: 1.1; } &.phone h1 { font-size: 34px; font-weight: 300; } h2, &.phone h2 { margin-top: 44px; font-size: 22px; font-weight: 400; letter-spacing: -.02em; }
+  .account, &.phone .account { border: 1px solid var(--line); }
+  .meter { height: 3px; } .chart .line { stroke-width: 1.8; }
+  button, .btn, select, .menu summary { border-radius: 99px; } .title, .more, .thumb, .spans label { border-radius: 0; } button.primary, .btn.primary { background: var(--ink); border-color: var(--ink); } button.primary:hover:enabled { background: var(--accent-deep); border-color: var(--accent-deep); }
+  input:not([type=checkbox], [type=radio]), select, textarea { background: var(--raised); border-color: transparent; }
+  .segments { gap: 22px; padding: 0; background: none; border: 0; border-radius: 0; } .segments button, #stages .segments button { padding: 8px 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; } .segments button[aria-pressed=true], #stages .segments button[aria-pressed=true], &.phone .segments button[aria-pressed=true], &.phone #stages .segments button[aria-pressed=true] { background: none; border-bottom-color: var(--ink); color: var(--ink); } &.phone .segments button[aria-pressed=true] span { color: var(--accent-text); }
+  td { padding-block: 14px; } td .thumb { width: 68px; height: 68px; } .card, &.phone .card { border: 0; border-radius: 0; background: none; } .card .about { padding: 12px 0; } .card .thumb { background: var(--raised); }
+  .chip { background: none; padding: 0 9px 0 0; border: 0; color: var(--soft); }
+  dialog { border-radius: 4px; border-color: var(--line); } &.phone nav { border-bottom-color: transparent; } &.phone #tabs button.add { background: var(--ink); }
+}
+@media (min-width: 761px) {
+  :where(:root[data-mode=gallery]:not(.phone, .signup)) {
+    #shell { grid-template-columns: 92px minmax(0, 1fr); }
+    nav { padding: 16px 6px; gap: 12px; } .logo { width: 72px; margin: auto; } #pulse { display: none; }
+    #tabs { gap: 0; scrollbar-width: none; } #tabs button { flex-direction: column; gap: 4px; width: 100%; padding: 8px 2px; border-radius: 0; font-size: 11px; line-height: 1.2; text-align: center; white-space: normal; position: relative; } #tabs svg.icon { width: 21px; height: 21px; }
+    #tabs button:hover { background: none; color: var(--ink); } #tabs button[aria-current=page] { background: none; color: var(--accent-text); } #tabs button[aria-current=page] .count { background: var(--accent-deep); color: #fff; }
+    #tabs .count, #tabs .ping { position: absolute; top: 5px; right: 18px; }
+    #tabs .nest > .parent { padding-right: 2px; } #tabs button.sub { padding: 6px 0; font-size: 10.5px; letter-spacing: -.02em; } #tabs .nest > .fold { top: 6px; right: 0; width: 24px; height: 24px; } #tabs .fold svg { width: 12px; height: 12px; } #tabs .parent[aria-current=page] + .fold { color: var(--accent-text); } #tabs .parent[aria-current=page] + .fold:hover { background: none; }
+    main { max-width: 1280px; padding: 56px 64px 100px; } .top { margin-bottom: 40px; }
+  }
+}
+
+/* ---------- Neon: black, with glowing outlines and numbers, like the logo. ---------- */
+:root[data-mode=neon] {
+  --bg: #040308; --side: #040308; --panel: #08060f; --raised: #14101f; --hover: #201933; --line: color-mix(in srgb, var(--accent) 34%, #0a0812); --edge: color-mix(in srgb, var(--accent) 58%, #0a0812); --dash: var(--accent); --faint: #9a94ab; --soft: #b7b1c6; --ink: #fff; --rim: var(--edge);
+  --accent-text: color-mix(in srgb, var(--accent-light) 80%, #fff); --fill: transparent; --glow: 0 0 14px color-mix(in srgb, var(--accent) 55%, transparent), inset 0 0 12px color-mix(in srgb, var(--accent) 28%, transparent); --lit: 0 0 18px var(--accent), 0 0 2px var(--accent-light);
+}
+:where(:root[data-mode=neon]:not(.signup)) {
+  body, &.phone body { background: radial-gradient(color-mix(in srgb, var(--accent) 20%, transparent) 1px, transparent 1.5px) 0 0 / 26px 26px, var(--bg); }
+  .panel, .stats div, .sales, .tablewrap, .goal, .card, &.phone .panel, &.phone .stats div, &.phone .sales, &.phone .goal, &.phone .card { border: 1px solid var(--edge); border-radius: 6px 22px 6px 22px; }
+  .stats div { border-color: var(--accent); box-shadow: var(--glow); } .stats b { font-size: 34px; font-weight: 700; text-shadow: var(--lit); } &.phone .stats b { font-size: 26px; } &.phone .stats.three b { font-size: 21px; }
+  h1 { font-size: 30px; font-weight: 700; text-shadow: var(--lit); } h2, &.phone h2 { font-size: 13px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--accent-text); } .account h2, &.phone .account h2 { font-size: 21px; letter-spacing: -.02em; text-transform: none; color: var(--ink); }
+  button, .btn, select, input:not([type=checkbox], [type=radio]), textarea, .menu summary { border-radius: 4px 14px 4px 14px; } .title, .more { border-radius: 0; } button:not(.primary, .plain, .tight, .title, .more, .thumb) { background: transparent; border-color: var(--edge); } button:not(.primary, .title, .more):hover:enabled { background: var(--hover); border-color: var(--accent); }
+  button.primary, .btn.primary, &.phone button.primary { background: color-mix(in srgb, var(--accent) 22%, var(--bg)); border: 1px solid var(--accent-light); box-shadow: var(--glow); } button.primary:hover:enabled { background: var(--accent-deep); }
+  .segments { border-color: var(--edge); border-radius: 6px 18px 6px 18px; } .segments button { border-color: transparent; } .segments button[aria-pressed=true], &.phone .segments button[aria-pressed=true], &.phone #stages .segments button[aria-pressed=true] { background: var(--hover); border-color: var(--accent); box-shadow: var(--glow); }
+  input.switch:not(:checked) { background: #3b3747; }
+  .meter { height: 6px; overflow: visible; } .meter i { background: var(--accent-light); box-shadow: 0 0 12px var(--accent); } .goal.done .meter i { background: var(--good); box-shadow: 0 0 12px var(--good); } .chart .line { stroke: var(--accent-light); filter: drop-shadow(0 0 6px var(--accent)); }
+  dialog { border-color: var(--accent); border-radius: 8px 28px 8px 28px; } &.phone dialog { border-radius: 24px 24px 0 0; } &.phone #tabs button.add { background: var(--accent-deep); }
+  &:not(.phone) nav { border-right-color: var(--edge); } &:not(.phone) #tabs button { border: 1px solid transparent; } &:not(.phone) #tabs button[aria-current=page] { background: var(--hover); border-color: var(--accent); box-shadow: var(--glow); }
+}

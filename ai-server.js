@@ -1,7 +1,9 @@
 // TinyHub AI server: a Cloudflare Worker that lets people who join or are invited use AI on your account, without ever seeing your keys.
 // Don't copy this file by hand. TinyHub > Settings > Developer copies it with your own token filled in.
 // Bindings: DB (a D1 database), and the secrets CLAUDE_KEY and OPENAI_KEY (one is enough). GOOGLE_ID and GOOGLE_SECRET add Sign in with Google.
-// Prompts pass straight through. Only each person's name, their code's fingerprint and last 4 characters, when they joined and how many prompts they sent are kept.
+// For phone and PC sync: photos need a third binding, PHOTOS (an R2 bucket used for nothing else).
+// Prompts pass straight through. Kept are each person's name, shop name, profile picture and banner, their code's fingerprint and last 4 characters, when they joined and how many prompts they sent.
+// Synced items and photos arrive encrypted by that person's devices. The key never comes here, so they can't be read here.
 const TOKEN = '__TOKEN__';
 
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type, x-api-key, anthropic-version, anthropic-beta, anthropic-dangerous-direct-browser-access', 'access-control-allow-methods': 'GET, POST, PUT, PATCH, DELETE', 'access-control-max-age': '86400' };
@@ -31,6 +33,11 @@ const setUp = (db) => (ready ||= db.batch([
   'INSERT OR IGNORE INTO accounts (id, name, most, month, used) SELECT id, name, most, month, used FROM people',
   'DELETE FROM people', // moved, so someone you remove doesn't come back
   'CREATE TABLE IF NOT EXISTS limits (id INTEGER PRIMARY KEY, open INTEGER NOT NULL, each INTEGER NOT NULL, total INTEGER NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, shop TEXT NOT NULL, photo TEXT NOT NULL, banner TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE, bytes INTEGER NOT NULL DEFAULT 0)', // one per account: where its devices sync, and how big its photos are
+  'CREATE TABLE IF NOT EXISTS shared (space TEXT NOT NULL, id TEXT NOT NULL, rev INTEGER NOT NULL, base INTEGER NOT NULL, data TEXT, PRIMARY KEY (space, id))',
+  'CREATE INDEX IF NOT EXISTS shared_rev ON shared (space, rev)',
+  'CREATE TABLE IF NOT EXISTS pairs (id TEXT PRIMARY KEY, data TEXT NOT NULL, until INTEGER NOT NULL)',
   `INSERT OR IGNORE INTO limits (id, open, each, total) VALUES (1, ${LIMITS.open}, ${LIMITS.each}, ${LIMITS.total})`,
 ].map((q) => db.prepare(q))).catch((e) => { ready = null; throw e; }));
 // Each of these checks and saves in one step, so requests at the same moment can't slip past a limit.
@@ -71,10 +78,92 @@ async function owner(request, env, path, month, day) {
     if (!prompts(body.most)) return no('Enter a whole number from 0 to 100,000.', 400);
     await env.DB.prepare('UPDATE accounts SET most = ?2, stopped = ?3 WHERE id = ?1').bind(id, body.most, body.stopped ? 1 : 0).run(); return reply({ ok: true });
   }
-  if (id && method === 'DELETE') { await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
+  if (id && method === 'DELETE') { await wipe(env, id); await env.DB.prepare('DELETE FROM profiles WHERE id = ?1').bind(id).run(); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
   if (path !== '/people' || method !== 'GET') return no('Not found.', 404);
-  const { results } = await env.DB.prepare('SELECT id, name, most, month, used, stopped, tail, day FROM accounts ORDER BY day DESC, name').all();
+  const { results } = await env.DB.prepare('SELECT accounts.id, name, most, month, used, stopped, tail, day, shop, photo, banner FROM accounts LEFT JOIN profiles ON profiles.id = accounts.id ORDER BY day DESC, name').all();
   return reply({ people: results.map(({ month: m, ...p }) => ({ ...p, used: m === month ? p.used : 0 })), limits: await env.DB.prepare('SELECT open, each, total FROM limits').first(), claude: !!env.CLAUDE_KEY, openai: !!env.OPENAI_KEY, google: !!(env.GOOGLE_ID && env.GOOGLE_SECRET) });
+}
+
+// ---------- Profiles ----------
+
+const PICTURE = /^(data:image\/jpeg;base64,[\w+\/=]+)?$/;
+// shortcut: the People list sends every picture at once, about 5 MB for 100 people. Load them one by one if it gets slow.
+async function profile(request, env, id) {
+  const { name, shop, photo = '', banner = '' } = await request.json().catch(() => ({}));
+  if (!cleanName(name)) return no('Enter your name first.', 400);
+  if (![photo, banner].every((x) => typeof x === 'string' && x.length <= 60000 && PICTURE.test(x))) return no('That picture can’t be used.', 400);
+  await env.DB.prepare('UPDATE accounts SET name = ?2 WHERE id = ?1').bind(id, cleanName(name)).run();
+  await env.DB.prepare('INSERT INTO profiles (id, shop, photo, banner) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (id) DO UPDATE SET shop = excluded.shop, photo = excluded.photo, banner = excluded.banner').bind(id, cleanName(shop), photo, banner).run();
+  return reply({ ok: true });
+}
+
+// ---------- Phone and PC sync, one space per account ----------
+// The same requests as sync-server.js, kept apart per person.
+
+const MOST_ROWS = 30e6, MOST_PHOTOS = 1e9; // bytes for each person. Cloudflare's free plan has room for about 10 people who use all of it
+const SAVE = `INSERT INTO shared (space, id, rev, base, data)
+  SELECT ?2, value ->> 'id', (SELECT COALESCE(MAX(rev), 0) FROM shared WHERE space = ?2) + key + 1, value ->> 'base', value ->> 'data' FROM json_each(?1) WHERE true
+  ON CONFLICT (space, id) DO UPDATE SET rev = excluded.rev, base = excluded.base, data = excluded.data WHERE shared.rev = excluded.base
+  RETURNING id, rev`;
+
+async function wipe(env, account) {
+  const old = await env.DB.prepare('SELECT id FROM spaces WHERE account = ?1').bind(account).first();
+  if (!old) return;
+  await env.DB.prepare('DELETE FROM shared WHERE space = ?1').bind(old.id).run();
+  for (let more = !!env.PHOTOS; more;) { const page = await env.PHOTOS.list({ prefix: `${old.id}/` }); if (page.objects.length) await env.PHOTOS.delete(page.objects.map((o) => o.key)); more = page.truncated; }
+  await env.DB.prepare('DELETE FROM spaces WHERE id = ?1').bind(old.id).run();
+}
+/** Gives an account its space. The token comes from a key only its devices have. A new key starts an empty one. */
+async function openSpace(request, env, account) {
+  const { token } = await request.json().catch(() => ({}));
+  if (!/^[0-9a-f]{64}$/.test(token)) return no('Sync could not start. Try again.', 400);
+  const id = await hash(token), old = await env.DB.prepare('SELECT id FROM spaces WHERE account = ?1').bind(account).first();
+  if (old?.id !== id) { await wipe(env, account); await env.DB.prepare('INSERT INTO spaces (id, account) VALUES (?1, ?2)').bind(id, account).run(); }
+  return reply({ ok: true });
+}
+async function space(request, env, { pathname, searchParams }) {
+  const { method } = request, me = await hash((request.headers.get('authorization') || '').slice(7));
+  const who = await env.DB.prepare('SELECT accounts.stopped FROM spaces JOIN accounts ON accounts.id = spaces.account WHERE spaces.id = ?1').bind(me).first();
+  if (!who || who.stopped) return reply({ error: who ? 'stopped' : 'token' }, 401);
+  if (pathname === '/rows') {
+    if (method === 'POST') {
+      const text = await request.text(), { size } = await env.DB.prepare('SELECT COALESCE(SUM(LENGTH(data)), 0) AS size FROM shared WHERE space = ?1').bind(me).first();
+      if (size + text.length > MOST_ROWS) return reply({ error: 'full' }, 413);
+      return reply({ saved: (await env.DB.prepare(SAVE).bind(text, me).all()).results });
+    }
+    const rows = (await env.DB.prepare('SELECT id, rev, data FROM shared WHERE space = ?1 AND rev > ?2 ORDER BY rev LIMIT 200').bind(me, Number(searchParams.get('since')) || 0).all()).results;
+    const { top } = await env.DB.prepare('SELECT COALESCE(MAX(rev), 0) AS top FROM shared WHERE space = ?1').bind(me).first();
+    return reply({ rows, top, more: rows.length === 200 });
+  }
+  if (!env.PHOTOS) return reply({ error: 'no photo storage' }, 501);
+  if (pathname === '/photos') {
+    const page = await env.PHOTOS.list({ prefix: `${me}/`, cursor: searchParams.get('cursor') || undefined });
+    return reply({ ids: page.objects.map((o) => o.key.slice(me.length + 1)), cursor: page.truncated ? page.cursor : null });
+  }
+  const id = decodeURIComponent(pathname.slice(7)), key = `${me}/${id}`;
+  if (!id || id.length > 200) return reply({ error: 'not found' }, 404);
+  if (method === 'GET') { const photo = await env.PHOTOS.get(key); return photo ? new Response(photo.body, { headers: CORS }) : reply({ error: 'not found' }, 404); }
+  if (method !== 'PUT' && method !== 'DELETE') return reply({ error: 'not found' }, 404);
+  if (Number(request.headers.get('content-length')) > 15e6) return reply({ error: 'too big' }, 413);
+  const data = method === 'PUT' ? await request.arrayBuffer() : null, change = (data?.byteLength || 0) - ((await env.PHOTOS.head(key))?.size || 0);
+  if (!await env.DB.prepare('UPDATE spaces SET bytes = MAX(0, bytes + ?2) WHERE id = ?1 AND (?2 <= 0 OR bytes + ?2 <= ?3) RETURNING id').bind(me, change, MOST_PHOTOS).first()) return reply({ error: 'full' }, 413);
+  if (data) await env.PHOTOS.put(key, data); else await env.PHOTOS.delete(key);
+  return reply({ ok: true });
+}
+
+// ---------- Connecting another device ----------
+// One device leaves its connection here, locked with a short code it shows you. It can be picked up once, within 10 minutes.
+async function leavePair(request, env) {
+  const { id, data } = await request.json().catch(() => ({}));
+  if (!/^[0-9a-f]{64}$/.test(id) || typeof data !== 'string' || data.length > 2000) return no('That could not be shared. Try again.', 400);
+  await env.DB.prepare('DELETE FROM pairs WHERE until < ?1').bind(Date.now()).run();
+  await env.DB.prepare('INSERT INTO pairs (id, data, until) VALUES (?1, ?2, ?3)').bind(id, data, Date.now() + 600000).run();
+  return reply({ ok: true });
+}
+async function takePair(request, env) {
+  const { id } = await request.json().catch(() => ({}));
+  const found = typeof id === 'string' && await env.DB.prepare('DELETE FROM pairs WHERE id = ?1 AND until > ?2 RETURNING data').bind(id, Date.now()).first();
+  return found ? reply({ data: found.data }) : no('That code has been used, has run out, or has a typo. Make a new one on your other device.', 404);
 }
 
 // ---------- Sign in with Google ----------
@@ -100,11 +189,16 @@ async function answer(request, env) {
   await setUp(env.DB);
   if (pathname === '/join' && request.method === 'POST') return join(request, env, month, day);
   if (/^\/(people(\/|$)|limits$)/.test(pathname)) return owner(request, env, pathname, month, day);
-  if (!['/me', '/google', '/google/token'].includes(pathname) && (!ai || request.method !== 'POST')) return no('Not found.', 404);
+  if (/^\/(rows$|photos$|photo\/)/.test(pathname)) return space(request, env, url);
+  if (pathname === '/pair/take' && request.method === 'POST') return takePair(request, env);
+  if (pathname === '/pair' && request.method === 'POST' && request.headers.get('authorization') === `Bearer ${TOKEN}`) return leavePair(request, env); // your own devices
+  const mine = { '/pair': 'POST', '/sync': 'POST', '/profile': 'PUT' }[pathname] === request.method;
+  if (!mine && !['/me', '/google', '/google/token'].includes(pathname) && (!ai || request.method !== 'POST')) return no('Not found.', 404);
 
   const id = await hash(request.headers.get('x-api-key') || (request.headers.get('authorization') || '').slice(7));
   const who = await env.DB.prepare('SELECT stopped, most, month, used FROM accounts WHERE id = ?1').bind(id).first();
   if (!who || who.stopped) return no('This account is turned off. Ask whoever shared TinyHub with you.', 401);
+  if (mine) return { '/pair': leavePair, '/sync': openSpace, '/profile': profile }[pathname](request, env, id);
   if (pathname.startsWith('/google')) {
     if (!google) return no('Google sign-in isn’t set up on the server yet.', 501);
     return pathname === '/google' ? reply({ id: env.GOOGLE_ID }) : googleToken(request, env, url.origin);

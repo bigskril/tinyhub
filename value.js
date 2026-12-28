@@ -8,7 +8,7 @@ import { send, el, button, link, field, select, icon, photo, usd, ago, toCheck }
 
 const PLUS = 'M12 5v14M5 12h14', X = 'M7 7l10 10M17 7 7 17', CAM = 'M4 8h3l2-3h6l2 3h3v11H4ZM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7Z';
 const dollars = (n) => usd(n).replace(/\.00$/, ''), range = (a, b) => (a === b ? dollars(a) : `${dollars(a)} – ${dollars(b)}`);
-const PHONE = !!globalThis.PHONE, thumbs = (list) => (PHONE ? el('div', {}, list) : list); // on a phone they scroll beside the big photo
+const PHONE = !!globalThis.PHONE, WEB = !!globalThis.WEB, thumbs = (list) => (PHONE ? el('div', {}, list) : list); // on a phone they scroll beside the big photo
 const START = () => ({ id: '', photos: [], hint: '', r: null, value: null, sold: [] });
 
 /** Suggested price, low and high for a listing form. now: what is known so far, { worth, value }. about(): the item as typed. use(n): puts a price in the form. */
@@ -30,7 +30,7 @@ export function pricer({ about, use, toast, now = {}, keep = () => {} }) {
     node.replaceChildren(...[
       x && el('div', { class: 'vworth' }, tile('Suggested price', x.list, true), tile('Low, for a quick sale', x.low), tile('High', x.high)),
       x && el('p', { class: 'muted' }, x.from === 'sold' ? `From ${x.n} sold Poshmark listings like it. An accepted offer can be lower than the price shown there.` : 'The AI’s own estimate, not real sales. Check sold listings before you rely on it.'),
-      el('div', { class: 'row flinks' }, run(x ? 'Suggest again' : 'Suggest a price', 'Pricing…', estimate), x && !PHONE && run('Check sold prices', 'Reading sold listings…', sold),
+      el('div', { class: 'row flinks' }, run(x ? 'Suggest again' : 'Suggest a price', 'Pricing…', estimate), x && !WEB && run('Check sold prices', 'Reading sold listings…', sold),
         x && v.valueLinks({ search: now.worth.search, name: about().title || '' }).slice(0, 2).map(([l, u]) => link(l, u)))].filter(Boolean));
   }
   draw();
@@ -66,7 +66,7 @@ export function valuePage({ act, toast, modal, closeModal, getState, redraw, ope
   async function price(look) {
     step('Finding sold listings like it…');
     const { search, wider, brand } = look.r; let why = '';
-    if (!PHONE) try { look.sold = await send('soldLike', { searches: [search, wider], brand }); } catch (e) { look.sold = []; why = e.message; }
+    if (!WEB) try { look.sold = await send('soldLike', { searches: [search, wider], brand }); } catch (e) { look.sold = []; why = e.message; }
     look.value = v.valueOf(look.r, look.sold);
     if (why) toast(`Sold listings could not be read: ${why}`, true);
     try { const id = await send('noteLook', { look }); if (id !== look.id) Object.assign(look, { id, recent: true }); } catch (e) { toast(`This lookup is not in your history: ${e.message}`, true); }

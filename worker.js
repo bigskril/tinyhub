@@ -15,6 +15,7 @@ import { normalize } from './lib/match.js';
 import { DELIST, LIST, OFFER, SHARE, FOLLOW, editPage } from './lib/recipes.js';
 import { toBase64, addFile, getPhoto, hasPhoto, allPhotoIds, getThumb, deletePhoto, copiesOf } from './lib/photos.js';
 import * as cloud from './lib/cloud.js';
+import { SHARED_AI } from './lib/ai.js';
 import { deviceSync, photosOf } from './lib/device-sync.js';
 import * as subs from './lib/subscriptions.js';
 import * as social from './lib/social.js';
@@ -199,7 +200,7 @@ async function alone(fn) {
 const TRACK_AGAIN = 3 * 3600000;
 async function autoTracking(now = Date.now()) {
   const s = await load();
-  if (PHONE || working || s.settings.paused) return;
+  if (WEB || working || s.settings.paused) return;
   const { tracked = {} } = await chrome.storage.local.get('tracked'), open = ship.untracked(s, now);
   const due = open.filter((x) => now - (tracked[x.id] || 0) >= TRACK_AGAIN && now - x.foundAt > 10 * 60000 // by then Nifty knows the order number
     && s.settings.markets[x.mp].on && !['signin', 'blocked'].includes(s.checks[x.mp]?.status) && (ship.orderPage(x) || (x.mp === 'depop' && s.nifty.on))).slice(0, 5);
@@ -1137,21 +1138,45 @@ async function forgetPhotos(ids) {
   const { bulk, quick } = await chrome.storage.local.get(['bulk', 'quick']), kept = new Set([...[...(bulk?.rows || []), ...(quick ? [quick.now, ...quick.rows] : [])].flatMap((r) => r.photos), ...photosOf(await load())]);
   for (const id of ids) if (!kept.has(id)) await Promise.all([id, ...copiesOf(id)].map(deletePhoto)).catch(() => {}); // and its smaller copies
 }
-const PHONE = !!globalThis.PHONE;
+const WEB = !!globalThis.WEB;
 const devices = deviceSync({
-  load, change, phone: PHONE, photos: { ids: allPhotoIds, get: getPhoto, drop: forgetPhotos },
+  load, change, phone: WEB, photos: { ids: allPhotoIds, get: getPhoto, drop: forgetPhotos },
   store: { get: async (k) => (await chrome.storage.local.get(k))[k], set: (v) => chrome.storage.local.set(v), remove: (k) => chrome.storage.local.remove(k) },
 });
 const syncDevices = async () => { const cfg = await cloud.config(); return cfg && devices.run(cfg); };
-async function joinSync({ code, url, key }) {
+// The server new people join also keeps their synced data. You sign in to it as its owner, or with your account.
+async function onServer() {
+  const s = await ebay.secrets.get(), [url, code] = (s.aiCode || '').split('#');
+  const token = s.aiAdmin && s.aiServer === SHARED_AI ? (await cloud.keysFor('', s.aiAdmin)).token : url === SHARED_AI ? code : '';
+  if (!SHARED_AI || !token) throw new Error('Create your account in My Account first.');
+  return { s, token };
+}
+async function makePair() {
+  let { s, token } = await onServer();
+  if (!s.syncUrl || !s.syncKey) {
+    if (!s.aiCode) throw new Error('Turn on Phone and PC sync in Settings first.');
+    const key = s.syncKey || cloud.newKey();
+    await cloud.account(SHARED_AI, 'POST', '/sync', token, { token: (await cloud.keysFor('', key)).token });
+    await Promise.race([joinSync({ url: SHARED_AI, key }), sleep(20000)]); // items go first. Photos can take longer and carry on by themselves
+    s = await ebay.secrets.get();
+  }
+  return cloud.leavePair(SHARED_AI, token, { url: s.syncUrl, key: s.syncKey, aiCode: s.aiCode || '', name: (await load()).settings.me.name });
+}
+async function usePair(code) {
+  const p = await cloud.takePair(SHARED_AI, code);
+  if (p.aiCode) await ebay.secrets.set({ aiCode: p.aiCode });
+  await Promise.race([joinSync({ url: p.url, key: p.key, over: true }), sleep(20000)]);
+  return { name: p.name };
+}
+async function joinSync({ code, url, key, over = !!code }) {
   const to = code ? cloud.readCode(code) : { url: cloud.cleanUrl(url), key };
   const { top } = await cloud.readRows(await cloud.keysFor(to.url, to.key), 0);
   if (code && !top) throw new Error('There is nothing on the sync server yet. Turn sync on on your PC first and let it finish.');
-  await devices.inLine(async () => { await devices.forget(); await ebay.secrets.set({ syncUrl: to.url, syncKey: to.key }); });
+  await devices.inLine(async () => { await devices.forget(); await ebay.secrets.set({ syncUrl: to.url, syncKey: to.key }); if (over) await chrome.storage.local.set({ syncTake: true }); });
   return syncDevices();
 }
 // A phone has no background timer, so it syncs while TinyHub is open and as you leave it.
-if (PHONE) {
+if (WEB) {
   let timer;
   chrome.storage.onChanged.addListener((c) => { if (c.state) { clearTimeout(timer); timer = setTimeout(syncDevices, 3000); } });
   addEventListener('online', syncDevices);
@@ -1229,6 +1254,8 @@ const TASKS = {
   },
   syncOn: (m) => joinSync(m),
   syncNow: () => syncDevices(),
+  makePair: () => makePair(),
+  usePair: (m) => usePair(m.code),
   syncOff: () => devices.inLine(async () => { await ebay.secrets.set({ syncUrl: '' }); await devices.forget(); }),
   syncAllow: async () => { await chrome.storage.local.set({ syncAllow: true }); return syncDevices(); },
   syncBring: async () => { await devices.inLine(devices.forget); return syncDevices(); },

@@ -69,3 +69,4 @@
 @media (min-width: 620px) { .phone main { max-width: 720px; margin: 0 auto; } .phone .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .phone .pricer .vworth > div.best { order: -1; } .phone .pricer .vworth > div:last-child { grid-column: auto; order: 0; }
 .phone .account { padding-top: 76px; }
+.phone .account > .banner { height: 110px; }

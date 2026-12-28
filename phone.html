@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="phone">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -12,7 +12,12 @@
   <link rel="apple-touch-icon" href="icons/128.png">
   <script src="theme.js"></script>
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="phone.css">
+  <link rel="stylesheet" href="phone.css" id="phonecss">
+  <script>
+    // A phone or tablet gets the phone look, a computer the PC look.
+    globalThis.PHONE = matchMedia('(pointer: coarse), (max-width: 600px)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+    if (PHONE) document.documentElement.classList.add('phone'); else document.getElementById('phonecss').remove();
+  </script>
 </head>
 <body>
 <script type="module">

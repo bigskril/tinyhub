@@ -1,6 +1,6 @@
-// On a phone TinyHub is a web app, not an extension. This stands in for the extension features it uses, and keeps its data on the phone.
+// From its link TinyHub is a web app, not an extension. This stands in for the extension features it uses, and keeps its data on the phone.
 // Work that opens marketplace pages can only happen on the PC, so it says so instead.
-globalThis.PHONE = true;
+globalThis.WEB = true; // phone.html decides between the phone and the PC look
 
 const db = await new Promise((resolve, reject) => {
   const r = indexedDB.open('tinyhub-phone', 1);
@@ -9,11 +9,11 @@ const db = await new Promise((resolve, reject) => {
 });
 const run = (mode, fn) => new Promise((resolve, reject) => {
   const tx = db.transaction('kv', mode), req = fn(tx.objectStore('kv'));
-  tx.oncomplete = () => resolve(req?.result); tx.onerror = tx.onabort = () => reject(tx.error || new Error('Your phone could not save this. It may be out of space.'));
+  tx.oncomplete = () => resolve(req?.result); tx.onerror = tx.onabort = () => reject(tx.error || new Error('This device could not save this. It may be out of space.'));
 });
 
 const event = () => { const fns = []; return { addListener: (f) => fns.push(f), fire: (...a) => fns.map((f) => f(...a)) }; };
-const changed = event(), onMessage = event(), nothing = async () => {}, onlyPc = async () => { throw new Error('This only works in TinyHub on your PC.'); };
+const changed = event(), onMessage = event(), nothing = async () => {}, onlyPc = async () => { throw new Error('This only works in the TinyHub extension on your PC.'); };
 const list = (k) => [].concat(k);
 const tell = (o) => changed.fire(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { newValue: v }])));
 

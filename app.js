@@ -1326,17 +1326,27 @@ function credits() {
 // Being tried out: only on the test site and in the owner's own TinyHub, even if this version goes live.
 const tokensOn = () => TEST_SITE || canDevelop(keys);
 function tokenPanel() {
-  // Not the ones you marked sold yourself: anyone could press that for free tokens.
-  const sales = state.sales.filter((x) => cat.isBooked(x) && !x.key?.startsWith('manual|') && x.foundAt > Date.now() - 90 * 86400000).slice(0, 5000).map((x) => x.id), body = el('div', {}, el('p', { class: 'muted' }, 'Counting…'));
-  const show = (n, price, extra) => body.replaceChildren(
+  const booked = state.sales.filter((x) => cat.isBooked(x) && x.foundAt > Date.now() - 90 * 86400000), sales = booked.filter(cat.isConfirmed).slice(0, 5000).map((x) => x.id), open = booked.length - sales.length;
+  const body = el('div', {}, el('p', { class: 'muted' }, 'Counting…'));
+  const show = (n, price, ...extra) => body.replaceChildren(
     el('p', { class: 'left' }, el('b', {}, n.toLocaleString('en-US')), ` ${n === 1 ? 'token' : 'tokens'}, worth ${usd(n / 100)}`),
-    el('p', { class: 'muted' }, n >= price ? `Enough for ${plural(Math.floor(n / price), 'AI credit')}.` : `${plural(price - n, 'more sale')} to your next AI credit.`), extra);
-  const trade = (price) => slow(`Trade ${price} tokens for 1 AI credit`, 'Trading…', async () => { await tinyTokens(keys, { spend: true }); render(); toast('You have 1 more AI credit this month.'); });
+    el('p', { class: 'muted' }, n >= price ? `Enough for ${plural(Math.floor(n / price), 'AI credit')}.` : `${plural(price - n, 'more sale')} to your next AI credit.`),
+    ...(open ? [el('p', { class: 'muted' }, `${plural(open, 'sale')} from the last 90 days ${open === 1 ? 'isn’t' : 'aren’t'} confirmed by the shop, so no token yet.`)] : []), ...extra.filter(Boolean));
+  const label = (price) => `Trade ${price} tokens for 1 AI credit`, foot = (...x) => el('div', { class: 'foot' }, ...x);
   const waiting = (text) => show(sales.length, 2, el('p', { class: 'muted' }, text));
-  if (!keys.aiCode) waiting('Counted from the sales TinyHub found in the last 90 days. Sign in to trade them.');
-  else tinyTokens(keys, { sales }).then((r) => (r ? show(r.tokens, r.price, r.tokens >= r.price && el('div', { class: 'foot' }, trade(r.price))) : waiting('Test version: counted from the sales TinyHub found in the last 90 days. Trading starts once this is live.')),
+  // The test site shares the real server, so practice sales and trades stay in this browser and are never sent.
+  const practice = () => {
+    const p = { sales: 0, credits: 0, ...JSON.parse(localStorage.practice || '{}') }, n = sales.length + p.sales - p.credits * 2;
+    const to = (change) => { localStorage.practice = JSON.stringify({ ...p, ...change }); practice(); };
+    show(Math.max(0, n), 2, n >= 2 && foot(button(label(2), () => to({ credits: p.credits + 1 }), 'primary')), el('h3', { style: 'margin-top:18px' }, 'Practice (test site only)'),
+      el('p', { class: 'muted' }, `${plural(p.sales, 'made-up sale')}, ${plural(p.credits, 'practice credit')}. None of this is real: it stays in this browser and changes no sales, credits or money.`),
+      foot(button('Add 1 sale', () => to({ sales: p.sales + 1 })), button('Add 25 sales', () => to({ sales: p.sales + 25 })), button('Start over', () => to({ sales: 0, credits: 0 }), 'plain')));
+  };
+  if (TEST_SITE) practice();
+  else if (!keys.aiCode) waiting('Sign in to trade your tokens.');
+  else tinyTokens(keys, { sales }).then((r) => (r ? show(r.tokens, r.price, r.tokens >= r.price && foot(slow(label(r.price), 'Trading…', async () => { await tinyTokens(keys, { spend: true }); render(); toast('You have 1 more AI credit this month.'); }))) : waiting('Test version: trading starts once this is live.')),
     (err) => { body.replaceChildren(el('p', { class: 'muted' }, err instanceof TypeError ? 'Your tokens can’t be checked right now.' : err.message)); });
-  return el('section', { class: 'panel' }, el('h2', {}, 'Tiny Tokens ', el('span', { class: 'chip' }, 'Test')), el('p', { class: 'muted' }, 'Every sale TinyHub finds by itself earns 1 Tiny Token, worth 1 cent. Items you mark sold yourself don’t. Trade them for AI credits, which last until the end of the month. When TinyHub has paid plans, tokens will pay toward those too. They can’t be cashed out.'), body);
+  return el('section', { class: 'panel' }, el('h2', {}, 'Tiny Tokens ', el('span', { class: 'chip' }, 'Test')), el('p', { class: 'muted' }, 'Every sale a shop confirms, on its sold page or in its email, earns 1 Tiny Token, worth 1 cent. Trade them for AI credits, which last until the end of the month. When TinyHub has paid plans, tokens will pay toward those too. They can’t be cashed out.'), body);
 }
 // Shown until you have items, and afterwards only if you started this way.
 function firstStore() {

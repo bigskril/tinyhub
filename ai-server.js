@@ -7,6 +7,7 @@
 // The timer in wrangler.toml runs online sale checks for people who turned them on. For those, a Nifty sign-in that can only read is kept here, locked with TOKEN.
 // Shop sign-ins that people connect for sale checks are kept the same way: locked with TOKEN, and deleted when turned off.
 // Prompts pass straight through. Kept are each person's name, email, shop name, profile picture and banner, when they joined and how many prompts they sent. Passwords arrive already scrambled and are scrambled again.
+// Tiny Tokens keep the random number of each sale and the day, never what sold or for how much.
 // Synced items and photos arrive encrypted. The key is kept here too, so that they appear when someone signs in on a new device: whoever runs this server could unlock them.
 import { SENDERS, kindOf } from './lib/sale-words.js';
 const isOwner = (request, env) => !!env.TOKEN && request.headers.get('authorization') === `Bearer ${env.TOKEN}`; // a missing token lets nobody in
@@ -53,15 +54,18 @@ const setUp = (db) => (ready ||= db.batch([
   'CREATE TABLE IF NOT EXISTS inboxes (id TEXT PRIMARY KEY, account TEXT NOT NULL UNIQUE, code TEXT NOT NULL, at INTEGER NOT NULL)', // the private address sale emails are forwarded to
   'CREATE TABLE IF NOT EXISTS shops (account TEXT NOT NULL, mp TEXT NOT NULL, secret TEXT NOT NULL, checked INTEGER NOT NULL, ok INTEGER NOT NULL, status TEXT NOT NULL, PRIMARY KEY (account, mp))', // shop sign-ins people connected, locked
   'CREATE TABLE IF NOT EXISTS kept (id TEXT PRIMARY KEY, value TEXT NOT NULL)', // this server's own key for alerts
+  'CREATE TABLE IF NOT EXISTS tokens (account TEXT NOT NULL, id TEXT NOT NULL, n INTEGER NOT NULL, at TEXT NOT NULL, PRIMARY KEY (account, id))', // Tiny Tokens: 1 for each sale, less than 0 when traded for AI credits
   'CREATE TABLE IF NOT EXISTS tries (id TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL)',
   `INSERT OR IGNORE INTO limits (id, open, each, total) VALUES (1, ${LIMITS.open}, ${LIMITS.each}, ${LIMITS.total})`,
 ].map((q) => db.prepare(q))).catch((e) => { ready = null; throw e; }));
 // The one account you marked as admin: no credit limit, and it can't be stopped or removed. What it uses doesn't count toward everyone's limit.
 const ADMIN = "COALESCE((SELECT value FROM kept WHERE id = 'admin'), '')";
+const CREDIT_PRICE = 2; // a Tiny Token is worth 1 cent, so a credit costs 2 cents
+const BOUGHT = `(SELECT COALESCE(-SUM(n), 0) / ${CREDIT_PRICE} FROM tokens WHERE account = accounts.id AND n < 0 AND at >= ?2)`; // credits traded for this month (?2)
 // Each of these checks and saves in one step, so requests at the same moment can't slip past a limit.
 // One request to an AI is one credit.
 const COUNT = `UPDATE accounts SET used = CASE WHEN month = ?2 THEN used + 1 ELSE 1 END, month = ?2
-  WHERE id = ?1 AND stopped = 0 AND (id = ${ADMIN} OR ((CASE WHEN month = ?2 THEN used ELSE 0 END) < most AND (SELECT COALESCE(SUM(used), 0) FROM accounts WHERE month = ?2 AND id <> ${ADMIN}) < (SELECT total FROM limits))) RETURNING name`;
+  WHERE id = ?1 AND stopped = 0 AND (id = ${ADMIN} OR ((CASE WHEN month = ?2 THEN used ELSE 0 END) < most + ${BOUGHT} AND (SELECT COALESCE(SUM(used), 0) FROM accounts WHERE month = ?2 AND id <> ${ADMIN}) < (SELECT total FROM limits))) RETURNING name`;
 const JOIN = `INSERT INTO accounts (id, name, most, month, used, tail, day, origin) SELECT ?1, ?2, limits.each, ?3, 0, ?4, ?5, ?6 FROM limits
   WHERE open = 1 AND (SELECT COUNT(*) FROM accounts WHERE origin = ?6) < ${JOINS.address} AND (SELECT COUNT(*) FROM accounts WHERE day = ?5 AND origin <> '') < ${JOINS.day} RETURNING id`;
 
@@ -204,10 +208,26 @@ async function owner(request, env, path, month, day) {
     if (!prompts(body.most)) return no('Enter a whole number from 0 to 100,000.', 400);
     await env.DB.prepare('UPDATE accounts SET most = ?2, stopped = ?3 WHERE id = ?1').bind(id, body.most, body.stopped ? 1 : 0).run(); return reply({ ok: true });
   }
-  if (id && method === 'DELETE') { await wipe(env, id); await stopWatch(env, id); await env.DB.batch(['DELETE FROM phones WHERE account = ?1', 'DELETE FROM inboxes WHERE account = ?1', 'DELETE FROM shops WHERE account = ?1', 'DELETE FROM profiles WHERE id = ?1', 'DELETE FROM logins WHERE account = ?1', 'DELETE FROM sessions WHERE account = ?1', 'DELETE FROM sync_keys WHERE account = ?1'].map((q) => env.DB.prepare(q).bind(id))); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
+  if (id && method === 'DELETE') { await wipe(env, id); await stopWatch(env, id); await env.DB.batch(['DELETE FROM phones WHERE account = ?1', 'DELETE FROM inboxes WHERE account = ?1', 'DELETE FROM shops WHERE account = ?1', 'DELETE FROM tokens WHERE account = ?1', 'DELETE FROM profiles WHERE id = ?1', 'DELETE FROM logins WHERE account = ?1', 'DELETE FROM sessions WHERE account = ?1', 'DELETE FROM sync_keys WHERE account = ?1'].map((q) => env.DB.prepare(q).bind(id))); await env.DB.prepare('DELETE FROM accounts WHERE id = ?1').bind(id).run(); return reply({ ok: true }); }
   if (path !== '/people' || method !== 'GET') return no('Not found.', 404);
   const { results } = await env.DB.prepare(`SELECT accounts.id, name, most, month, used, stopped, tail, day, shop, photo, banner, accounts.id = ${ADMIN} AS admin, (SELECT MIN(email) FROM logins WHERE account = accounts.id) AS email, EXISTS (SELECT 1 FROM logins WHERE account = accounts.id AND id LIKE 'e:%') AS password FROM accounts LEFT JOIN profiles ON profiles.id = accounts.id ORDER BY admin DESC, day DESC, name`).all();
   return reply({ people: results.map(({ month: m, ...p }) => ({ ...p, used: m === month ? p.used : 0 })), limits: await env.DB.prepare('SELECT open, each, total FROM limits').first(), claude: !!env.CLAUDE_KEY, openai: !!env.OPENAI_KEY, google: !!(env.GOOGLE_ID && env.GOOGLE_SECRET) });
+}
+
+// ---------- Tiny Tokens ----------
+
+// shortcut: sales arrive encrypted, so the server takes the app's word that one is real, with no limit on tokens. Only everyone's shared credit limit holds AI use back. Check sales here before tokens pay for a plan.
+const EARN = `INSERT OR IGNORE INTO tokens (account, id, n, at) SELECT ?1, value, 1, ?3 FROM json_each(?2) WHERE true`;
+const SPEND = `INSERT INTO tokens (account, id, n, at) SELECT ?1, ?2, -${CREDIT_PRICE}, ?3 WHERE (SELECT COALESCE(SUM(n), 0) FROM tokens WHERE account = ?1) >= ${CREDIT_PRICE}
+  AND (SELECT COALESCE(SUM(used), 0) FROM accounts WHERE month = ?4 AND id <> ${ADMIN}) < (SELECT total FROM limits) RETURNING n`;
+/** Notes sales it hasn't seen, trades tokens for one AI credit if asked, and says how many tokens are left. */
+async function tokens(request, env, id) {
+  const { sales = [], spend } = await request.json().catch(() => null) || {}, day = new Date().toISOString().slice(0, 10);
+  if (!Array.isArray(sales) || sales.length > 5000 || !sales.every((x) => typeof x === 'string' && x && x.length <= 80)) return no('Those sales could not be read.', 400);
+  if (sales.length) await env.DB.prepare(EARN).bind(id, JSON.stringify(sales.map((x) => `sale|${x}`)), day).run();
+  if (spend && !await env.DB.prepare(SPEND).bind(id, `credit|${newCode()}`, day, day.slice(0, 7)).first()) return no(`A credit costs ${CREDIT_PRICE} Tiny Tokens, and there must be shared AI credits left this month. No tokens were used.`, 409);
+  const { n } = await env.DB.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM tokens WHERE account = ?1').bind(id).first();
+  return reply({ tokens: n, price: CREDIT_PRICE });
 }
 
 // ---------- Profiles ----------
@@ -627,13 +647,13 @@ async function answer(request, env) {
   const signing = ['/login', '/login/new', '/login/google'].includes(pathname), synced = /^\/(rows$|photos$|photo\/)/.test(pathname), watching = /^\/watch(\/(phone|mail|shop))?$/.test(pathname);
   if (pathname === '/login' && request.method === 'GET') return reply({ google: google ? env.GOOGLE_ID : '' });
   if (signing && request.method !== 'POST') return no('Not found.', 404);
-  const mine = { '/pair': 'POST', '/sync': 'POST', '/profile': 'PUT', '/key': 'POST', '/password': 'PUT' }[pathname] === request.method;
+  const mine = { '/pair': 'POST', '/sync': 'POST', '/profile': 'PUT', '/key': 'POST', '/password': 'PUT', '/tokens': 'POST' }[pathname] === request.method;
   if (signing && !request.headers.get('authorization')) return login(request, env, url, month, day, null);
   if (!mine && !signing && !synced && !watching && !['/me', '/google', '/google/token', '/live'].includes(pathname) && (!ai || request.method !== 'POST')) return no('Not found.', 404);
 
   const code = await hash(request.headers.get('x-api-key') || (request.headers.get('authorization') || '').slice(7));
   // A code is one signed-in device's, or one you made by hand for an account.
-  const who = await env.DB.prepare(`SELECT id, stopped, most, month, used, id = ${ADMIN} AS admin FROM accounts WHERE id = ?1 OR id = (SELECT account FROM sessions WHERE id = ?1)`).bind(code).first();
+  const who = await env.DB.prepare(`SELECT id, stopped, most + ${BOUGHT} AS most, month, used, id = ${ADMIN} AS admin FROM accounts WHERE id = ?1 OR id = (SELECT account FROM sessions WHERE id = ?1)`).bind(code, month).first();
   if (!who) return no('This device is signed out, or its account was removed. Sign in again in My Account.', 401);
   if (who.stopped) return no(OFF, 401);
   const { id } = who;
@@ -641,7 +661,7 @@ async function answer(request, env) {
   if (signing) return login(request, env, url, month, day, who);
   if (synced) return space(request, env, url, id);
   if (watching) return watchRoutes(request, env, pathname, id);
-  if (mine) return { '/pair': leavePair, '/sync': openSpace, '/profile': profile, '/key': syncKey, '/password': newPass }[pathname](request, env, id, code);
+  if (mine) return { '/pair': leavePair, '/sync': openSpace, '/profile': profile, '/key': syncKey, '/password': newPass, '/tokens': tokens }[pathname](request, env, id, code);
   if (pathname.startsWith('/google')) {
     if (!google) return no('Google sign-in isn’t set up on the server yet.', 501);
     return pathname === '/google' ? reply({ id: env.GOOGLE_ID }) : googleToken(request, env, url.origin);

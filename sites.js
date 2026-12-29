@@ -13,21 +13,22 @@ const parts = (v) => v.split(/\s*,\s*/).filter(Boolean);
 export const catList = (mp) => el('datalist', { id: `cats-${mp}` }, siteCats(mp).map((o) => el('option', { value: o })));
 
 /** One box: chips with a menu for several choices, a menu for one, or typing. again() draws it anew after a chip changes. */
-function entry({ f, v, list, name, id, set, again }) {
+function entry({ f, v, list, name, id, d, set, again }) {
+  const text = (o) => { const more = f.note?.(d, o); return more ? `${o} (${more})` : o; };
   if (f.many && list) {
     const cur = parts(v), put = (next) => { set(next.join(', ')); again(); };
     return el('div', { class: 'chips' }, cur.map((c) => el('button', { type: 'button', class: 'chip', 'aria-label': `Remove ${c}`, onclick: () => put(cur.filter((x) => x !== c)) }, `${c} ×`)),
       cur.length < f.many && el('select', { 'aria-label': name, onchange: (e) => put([...cur, e.target.value]) }, el('option', { value: '' }, cur.length ? 'Add another' : 'Choose'), list.filter((o) => !cur.includes(o)).map((o) => el('option', { value: o }, o))));
   }
-  if (list && list.length <= 80) return el('select', { 'aria-label': name, onchange: (e) => set(e.target.value) }, el('option', { value: '' }, 'Choose'), [...(v && !list.includes(v) ? [v] : []), ...list].map((o) => el('option', { value: o, selected: o === v }, o)));
+  if (list && list.length <= 80) return el('select', { 'aria-label': name, onchange: (e) => set(e.target.value) }, el('option', { value: '' }, 'Choose'), [...(v && !list.includes(v) ? [v] : []), ...list].map((o) => el('option', { value: o, selected: o === v }, text(o))));
   return el('span', {}, el('input', { 'aria-label': name, value: v, type: f.kind === 'number' ? 'number' : 'text', ...(f.kind === 'number' && { min: 0, step: 1 }), placeholder: f.many ? 'Separate with commas' : '', ...(list && { list: id }), oninput: (e) => set(e.target.value) }), list && el('datalist', { id }, list.map((o) => el('option', { value: o }))));
 }
 
 /** Details any site may ask for, filled in once. all is changed in place, draft() gives the item as typed so far. */
 export function sharedForm({ all, draft, changed }) {
   const node = el('div', { class: 'grid' });
-  const draw = () => node.replaceChildren(...SHARED.map((f) => el('div', { class: 'field', 'data-k': f.k }, el('span', {}, f.k),
-    entry({ f, v: siteStart(draft().d, f), list: f.options, name: f.k, id: `all-${f.k.replace(/\W/g, '')}`, set: (x) => { all[f.k] = x; changed(); }, again: () => { draw(); node.querySelector(`[data-k="${f.k}"] select, [data-k="${f.k}"] button`)?.focus(); } }),
+  const draw = () => node.replaceChildren(...SHARED.map((f) => el('div', { class: `field${f.note ? ' two' : ''}`, 'data-k': f.k }, el('span', {}, f.k),
+    entry({ f, d: draft().d, v: siteStart(draft().d, f), list: f.options, name: f.k, id: `all-${f.k.replace(/\W/g, '')}`, set: (x) => { all[f.k] = x; changed(); }, again: () => { draw(); node.querySelector(`[data-k="${f.k}"] select, [data-k="${f.k}"] button`)?.focus(); } }),
     el('small', {}, `${f.uses.map((m) => MARKETS[m].name).join(', ')}${f.many ? `. Up to ${f.many}` : ''}`))));
   return { node, refresh: () => { if (!node.contains(document.activeElement)) draw(); }, draw };
 }
@@ -55,7 +56,7 @@ export function siteForms({ state, draft, item, ebay, ebayOn, ticked, actions })
     const v = value(mp, f), list = options(mp, f), name = `${f.k} on ${MARKETS[mp].name}`;
     const set = (x) => { site(mp).f[f.k] = x; if (f.k === 'Shipping method') draw(mp); tell(mp); };
     if (f.kind === 'path') return category(mp, f, v, name);
-    return entry({ f, v, list, name, id: `site-${mp}-${f.k.replace(/\W/g, '')}`, set, again: () => { draw(mp); boxes[mp].body.querySelector(`[data-k="${f.k}"] select, [data-k="${f.k}"] button`)?.focus(); } });
+    return entry({ f, d: draft().d, v, list, name, id: `site-${mp}-${f.k.replace(/\W/g, '')}`, set, again: () => { draw(mp); boxes[mp].body.querySelector(`[data-k="${f.k}"] select, [data-k="${f.k}"] button`)?.focus(); } });
   }
 
   function category(mp, f, v, name) {
@@ -85,7 +86,7 @@ export function siteForms({ state, draft, item, ebay, ebayOn, ticked, actions })
   }
 
   const price = Object.fromEntries(MARKET_IDS.map((mp) => [mp, el('input', { name: `p-${mp}`, type: 'number', min: 0, step: 0.01, 'aria-label': `Price on ${MARKETS[mp].name}`, value: item()?.d.prices?.[mp] ?? '' })]));
-  const box = (label, node, hint, k, wide) => el('div', { class: `field${wide ? ' wide' : ''}`, 'data-k': k }, el('span', {}, label), node, hint && el('small', {}, hint));
+  const box = (label, node, hint, k, wide) => el('div', { class: `field ${wide || ''}`, 'data-k': k }, el('span', {}, label), node, hint && el('small', {}, hint));
 
   function draw(mp) {
     const b = boxes[mp];
@@ -94,7 +95,7 @@ export function siteForms({ state, draft, item, ebay, ebayOn, ticked, actions })
     price[mp].placeholder = plan == null ? '' : String(plan);
     const cost = box('Price', price[mp], plan == null ? '' : `Leave empty for ${usd(plan)}`);
     if (mp === 'ebay') { b.body.replaceChildren(el('div', { class: 'grid' }, cost), ebay); return; }
-    b.body.replaceChildren(el('div', { class: 'grid' }, siteFields({ ...draft().d, sites }, mp).map((f) => box(`${f.k}${siteNeeds({ sites }, mp, f) ? ' (required)' : ''}`, control(mp, f), f.hint || (f.many ? `Up to ${f.many}` : ''), f.k, f.kind === 'path')), cost));
+    b.body.replaceChildren(el('div', { class: 'grid' }, siteFields({ ...draft().d, sites }, mp).map((f) => box(`${f.k}${siteNeeds({ sites }, mp, f) ? ' (required)' : ''}`, control(mp, f), f.hint || (f.many ? `Up to ${f.many}` : ''), f.k, f.kind === 'path' ? 'wide' : f.note && 'two')), cost));
   }
 
   function tell(mp) {

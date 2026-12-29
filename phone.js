@@ -25,7 +25,7 @@ export function phonePages({ canDev, icons, toast, modal, closeModal, getState, 
 
   const menu = () => sheet('Menu', [
     [icons.money, 'Finances', 'Profit, expenses and bank statements', () => go('money')], [I.cal, 'Subscriptions', 'What renews and when', () => go('subs')], [icons.insights, 'Analytics', 'What sells, where and how fast', () => go('insights')],
-    [icons.assistant, getState().settings.me.helper || 'Assistant', 'Ask about your business', () => go('assistant')], [icons.account, 'My Account', 'Your name, photo, sign-in and credits', () => go('account')], [icons.settings, 'Settings', 'Appearance, prices, alerts, sync and AI', () => go('settings')], canDev() && [icons.developer, 'Developer', 'AI keys, backups and AI costs', () => go('developer')]].filter(Boolean));
+    [icons.assistant, getState().settings.me.helper || 'Assistant', 'Ask about your business', () => go('assistant')], [icons.account, 'My Account', 'Your name, photo, sign-in and credits', () => go('account')], [icons.settings, 'Settings', 'Prices, alerts, sync, AI and appearance', () => go('settings')], canDev() && [icons.developer, 'Developer', 'AI keys, backups and AI costs', () => go('developer')]].filter(Boolean));
   const add = () => sheet('Add', [
     [I.bolt, 'Quick Listing', 'Photos of one item after another. AI writes them as you go', () => go('quick')],
     [I.cam, 'Identify & Value', 'Find out what it is and what it’s worth', () => openFinder('value')], [I.spark, 'Generate Listing', 'Let AI write it from your photos', () => { if (!busy) g = FRESH(); go('write'); }], [I.pen, 'Add item', 'Type in the details yourself', () => addItem()]]);

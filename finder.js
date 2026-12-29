@@ -6,7 +6,7 @@ import { addFile } from './lib/photos.js';
 import { base64 } from './lib/video.js';
 import { send, el, button, link, field, select, check, icon, photo, download, ago } from './lib/ui.js';
 
-const D = { search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM16 16l5 5', save: 'M6 4h12v17l-6-4.500L6 21Z', file: 'M12 4v12M7 11l5 5 5-5M4 20h16', book: 'M5 4h14v16H5zM9 8h6M9 12h6M9 16h3', tag: 'M3 12V4h8l10 10-8 8ZM7.500 8h.01', shirt: 'm8 4-5 3 2 4 2-1v10h10V10l2 1 2-4-5-3c-.600 1.500-2 2.500-4 2.500S8.600 5.500 8 4Z', x: 'M7 7l10 10M17 7 7 17', plus: 'M12 5v14M5 12h14', up: 'm4 17 6-6 4 4 6-8M15 7h5v5', flat: 'M4 12h16', down: 'm4 7 6 6 4-4 6 8M15 17h5v-5' };
+const D = { pen: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM16 16l5 5', save: 'M6 4h12v17l-6-4.500L6 21Z', file: 'M12 4v12M7 11l5 5 5-5M4 20h16', book: 'M5 4h14v16H5zM9 8h6M9 12h6M9 16h3', tag: 'M3 12V4h8l10 10-8 8ZM7.500 8h.01', shirt: 'm8 4-5 3 2 4 2-1v10h10V10l2 1 2-4-5-3c-.600 1.500-2 2.500-4 2.500S8.600 5.500 8 4Z', x: 'M7 7l10 10M17 7 7 17', plus: 'M12 5v14M5 12h14', up: 'm4 17 6-6 4 4 6-8M15 7h5v5', flat: 'M4 12h16', down: 'm4 7 6 6 4-4 6 8M15 17h5v-5' };
 const RACK = `<svg xmlns="http://www.w3.org/2000/svg" class="rack" viewBox="0 0 330 104" aria-hidden="true"><path class="r1" d="M14 100V14h302v86M4 100h20M306 100h20"/>${[[40, 'k1'], [82, 'k2'], [124, 'k3'], [206, 'k2'], [248, 'k1'], [290, 'k4']].map(([x, k]) => `<path class="r2" d="M${x} 14v7l-15 9h30l-15-9"/><path class="${k}" d="M${x - 9} 27l-10 7 4 9 5-2v41h20V41l5 2 4-9-10-7c-2 4-5 5-9 5s-7-1-9-5Z"/>`).join('')}<path class="r2" d="M165 14v9M147 32l18-9 18 9"/><rect class="r3" x="136" y="32" width="58" height="50" rx="6"/><text x="165" y="48">THRIFT</text><text x="165" y="61">SOURCE</text><text x="165" y="74">RESELL</text></svg>`;
 const art = () => document.importNode(new DOMParser().parseFromString(RACK, 'image/svg+xml').documentElement, true);
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -191,7 +191,7 @@ export function finderPage({ act, toast, modal, closeModal, slow, getState, setG
         const ready = [];
         for (const b of rows) ready.push({ ...b, pics: await keep(b.pics.filter((p) => p.kind !== 'more')) });
         const r = await act('addToList', { id: to?.value || '', name: title.value, rows: ready });
-        if (r) { list = r.id; closeModal(); const to = getState().lists.find((l) => l.id === r.id)?.name || title.value; toast(one ? `${rows[0].brand} saved to ${to}.` : `Saved to ${to}: ${plural(r.added, 'new brand')}.`); }
+        if (r) { closeModal(); const to = getState().lists.find((l) => l.id === r.id)?.name || title.value; toast(one ? `${rows[0].brand} saved to ${to}.` : `Saved to ${to}: ${plural(r.added, 'new brand')}.`); }
       } finally { go2.disabled = false; go2.textContent = 'Save'; }
     } }, el('p', { class: 'muted' }, 'You can add your own brands, notes and pictures to a list at any time.'), to && field('Save to', to), fresh, el('div', { class: 'foot' }, go2, button('Cancel', closeModal)));
     modal(one ? `Save ${rows[0].brand}` : `Save ${plural(rows.length, 'brand')}`, s);
@@ -221,7 +221,8 @@ export function finderPage({ act, toast, modal, closeModal, slow, getState, setG
   }
   function nameDialog(l) {
     const n = el('input', { required: true, maxLength: 60, value: l?.name || '', placeholder: 'Saturday thrift run' });
-    modal(l ? 'Rename list' : 'New list', el('form', { onsubmit: async (e) => { e.preventDefault(); const r = l ? await act('renameList', { id: l.id, name: n.value }, 'Renamed.') : await act('addToList', { name: n.value, rows: [] }, 'List made.'); if (r) { if (!l) list = r.id; closeModal(); redraw(); } } }, field('Name', n), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', closeModal))));
+    const colors = el('fieldset', { style: 'margin:16px 0' }, el('legend', {}, 'Color'), el('div', { class: 'swatches' }, [['', ['None']], ...Object.entries(f.LIST_COLORS)].map(([k, [t, c]]) => el('label', { class: 'swatch' }, el('input', { type: 'radio', name: 'color', value: k, checked: k === (l?.color || '') }), c && el('i', { style: `background:${c}` }), t))));
+    modal(l ? 'Name and color' : 'New list', el('form', { onsubmit: async (e) => { e.preventDefault(); const v = { name: n.value, color: e.target.elements.color.value }, r = l ? await act('renameList', { id: l.id, ...v }, 'Saved.') : await act('addToList', { ...v, rows: [] }, 'List made.'); if (r) { closeModal(); redraw(); } } }, field('Name', n), colors, el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', closeModal))));
   }
 
   const card = (l) => (b) => {
@@ -229,14 +230,18 @@ export function finderPage({ act, toast, modal, closeModal, slow, getState, setG
     return el('button', { type: 'button', class: 'card fcard', onclick: () => brandDialog({ list: l.id }, b.id) }, el('span', { class: 'pair' }, pic('item', D.shirt, 'No item picture'), pic('tag', D.tag, 'No tag picture')),
       el('span', { class: 'about' }, el('b', { class: 'fname' }, b.brand), b.items.length > 0 && el('span', {}, b.items.join(', ')), (b.sizes.length > 0 || b.who.length > 0) && el('span', { class: 'muted' }, [b.who.map((w) => f.WHO[w]).join(', '), b.sizes.join(', ')].filter(Boolean).join(' · ')), b.colors.length > 0 && dots(b), b.note && el('span', { class: 'fsay' }, b.note)));
   };
+  const tinted = (l) => (f.LIST_COLORS[l.color] ? `--c:${f.LIST_COLORS[l.color][1]}` : '');
+  const goTo = (id) => { list = id; redraw(); scrollTo(0, 0); };
+  const box = (l) => el('div', { class: 'lbox', style: tinted(l) }, el('button', { type: 'button', class: 'lopen', onclick: () => goTo(l.id) }, el('b', {}, l.name), el('span', { class: 'muted' }, plural(l.rows.length, 'brand')), l.rows.length > 0 && el('span', { class: 'muted lnames' }, l.rows.slice(0, 6).map((r) => r.brand).join(', '))),
+    el('button', { type: 'button', class: 'plain ledit', title: 'Name and color', 'aria-label': `Name and color of ${l.name}`, onclick: () => nameDialog(l) }, icon(D.pen)));
   function lists() {
-    const all = getState().lists, l = all.find((x) => x.id === list) || all[0];
-    const which = l && all.length > 1 && select('list', all.map((x) => [x.id, `${x.name} (${x.rows.length})`]), l.id);
-    if (which) { which.setAttribute('aria-label', 'Which list'); which.onchange = () => { list = which.value; redraw(); }; }
+    const all = getState().lists, l = all.find((x) => x.id === list);
     return [
       el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Sourcing Lists'), el('p', { class: 'muted' }, 'Brands to keep an eye out for, with pictures of the item and its tag')), button('New list', () => nameDialog()), l && act2(D.plus, 'Add a brand', () => editDialog({ list: l.id }), 'primary')),
-      !l && el('div', { class: 'panel empty' }, el('p', {}, 'No lists yet. Save one from Trending Brands, or start your own.'), el('div', { class: 'row', style: 'justify-content:center' }, button('Open Trending Brands', () => show('brands'), 'primary'), button('Start my own', () => nameDialog()))),
-      l && el('div', { class: 'row fhead' }, which || el('h2', { class: 'grow' }, l.name), which && el('span', { class: 'grow' }), button('Print or save as PDF', () => print()), act2(D.file, 'Export CSV', () => csv(l.rows)), button('Rename', () => nameDialog(l), 'plain'), button('Delete', () => { if (confirm(`Delete “${l.name}” and its pictures?`)) act('dropList', { id: l.id }, 'List deleted.'); }, 'danger')),
+      !l && all.length > 0 && el('div', { class: 'lboxes' }, all.map(box)),
+      l && el('div', {}, button('‹ All lists', () => goTo(''), 'plain')),
+      !all.length && el('div', { class: 'panel empty' }, el('p', {}, 'No lists yet. Save one from Trending Brands, or start your own.'), el('div', { class: 'row', style: 'justify-content:center' }, button('Open Trending Brands', () => show('brands'), 'primary'), button('Start my own', () => nameDialog()))),
+      l && el('div', { class: 'row fhead lhead', style: tinted(l) }, el('h2', { class: 'grow' }, l.name), button('Print or save as PDF', () => print()), act2(D.file, 'Export CSV', () => csv(l.rows)), button('Name and color', () => nameDialog(l), 'plain'), button('Delete', () => { if (confirm(`Delete “${l.name}” and its pictures?`)) act('dropList', { id: l.id }, 'List deleted.'); }, 'danger')),
       l && el('h2', { class: 'onpaper' }, l.name),
       l && (l.rows.length ? el('div', { class: 'cards fcards' }, l.rows.map(card(l))) : el('div', { class: 'panel empty' }, 'This list is empty. Choose Add a brand.')),
     ];

@@ -493,13 +493,13 @@ function itemTable() {
   for (const id of picked) if (!ids.has(id)) picked.delete(id);
   const all = el('input', { type: 'checkbox', 'aria-label': 'Select all', checked: list.length > 0 && picked.size === list.length, onchange: (e) => { picked.clear(); if (e.target.checked) list.forEach((i) => picked.add(i.id)); refreshTable(); } });
   return [
-    picked.size > 0 && el('div', { class: 'panel row' }, el('b', {}, `${picked.size} selected`), !WEB && [button('List on…', () => listDialog([...picked]), 'primary'), button('Remove from…', () => delistDialog([...picked]))], button('Change price', priceDialog), button('Add label', labelDialog), button('Delete', () => deleteDialog([...picked]), 'danger push')),
     list.length && layout === 'cards' ? [el('label', { class: 'check all' }, all, 'Select all'), el('div', { class: 'cards' }, list.slice(0, drawn).map(itemCard))]
       : list.length ? el('div', { class: `tablewrap ${layout}` }, el('table', {}, el('thead', {}, el('tr', {}, el('th', {}, all), ['', 'Item', 'Marketplaces'].map((h) => el('th', {}, h)), el('th', { class: 'num' }, 'Price'), el('th', {}, ''))),
         el('tbody', {}, list.slice(0, drawn).map((i) => el('tr', { class: stage(i) === 'draft' && 'unlisted' }, el('td', {}, pickBox(i)),
           el('td', {}, el('div', { class: 'thumb' }, i.d.photos[0] ? photo(i.d.photos[0]) : icon(ICONS.inventory))), el('td', {}, nameOf(i)), el('td', {}, chipsOf(i)), el('td', { class: 'num' }, usd(i.d.price)), el('td', {}, actsOf(i))))))) : el('div', { class: 'panel empty' }, !state.items.length ? 'No items yet. Import a CSV or add your first item.' : filter.status === 'draft' && !filter.q ? 'Everything you own is listed somewhere.' : 'No items match.'),
     list.length > drawn && el('div', { class: 'foot' }, button(`Show ${Math.min(PAGE, list.length - drawn)} more`, () => { drawn += PAGE; refreshTable(); }), button(`Show all ${list.length}`, () => { drawn = Infinity; refreshTable(); }, 'plain')),
     el('p', { class: 'muted' }, `${list.length} of ${state.items.length} items`),
+    picked.size > 0 && el('div', { class: 'panel row pickbar', role: 'group', 'aria-label': 'Selected items' }, el('b', {}, `${picked.size} selected`), !WEB && [button('List on…', () => listDialog([...picked]), 'primary'), button('Remove from…', () => delistDialog([...picked]))], button('Change price', priceDialog), button('Add label', labelDialog), button('Delete', () => deleteDialog([...picked]), 'danger push')),
   ].flat().filter(Boolean);
 }
 const BIN = 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3';
@@ -862,6 +862,21 @@ function viewTodo() {
 // ---------- Automations ----------
 
 const RULE = { share: 'Share my closet to followers', follow: 'Follow people who follow me', offer: 'Send offers to people who liked an item', relist: 'Relist older items' };
+// Which offers from buyers to take. Only the boxes the chosen rule uses are shown.
+function acceptRow(mp, v) {
+  const id = `${mp}.accept`, box = (k, before, after, props) => el('label', { class: 'check' }, before, el('input', { name: `${id}.${k}`, type: 'number', value: v[k] ?? '', style: 'width:76px', ...props }), el('span', {}, after));
+  const on = check(`${id}.on`, 'Accept good offers from buyers', v.on), by = select(`${id}.by`, [['price', 'By my price'], ['profit', 'By profit'], ['amount', 'By exact amount']], v.by);
+  const percent = box('percent', 'At least', '% of my price', { min: 5, max: 100 }), profit = box('profit', 'At least', '% profit on what I paid', { min: 0, max: 1000 }), amount = box('amount', '$', '', { min: 0.01, step: 0.01 }), note = el('p', { class: 'muted' });
+  const show = () => {
+    percent.hidden = by.value !== 'price'; profit.hidden = by.value !== 'profit'; amount.hidden = by.value === 'price';
+    amount.lastChild.textContent = by.value === 'profit' ? 'or more if I haven’t entered what I paid' : 'or more';
+    amount.querySelector('input').required = by.value === 'amount' && on.querySelector('input').checked;
+    note.textContent = { price: 'On a $50 item, 75% takes offers of $37.50 or more.', profit: 'If you paid $20, 50% takes offers of $30 or more, before fees. Leave the $ box empty to skip items with no cost.', amount: 'The same amount counts for every item, so $20 also takes $20 on a $100 item.' }[by.value];
+  };
+  by.setAttribute('aria-label', 'Accept offers'); by.onchange = show; on.onchange = show; show();
+  return el('div', { style: 'margin-top:10px' }, el('div', { class: 'row' }, el('span', { class: 'grow' }, on), by, percent, profit, amount, box('cap', '', 'a day at most', { min: 1 })), note,
+    el('p', { class: 'muted' }, 'Accepting is a sale you have to honor. TinyHub looks every 5 minutes, and never accepts less than you paid. Works on eBay only, through its official connection.', !keys.ebayRefresh && ' That isn’t connected yet.'));
+}
 function viewAuto() {
   const s = state.settings;
   const f = el('form', { onsubmit: (e) => {
@@ -876,7 +891,7 @@ function viewAuto() {
     check('browserOk', 'I understand the risk. Allow browser automation.', s.browserOk)),
   el('div', { class: 'panel' }, el('h3', {}, 'Remove sold items automatically'), el('p', { class: 'muted' }, 'Vinted and Facebook always need you: you’ll get a link to each listing.'),
     el('div', { class: 'grid' }, MARKET_IDS.filter((m) => MARKETS[m].mode !== 'assist').map((m) => check(`del.${m}`, name(m), s.autoDelist[m])))),
-  Object.entries(s.rules).map(([mp, rs]) => el('div', { class: 'panel' }, el('h3', {}, name(mp)), Object.entries(rs).map(([r, v]) => el('div', { class: 'row', style: 'margin-top:10px' },
+  Object.entries(s.rules).map(([mp, rs]) => el('div', { class: 'panel' }, el('h3', {}, name(mp)), Object.entries(rs).map(([r, v]) => r === 'accept' ? acceptRow(mp, v) : el('div', { class: 'row', style: 'margin-top:10px' },
     el('span', { class: 'grow' }, check(`${mp}.${r}.on`, mp !== 'ebay' && r === 'relist' ? 'Queue older items for me to relist' : RULE[r], v.on)),
     [['percent', '% off'], ['days', 'days old'], ['cap', 'a day at most']].filter(([k]) => k in v).map(([k, l]) => el('label', { class: 'check' }, el('input', { name: `${mp}.${r}.${k}`, type: 'number', value: v[k], style: 'width:76px' }), l)))))),
   el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save automations')));
@@ -1715,11 +1730,10 @@ function settingParts() {
   } });
   return [
     el('div', { class: 'top' }, el('h1', {}, 'Settings')),
-    setting('look', 'Appearance', el('span', { class: 'muted', id: 'look-now' }, lookText()), ...appearance()),
-    setting('prices', 'Prices', null, pricing),
-    (!WEB || onShared()) && el('h2', {}, 'Marketplaces and sales'),
-    setting('sites', 'Marketplaces', light(MARKET_IDS.some((m) => signedIn(m)[0] === 'bad') ? 'bad' : MARKET_IDS.some((m) => signedIn(m)[0] === 'good') ? 'good' : 'off', `${MARKET_IDS.filter((m) => signedIn(m)[0] === 'good').length} of ${MARKET_IDS.length} signed in`), ...sites, state.items.length > 0 && firstStore()),
+    el('h2', {}, 'Marketplaces and sales'),
     setting('checks', 'Sale checks', light(s.paused || (!slowWatch() && !fastWatch()) ? 'off' : 'good', watchText()), saleChecks),
+    setting('sites', 'Marketplaces', light(MARKET_IDS.some((m) => signedIn(m)[0] === 'bad') ? 'bad' : MARKET_IDS.some((m) => signedIn(m)[0] === 'good') ? 'good' : 'off', `${MARKET_IDS.filter((m) => signedIn(m)[0] === 'good').length} of ${MARKET_IDS.length} signed in`), ...sites, state.items.length > 0 && firstStore()),
+    setting('prices', 'Prices', null, pricing),
     onShared() && setting('watch', 'Online sale checks', el('span', { class: 'muted' }, 'With your PC off'), watchPanel()),
     setting('nifty', 'Nifty', light(!state.nifty.on ? 'off' : state.nifty.status === 'ok' ? 'good' : 'bad', !state.nifty.on ? 'Not connected' : state.nifty.status === 'ok' ? 'Connected' : 'Needs you'), state.nifty.on ? el('p', { class: state.nifty.status === 'ok' ? 'good' : 'error' }, niftyLine()) : el('p', { class: 'muted' }, 'Not connected.'),
       el('p', { class: 'muted' }, 'Keeps TinyHub matched to Nifty while you use both. It copies your whole Nifty inventory three times a day, and asks for new sales every 30 seconds. TinyHub only reads from Nifty and never changes anything there.'),
@@ -1762,6 +1776,8 @@ function settingParts() {
           keys.ebayRefresh && slow('Import my eBay listings', 'Importing…', async () => { const r = await send('ebayImport'); toast(`${r.added} added, ${r.updated} matched, ${r.known} already linked.`); }), keys.ebayRefresh && slow('Load my policies', 'Loading…', loadAcct), keys.ebayRefresh && button('Disconnect', async () => { await act('ebayDisconnect'); keys = await secrets.get(); render(); }))),
       acct && !acct.loc.length && el('div', { class: 'row' }, 'Add where you ship from: ', zip, slow('Add', 'Adding…', async () => { await send('ebayLocation', { zip: zip.value }); await loadAcct(); })), defaults),
     setting('costs', 'AI costs', null, el('div', { id: 'dev' }, developer())),
+    el('h2', {}, 'Accessibility'),
+    setting('look', 'Appearance', el('span', { class: 'muted', id: 'look-now' }, lookText()), ...appearance()),
     el('h2', {}, 'About'),
     setting('share', 'Share TinyHub', null, ...sharePart()),
     el('p', { class: 'foot' }, button('About this TinyHub', aboutPress, 'plain')),

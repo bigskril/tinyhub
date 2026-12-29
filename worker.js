@@ -802,6 +802,7 @@ async function runRules() {
       if (left) try { await fn(left); } catch (e) { await note(mp, `${name}: ${e.message}`, true); }
       if (left) await runJobs(Date.now() + 3 * 60000, 'delist'); // a sale found meanwhile comes first
     };
+    await attempt('accept', (left) => acceptOffers(left));
     await attempt('relist', (left) => change((s) => {
       const due = cat.relistDue(s, mp).filter((i) => !s.jobs.some((j) => j.type === 'relist' && j.mp === mp && j.itemId === i.id && j.status !== 'done')).slice(0, left);
       for (const i of due) cat.addJob(s, 'relist', mp, i.id);
@@ -829,6 +830,28 @@ async function repeat(mp, rule, url, recipe, max) {
     if (r.blocked) s.checks[mp] = { ...s.checks[mp], at: Date.now(), status: 'blocked', detail: 'The site asked for a human check. TinyHub is staying away until you open the site yourself.' };
     cat.log(s, mp, `${rule}: ${r.n} done. ${r.why || ''}`.trim(), !!r.why);
   });
+}
+
+// Accepting is a sale, so everything is checked again right before each one.
+async function acceptOffers(left) {
+  const taken = new Set(), usd = (n) => `$${n.toFixed(2)}`;
+  for (const o of (await ebay.waitingOffers()).sort((a, b) => b.offer - a.offer)) {
+    if (taken.size >= left) return;
+    if (taken.has(o.itemId) || o.qty !== 1) continue; // eBay doesn't say if an offer for several is each or in total
+    const s = await load(), item = s.items.find((i) => i.links.ebay?.id === o.itemId), key = `accept.${o.id}`;
+    const rule = s.settings.rules.ebay.accept; if (s.settings.paused || !rule.on) return;
+    if (s.offered?.[key]) continue; // eBay already refused this one
+    if (item && (item.status !== 'active' || s.sales.some((x) => x.state === 'review' && x.candidates?.includes(item.id)))) continue; // sold, or maybe sold, somewhere else
+    if (!cat.takesOffer(rule, { offer: o.offer, price: o.price ?? (item ? cat.priceFor(s, item, 'ebay') : null), cost: item?.d.cost ?? null })) continue;
+    const title = item?.title || o.title || `listing ${o.itemId}`;
+    let failed = null;
+    try { await ebay.acceptOffer(o); taken.add(o.itemId); } catch (e) { if (e.retry) throw e; failed = e.message; }
+    await change((now) => {
+      if (failed) { now.offered ||= {}; now.offered[key] = Date.now(); } else cat.spend(now, 'ebay', 'accept', 1);
+      cat.log(now, 'ebay', failed ? `Offer of ${usd(o.offer)} not accepted for ${title}: ${failed}` : `Accepted ${usd(o.offer)} for ${title}`, !!failed);
+    });
+    if (!failed) await chrome.notifications.create(`accept-${o.id}`, { type: 'basic', iconUrl: 'icons/128.png', title: `eBay offer accepted: ${usd(o.offer)}`, message: title }).catch(() => {});
+  }
 }
 
 async function sendOffers(state, mp, percent, left) {
@@ -1336,7 +1359,7 @@ const EDITS = {
   undoBooks: (s, m) => statements.undoBooks(s, m.id),
   addFind: (s, m) => finder.addFind(s, m.find),
   addToList: (s, m) => finder.addToList(s, m),
-  renameList: (s, m) => finder.renameList(s, m.id, m.name),
+  renameList: (s, m) => finder.renameList(s, m.id, m.name, m.color),
   deleteReview: (s, m) => statements.deleteReview(s, m.id),
   saveSub: (s, m) => subs.saveSub(s, m.sub),
   endSub: (s, m) => subs.endSub(s, m.id, m.on),

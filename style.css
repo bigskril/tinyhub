@@ -348,3 +348,12 @@ progress { appearance: none; height: 8px; border: 0; } progress::-webkit-progres
 .receipt { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .testbar { position: fixed; z-index: 30; left: 50%; top: calc(6px + env(safe-area-inset-top)); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 14px; border-radius: 999px; background: #f5c542; color: #1b1400; font-size: 13px; font-weight: 700; white-space: nowrap; }
 .phone .testbar { top: auto; bottom: calc(84px + env(safe-area-inset-bottom)); }
+
+/* Selected items: the bar stays in view while you scroll the inventory */
+.pickbar { position: sticky; bottom: 16px; z-index: 4; margin: 12px 0 0; border-color: var(--accent); box-shadow: 0 6px 24px #0005; }
+/* Sourcing lists, one box each */
+.lboxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(236px, 100%), 1fr)); gap: 14px; }
+.lbox { --c: var(--edge); position: relative; border: 1px solid var(--line); border-top: 6px solid var(--c); border-radius: 14px; background: color-mix(in srgb, var(--c) 16%, var(--panel)); }
+.lbox .lopen { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 6px; width: 100%; height: 100%; min-height: 124px; padding: 14px 52px 14px 16px; border: 0; border-radius: 9px; background: none; text-align: left; white-space: normal; font-weight: 400; }
+.lbox .lopen b { font-size: 17px; font-weight: 650; overflow-wrap: anywhere; } .lnames { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .lbox:hover { border-color: var(--c); }
+.lbox .ledit { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; } .ledit svg { width: 18px; height: 18px; } .lhead[style*="--c"] { padding-left: 12px; border-left: 6px solid var(--c); }

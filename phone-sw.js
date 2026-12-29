@@ -1,7 +1,7 @@
 // Phone app only: the newest files when online, the last ones seen when there is no signal. Your data is never in here.
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
-// Alerts from the server, also while TinyHub is closed.
+// Alerts from the server, also while Flow State is closed.
 self.addEventListener('push', (e) => { const { title, body } = e.data.json(); e.waitUntil(self.registration.showNotification(title, { body, icon: 'icons/128.png' })); });
 self.addEventListener('notificationclick', (e) => { e.notification.close(); e.waitUntil(self.clients.matchAll({ type: 'window' }).then(([open]) => (open ? open.focus() : self.clients.openWindow('./')))); });
 self.addEventListener('fetch', (e) => {

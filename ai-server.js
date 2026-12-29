@@ -1,4 +1,4 @@
-// TinyHub AI server: a Cloudflare Worker that lets people who join or are invited use AI on your account, without ever seeing your keys.
+// Flow State AI server: a Cloudflare Worker that lets people who join or are invited use AI on your account, without ever seeing your keys.
 // Cloudflare updates it from GitHub by itself (wrangler.toml).
 // Bindings: DB (a D1 database), and the secrets TOKEN (Developer > People > Copy server token), CLAUDE_KEY and OPENAI_KEY (one is enough). GOOGLE_ID and GOOGLE_SECRET add Sign in with Google.
 // EMAIL (wrangler.toml) and the secret OWNER_EMAIL let the Developer password ask for a code by email.
@@ -17,7 +17,7 @@ const reply = (body, status = 200) => new Response(JSON.stringify(body), { statu
 const no = (message, status) => reply({ error: { type: 'tinyhub', message } }, status);
 const hash = async (text) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
-// Only what TinyHub itself sends gets through, so a code can't be used for longer or dearer prompts. Keep in step with lib/ai.js.
+// Only what Flow State itself sends gets through, so a code can't be used for longer or dearer prompts. Keep in step with lib/ai.js.
 const MOST_TOKENS = 32000, MOST_SEARCHES = 10, MOST_BYTES = 40e6;
 const AIS = {
   '/v1/messages': { url: 'https://api.anthropic.com/v1/messages', key: 'CLAUDE_KEY', models: ['claude-haiku-5-5', 'claude-sonnet-5-6'], fields: ['model', 'max_tokens', 'fallbacks', 'system', 'messages', 'output_config', 'stream', 'tools', 'container'], headers: (key) => ({ 'x-api-key': key, 'anthropic-version': '2026-10-21', 'anthropic-beta': 'server-side-fallback-2026-07-01' }) },
@@ -47,7 +47,7 @@ const setUp = (db) => (ready ||= db.batch([
   'CREATE TABLE IF NOT EXISTS logins (id TEXT PRIMARY KEY, account TEXT NOT NULL, email TEXT NOT NULL, salt TEXT NOT NULL, pass TEXT NOT NULL)', // id: g:Google's number for the person, or e:email
   'CREATE INDEX IF NOT EXISTS logins_email ON logins (email)',
   'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, account TEXT NOT NULL)', // one per signed-in device
-  // shortcut: sync keys sit beside the data they lock. Keep them in a separate store if TinyHub grows beyond people you know.
+  // shortcut: sync keys sit beside the data they lock. Keep them in a separate store if Flow State grows beyond people you know.
   'CREATE TABLE IF NOT EXISTS sync_keys (account TEXT PRIMARY KEY, key TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS watches (account TEXT PRIMARY KEY, secret TEXT NOT NULL, seen TEXT, checked INTEGER NOT NULL, ok INTEGER NOT NULL, status TEXT NOT NULL)', // online sale checks
   'CREATE TABLE IF NOT EXISTS phones (id TEXT PRIMARY KEY, account TEXT NOT NULL, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL)', // where alerts go
@@ -101,7 +101,7 @@ async function login(request, env, url, month, day, me) {
   if (!google && !making) return known && await locked(known.salt, b.pass) === known.pass ? enter(env, known.account) : no('That email and password don’t match.', 401);
   if (known) {
     if (making) return no('There is already an account with this email. Sign in instead.', 409);
-    return me && me.id !== known.account ? no('That Google account already has its own TinyHub account. Sign out here first.', 409) : enter(env, known.account);
+    return me && me.id !== known.account ? no('That Google account already has its own Flow State account. Sign out here first.', 409) : enter(env, known.account);
   }
   // Nobody has proved an email with a password is theirs, so Google never opens an account just because the email is the same.
   const other = await env.DB.prepare('SELECT id, account FROM logins WHERE email = ?1 AND account <> ?2').bind(email, me?.id || '').first();
@@ -112,7 +112,7 @@ async function login(request, env, url, month, day, me) {
     account = await hash(newCode());
     if (!await env.DB.prepare(JOIN).bind(account, name, month, '', day, origin).first()) {
       const { open } = await env.DB.prepare('SELECT open FROM limits').first();
-      return open ? no('Too many new accounts today. Try again tomorrow.', 429) : no('New accounts are closed right now. Ask whoever shared TinyHub with you.', 403);
+      return open ? no('Too many new accounts today. Try again tomorrow.', 429) : no('New accounts are closed right now. Ask whoever shared Flow State with you.', 403);
     }
   }
   const salt = newCode();
@@ -129,7 +129,7 @@ async function enter(env, account) {
   await env.DB.prepare('INSERT INTO sessions (id, account) VALUES (?1, ?2)').bind(await hash(code), account).run();
   return reply({ code, name: who.name, shop: who.shop || '', photo: who.photo || '', banner: who.banner || '' });
 }
-const OFF = 'This account is turned off. Ask whoever shared TinyHub with you.';
+const OFF = 'This account is turned off. Ask whoever shared Flow State with you.';
 /** A new password signs out every other device. */
 async function newPass(request, env, account, session) {
   const { pass } = await request.json().catch(() => ({}));
@@ -178,13 +178,13 @@ async function ownerCode(env, path, code) {
   const fresh = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
   await env.DB.prepare('DELETE FROM pairs WHERE data = ?1').bind('owner').run(); // only the newest code works
   await env.DB.prepare('INSERT INTO pairs (id, data, until) VALUES (?1, ?2, ?3)').bind(await id(fresh), 'owner', Date.now() + 600000).run();
-  try { await env.EMAIL.send({ to: env.OWNER_EMAIL, from: { email: 'code@tinyhub.us', name: 'TinyHub' }, subject: `${fresh} is your TinyHub code`, text: `Your TinyHub Developer code is ${fresh}. It works once, for 10 minutes.\n\nIf you didn’t ask for it, someone knows your Developer password. Change it.` }); }
+  try { await env.EMAIL.send({ to: env.OWNER_EMAIL, from: { email: 'code@tinyhub.us', name: 'Flow State' }, subject: `${fresh} is your Flow State code`, text: `Your Flow State Developer code is ${fresh}. It works once, for 10 minutes.\n\nIf you didn’t ask for it, someone knows your Developer password. Change it.` }); }
   catch (e) { return no(`Cloudflare couldn’t send the email (${e.code || 'unknown reason'}). Check the steps in the README.`, 502); }
   return reply({ ok: true });
 }
 
 async function owner(request, env, path, month, day) {
-  if (!isOwner(request, env)) return no('This server belongs to another copy of TinyHub. Use Copy server token, then save it in Cloudflare as the secret TOKEN.', 401);
+  if (!isOwner(request, env)) return no('This server belongs to another copy of Flow State. Use Copy server token, then save it in Cloudflare as the secret TOKEN.', 401);
   const { method } = request, id = path.slice(8), body = ['POST', 'PUT', 'PATCH'].includes(method) ? await request.json() : {};
   if (path.startsWith('/owner/')) return method === 'POST' ? ownerCode(env, path, body.code) : no('Not found.', 404);
   if (path === '/limits' && method === 'PUT') {
@@ -312,14 +312,14 @@ async function takePair(request, env) {
 }
 
 // ---------- Sign in with Google ----------
-// Google sends people back here, because every copy of TinyHub has its own address and Google only accepts ones it knows.
+// Google sends people back here, because every copy of Flow State has its own address and Google only accepts ones it knows.
 // This server adds the secret to the exchange. Sign-ins pass through and are never kept, and no email is read here.
 const WEB_APP = 'https://tinyhub.us/'; // where the web version lives
 function googleBack(url) {
   const id = /^[\w-]+\.([a-p]{32}|web|test)$/.exec(url.searchParams.get('state') || '')?.[1]; // only ever to a browser extension or the web version
   if (id === 'test') return Response.redirect(`https://${TEST_HOST}/t/phone.html#google&${url.searchParams}`, 302);
   if (id === 'web') return Response.redirect(`${WEB_APP}#google&${url.searchParams}`, 302);
-  return id ? Response.redirect(`https://${id}.chromiumapp.org/gmail?${url.searchParams}`, 302) : no('This Google sign-in didn’t come from TinyHub.', 400);
+  return id ? Response.redirect(`https://${id}.chromiumapp.org/gmail?${url.searchParams}`, 302) : no('This Google sign-in didn’t come from Flow State.', 400);
 }
 async function googleToken(request, env, origin) {
   const b = await request.json(), pick = b.grant_type === 'authorization_code' ? { code: b.code, code_verifier: b.code_verifier, redirect_uri: `${origin}/google/back` } : { refresh_token: b.refresh_token };
@@ -493,7 +493,7 @@ async function checkShop(env, w) {
   try {
     let k; try { k = await unlock(env, w.secret); } catch { k = null; }
     const r = k ? await askShop(w.mp, k) : { bad: 'signin' };
-    if (r.bad) { await set('status = ?3', r.bad); await alertPhones(env, w.account, { title: `${SHOPS[w.mp]} needs you`, body: 'Its online checks have stopped. Open Sales in TinyHub on your PC and connect it again.' }); return; }
+    if (r.bad) { await set('status = ?3', r.bad); await alertPhones(env, w.account, { title: `${SHOPS[w.mp]} needs you`, body: 'Its online checks have stopped. Open Sales in Flow State on your PC and connect it again.' }); return; }
     if (r.sales.length) {
       // Saved first, and only if nothing changed meanwhile, so one sale alerts once.
       const saved = await env.DB.prepare('UPDATE shops SET secret = ?3 WHERE account = ?1 AND mp = ?2 AND secret = ?4 RETURNING mp').bind(w.account, w.mp, await lock(env, { ...k, told: [...k.told, ...r.sales].slice(-200) }), w.secret).first();
@@ -520,7 +520,7 @@ async function shopRoutes(env, id, method, body) {
   let url; try { url = new URL(body.url); } catch { /* Refused below. */ }
   if (url?.protocol !== 'https:' || url.port || !(url.hostname === host || url.hostname.endsWith(`.${host}`)) || typeof body.cookies !== 'string' || body.cookies.length > 16000 || /[\r\n]/.test(body.cookies)) return no('That could not be read.', 400);
   const now = { url: url.href, cookies: body.cookies, live, sold: body.sold, told: k?.told || [] }, r = await askShop(body.mp, now).catch(() => ({ bad: 'blocked' }));
-  if (r.bad || r.sales.length) return no({ signin: `${SHOPS[body.mp]} didn’t accept your sign-in from the server. Nothing was saved.`, blocked: `${SHOPS[body.mp]} refused the TinyHub server. Nothing was saved. It is still checked from this browser while your PC is on.` }[r.bad] || 'The server got a different page than this browser does. Nothing was saved.', 400);
+  if (r.bad || r.sales.length) return no({ signin: `${SHOPS[body.mp]} didn’t accept your sign-in from the server. Nothing was saved.`, blocked: `${SHOPS[body.mp]} refused the Flow State server. Nothing was saved. It is still checked from this browser while your PC is on.` }[r.bad] || 'The server got a different page than this browser does. Nothing was saved.', 400);
   await env.DB.prepare("INSERT INTO shops (account, mp, secret, checked, ok, status) VALUES (?1, ?2, ?3, ?4, ?4, '') ON CONFLICT (account, mp) DO UPDATE SET secret = excluded.secret, checked = excluded.checked, ok = excluded.ok, status = ''").bind(id, body.mp, await lock(env, now), Date.now()).run();
   return reply({ ok: true });
 }
@@ -625,7 +625,7 @@ async function watchRoutes(request, env, path, id) {
   if (!text(body.endpoint, 1000) || site?.protocol !== 'https:' || !PUSH_SITES.test(site.hostname) || !/^[\w-]{87}$/.test(body.p256dh) || !/^[\w-]{22}$/.test(body.auth)) return no('This browser’s alerts can’t be used. Try Chrome on your phone.', 400);
   const saved = await env.DB.prepare('INSERT INTO phones (id, account, endpoint, p256dh, auth) SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT COUNT(*) FROM phones WHERE account = ?2 AND id <> ?1) < ?6 ON CONFLICT (id) DO UPDATE SET account = excluded.account, p256dh = excluded.p256dh, auth = excluded.auth RETURNING id').bind(await hash(body.endpoint), id, body.endpoint, body.p256dh, body.auth, MOST_PHONES).first();
   if (!saved) return no(`Alerts are already on for ${MOST_PHONES} devices. Turn one off first.`, 400);
-  return reply({ sent: await alertPhones(env, id, { title: 'Alerts are on', body: 'TinyHub will tell you here when something sells.' }) > 0 });
+  return reply({ sent: await alertPhones(env, id, { title: 'Alerts are on', body: 'Flow State will tell you here when something sells.' }) > 0 });
 }
 
 const LINKS = { '/download': `https://github.com/${REPO}/archive/refs/heads/main.zip`, '/help': `https://github.com/${REPO}/issues` }; // so people see tinyhub.us
@@ -673,7 +673,7 @@ async function answer(request, env) {
   }
   if (!env[ai.key]) return no('This AI isn’t set up on the shared server. Pick the other one in Settings > AI.', 501);
   const body = await request.text();
-  if (body.length > MOST_BYTES || !allowed(ai, body)) return no('The shared AI server doesn’t allow this request. Both copies of TinyHub may need an update.', 400);
+  if (body.length > MOST_BYTES || !allowed(ai, body)) return no('The shared AI server doesn’t allow this request. Both copies of Flow State may need an update.', 400);
   if (!await env.DB.prepare(COUNT).bind(id, month).first()) return no(`${who.month === month && who.used >= who.most || !who.most ? 'You’ve used all your AI credits' : 'Everyone together has used up the shared AI credits'} for this month. They start again on the 1st.`, 403);
 
   const res = await fetch(ai.url, { method: 'POST', headers: { 'content-type': 'application/json', ...ai.headers(env[ai.key]) }, body });

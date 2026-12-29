@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#08070d">
+  <meta name="theme-color" content="#050505">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="TinyHub">
-  <title>TinyHub</title>
+  <meta name="apple-mobile-web-app-title" content="Flow State">
+  <title>Flow State</title>
   <link rel="manifest" href="phone-manifest.json">
   <link rel="icon" href="icons/32.png">
   <link rel="apple-touch-icon" href="icons/128.png">
@@ -28,7 +28,7 @@
   document.body.append(...page.body.children);
   await import('./worker.js');
   await import('./app.js');
-  navigator.storage?.persist?.(); // asks the phone not to clear TinyHub's data when space runs low
+  navigator.storage?.persist?.(); // asks the phone not to clear Flow State's data when space runs low
   if ('serviceWorker' in navigator) {
     await navigator.serviceWorker.register('phone-sw.js');
     // Everything this first visit loaded is kept, so the app also opens without a signal.

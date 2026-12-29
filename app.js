@@ -191,7 +191,7 @@ function viewHome() {
     subs.due(),
     ...(PHONE || easy() ? [tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['To ship', toShip(state).length]]), ...needsYou, !easy() && el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'How you’re doing'), range)] : []),
     canJoin(keys) && el('div', { class: 'panel' }, el('h3', {}, 'Create your account'), el('p', { class: 'muted' }, 'It turns on AI and keeps your phone and PC the same.'), el('div', { class: 'foot' }, button('Create account', () => go('account'), 'primary'))),
-    !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), WEB ? !PHONE ? [el('p', { class: 'muted' }, 'To connect your stores, add the TinyHub extension to this browser, then sign in there too. Here you can add items yourself, value finds and see your numbers.'), el('div', { class: 'foot' }, button('Get the extension', getExtension, 'primary'))] : syncOn() ? el('p', { class: 'muted' }, 'Items you add here or on your PC show up on both.') : [el('p', { class: 'muted' }, 'Turn on Phone and PC sync to bring them over from your PC.'), button('Open sync', () => openSetting('sync'), 'primary')] : [el('p', { class: 'muted' }, 'Connect a store and TinyHub reads what you have for sale. You can also connect Nifty, or import a CSV.'), el('div', { class: 'foot' }, button('Connect a store', () => go('account'), 'primary'), button('Connect Nifty', () => openSetting('nifty')), button('Go to Inventory', () => go('inventory')))]),
+    !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), WEB ? !PHONE ? [el('p', { class: 'muted' }, 'To connect your stores, add the Flow State extension to this browser, then sign in there too. Here you can add items yourself, value finds and see your numbers.'), el('div', { class: 'foot' }, button('Get the extension', getExtension, 'primary'))] : syncOn() ? el('p', { class: 'muted' }, 'Items you add here or on your PC show up on both.') : [el('p', { class: 'muted' }, 'Turn on Phone and PC sync to bring them over from your PC.'), button('Open sync', () => openSetting('sync'), 'primary')] : [el('p', { class: 'muted' }, 'Connect a store and Flow State reads what you have for sale. You can also connect Nifty, or import a CSV.'), el('div', { class: 'foot' }, button('Connect a store', () => go('account'), 'primary'), button('Connect Nifty', () => openSetting('nifty')), button('Go to Inventory', () => go('inventory')))]),
     ...tucked('homemore', 'More numbers', easy() && range, tiles([['Total sales', usd(r.revenue), r.revenue, was?.revenue], ['Items sold', r.sales, r.sales, was?.sales], ['Profit', usd(r.profit), r.profit, was?.profit], ['Active items', state.items.filter((i) => i.status === 'active' && i.markets.length).length]]),
     gapsRow(r),
     ...goalsSection(),
@@ -251,7 +251,7 @@ function saleBody(s, item) {
   const foot = el('div', { class: 'foot' });
   const no = button('Not a sale', () => act('dismissSale', { saleId: s.id }), 'plain');
   if (s.state === 'review') {
-    box.append(el('p', { class: 'muted' }, `Not certain: ${s.why}. ${s.pageText ? `The ${s.mail ? 'email' : 'page'} says: ${s.pageText}` : s.orderNo ? `Receipt number ${s.orderNo}.${state.nifty.on ? ' TinyHub looks this up in Nifty and fills in the item by itself.' : ''}` : 'Open the order to see which item it was.'}`));
+    box.append(el('p', { class: 'muted' }, `Not certain: ${s.why}. ${s.pageText ? `The ${s.mail ? 'email' : 'page'} says: ${s.pageText}` : s.orderNo ? `Receipt number ${s.orderNo}.${state.nifty.on ? ' Flow State looks this up in Nifty and fills in the item by itself.' : ''}` : 'Open the order to see which item it was.'}`));
     if (!s.candidates.length) {
       const options = state.items.filter((i) => i.status === 'active' || (i.soldOn === s.mp && Date.now() - i.soldAt < 14 * 86400000)).sort((a, b) => b.markets.includes(s.mp) - a.markets.includes(s.mp) || a.title.localeCompare(b.title));
       box.append(pickItem(options, (id) => act('confirmSale', { saleId: s.id, itemId: id })));
@@ -269,7 +269,7 @@ function saleBody(s, item) {
     const waiting = job && ['waiting', 'running'].includes(job.status);
     box.append(el('div', { class: 'row' },
       check('', `Removed from ${name(mp)}`, s.removed.includes(mp), (e) => act('toggleRemoved', { saleId: s.id, mp, on: e.target.checked })),
-      !s.removed.includes(mp) && el('span', { class: waiting ? 'muted' : 'error' }, waiting ? 'TinyHub is removing it' : job?.error || ''),
+      !s.removed.includes(mp) && el('span', { class: waiting ? 'muted' : 'error' }, waiting ? 'Flow State is removing it' : job?.error || ''),
       !s.removed.includes(mp) && link('Open listing', item?.links[mp]?.url || state.settings.markets[mp].listUrl)));
   }
   if (s.state === 'open') foot.append(button(s.kind === 'double' ? 'Handled' : 'All removed', async () => {
@@ -312,9 +312,9 @@ function askRisk(title, points, label, fn) {
 }
 function quietRow([mp, w]) {
   const shop = name(mp), set = (data) => act('quietSet', { mp, ...data }, 'Done.');
-  const turnOn = () => askRisk(`Check ${shop} often?`, [`TinyHub reads your ${shop} sold list with this browser’s own sign-in, while the browser is open: every 3 minutes, or every 15 once your sale emails from ${shop} are arriving. No tab opens.`,
-    `${shop} may not allow automated reading. It could limit or close your account. That risk is yours.`, 'If the shop refuses or asks for a human check, TinyHub stops and tells you. You can turn this off at any time.'], 'I accept the risk, turn on', () => send('quietSet', { mp, on: true }));
-  const connect = () => askRisk(`Check ${shop} with your PC off?`, [`Your ${shop} sign-in is copied to the TinyHub server and kept there locked. Your password is not. Whoever holds a sign-in can act as you on ${shop}, so only do this if you trust the person who runs this server.`,
+  const turnOn = () => askRisk(`Check ${shop} often?`, [`Flow State reads your ${shop} sold list with this browser’s own sign-in, while the browser is open: every 3 minutes, or every 15 once your sale emails from ${shop} are arriving. No tab opens.`,
+    `${shop} may not allow automated reading. It could limit or close your account. That risk is yours.`, 'If the shop refuses or asks for a human check, Flow State stops and tells you. You can turn this off at any time.'], 'I accept the risk, turn on', () => send('quietSet', { mp, on: true }));
+  const connect = () => askRisk(`Check ${shop} with your PC off?`, [`Your ${shop} sign-in is copied to the Flow State server and kept there locked. Your password is not. Whoever holds a sign-in can act as you on ${shop}, so only do this if you trust the person who runs this server.`,
     `The server only reads your sold list, about every 5 minutes, and only while this browser isn’t doing it. It also keeps the titles of your ${shop} listings, to name what sold.`, `${shop} may not allow this, and will see visits from a new place. It could sign you out, or limit or close your account. That risk is yours.`,
     'You get a phone alert for each sale. Items come down from other shops when your PC is on. Turning this off deletes the sign-in from the server.'], 'I accept the risk, connect', async () => {
     if (!await chrome.permissions.request({ permissions: ['cookies'] })) throw new Error('The browser needs your OK to share that sign-in. Nothing was sent.');
@@ -375,13 +375,13 @@ function qrDialog(s, item) {
   modal('Shipping QR code', el('div', { class: 'qrbig' }, el('div', { class: 'row' }, el('div', { class: 'thumb' }, item?.d.photos[0] ? photo(item.d.photos[0]) : icon(ICONS.inventory)), el('b', {}, s.title)), el('img', { src: s.ship.qr, alt: 'QR code for this order’s shipping label' }), el('p', { class: 'muted' }, 'Show this at USPS. They scan it and print the label.')));
 }
 const gmailOn = () => (WEB ? !!keys.gmailRefresh : state.mail.on);
-const googleNote = 'Google shows TinyHub’s name and asks you to allow reading your email. If it says the app isn’t verified, choose Advanced, then continue. The sign-in passes through the server of whoever runs this TinyHub. Your emails never do.';
+const googleNote = 'Google shows Flow State’s name and asks you to allow reading your email. If it says the app isn’t verified, choose Advanced, then continue. The sign-in passes through the server of whoever runs this Flow State. Your emails never do.';
 const webGmail = (page) => slow([googleMark(), 'Connect Gmail'], 'Waiting for Google…', () => send('mailConnect', { page }), 'primary');
 /** Runs fn, or first asks for Gmail when this device can't read it yet. */
 function withGmail(why, page, fn) {
   if (gmailOn()) return fn();
   if (!WEB) return openSetting('gmail');
-  modal('Connect Gmail on this device', el('p', {}, why), el('p', {}, 'Choose the Google account that gets your shops’ emails. TinyHub can only read them, never send or delete.'), el('p', { class: 'muted' }, googleNote), el('div', { class: 'foot' }, webGmail(page), button('Not now', closeModal)));
+  modal('Connect Gmail on this device', el('p', {}, why), el('p', {}, 'Choose the Google account that gets your shops’ emails. Flow State can only read them, never send or delete.'), el('p', { class: 'muted' }, googleNote), el('div', { class: 'foot' }, webGmail(page), button('Not now', closeModal)));
 }
 /** One PDF with every label, each with its SKU or your own text at the bottom. */
 function printLabels(orders) {
@@ -595,7 +595,7 @@ function costDialog(show = 'missing') {
   };
   const which = select('show', [['missing', 'Missing a cost'], ['sold', 'Sold, missing a cost'], ['all', 'All items']], show);
   which.setAttribute('aria-label', 'Which items'); which.onchange = () => { show = which.value; drawnCosts = PAGE; draw(); };
-  modal('Add costs', el('p', { class: 'muted' }, `Type what you paid and press Enter for the next item. Each one saves by itself.${state.nifty.on ? ' Costs you type here stay in TinyHub and are not sent to Nifty.' : ''}`),
+  modal('Add costs', el('p', { class: 'muted' }, `Type what you paid and press Enter for the next item. Each one saves by itself.${state.nifty.on ? ' Costs you type here stay in Flow State and are not sent to Nifty.' : ''}`),
     el('div', { class: 'row' }, el('input', { type: 'search', class: 'grow', placeholder: 'Search title or SKU, like C-04', 'aria-label': 'Search items', oninput: (e) => { q = e.target.value.trim().toLowerCase(); drawnCosts = PAGE; draw(); } }), which),
     el('div', { class: 'row', style: 'margin:12px 0' }, el('span', { class: 'muted' }, 'Paid the same for all of these?'), fill, fillButton), rows,
     el('div', { class: 'foot' }, button('Done', closeModal, 'primary')));
@@ -626,7 +626,7 @@ const marketChecks = (on) => el('div', { class: 'grid' }, MARKET_IDS.map((mp) =>
 const checked = (f) => MARKET_IDS.filter((mp) => f.elements[mp].checked);
 
 // The final button on sites without an official connection. Remembered, and off until you turn it on.
-const pressCheck = () => el('div', {}, check('press', 'Press List for me', state.settings.press), el('p', { class: 'muted' }, 'Off: TinyHub fills each form and you press List. On: it presses List too, and stops if anything didn’t fill in. Poshmark, Mercari, Depop, Vinted and Facebook have no open seller connection and restrict bots, so an account could be limited. Connected eBay always lists by itself.'));
+const pressCheck = () => el('div', {}, check('press', 'Press List for me', state.settings.press), el('p', { class: 'muted' }, 'Off: Flow State fills each form and you press List. On: it presses List too, and stops if anything didn’t fill in. Poshmark, Mercari, Depop, Vinted and Facebook have no open seller connection and restrict bots, so an account could be limited. Connected eBay always lists by itself.'));
 // Lists items now or later. Nothing opens unless a site needs you.
 async function queueListing(jobs, runAt, press) {
   if (press !== state.settings.press) await act('saveSettings', { settings: { press } });
@@ -670,14 +670,14 @@ function delistDialog(ids) {
     for (const mp of markets) await act('addJobs', { ids: ids.filter((id) => cat.findItem(state, id)?.markets.includes(mp)), markets: [mp], job: 'delist' });
     closeModal(); picked.clear(); go('todo'); act('runNow');
   } }, marketChecks(() => false), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Remove listings'), button('Cancel', closeModal)));
-  modal(`Remove ${ids.length} item${ids.length === 1 ? '' : 's'} from…`, el('p', { class: 'muted' }, 'This ends the marketplace listings. The items stay in TinyHub.'), f);
+  modal(`Remove ${ids.length} item${ids.length === 1 ? '' : 's'} from…`, el('p', { class: 'muted' }, 'This ends the marketplace listings. The items stay in Flow State.'), f);
 }
 
 function deleteDialog(ids) {
   const items = ids.map((id) => cat.findItem(state, id)).filter(Boolean), live = items.filter((i) => i.status === 'active' && i.markets.length), one = items.length === 1;
   if (!items.length) return;
   modal(one ? 'Delete this item?' : `Delete ${items.length} items?`, one ? el('p', {}, items[0].title) : el('details', {}, el('summary', {}, 'See which ones'), el('ul', {}, items.slice(0, 100).map((i) => el('li', {}, i.title)), items.length > 100 && el('li', {}, `and ${items.length - 100} more`))),
-    live.length > 0 && el('p', { class: 'error' }, `${one ? 'It is' : `${live.length} of them ${live.length === 1 ? 'is' : 'are'}`} still for sale on a marketplace. Deleting here doesn’t take the listing down, and TinyHub will no longer watch it for double sales. Use Remove from… first if you want it gone.`),
+    live.length > 0 && el('p', { class: 'error' }, `${one ? 'It is' : `${live.length} of them ${live.length === 1 ? 'is' : 'are'}`} still for sale on a marketplace. Deleting here doesn’t take the listing down, and Flow State will no longer watch it for double sales. Use Remove from… first if you want it gone.`),
     el('p', { class: 'muted' }, `This can’t be undone. Photos and details go, and past sales stay in your Finances.${items.some((i) => i.nifty) ? ' Nothing is deleted in Nifty, and the next sync won’t bring these back.' : ''}`),
     el('div', { class: 'foot' }, slow(one ? 'Delete item' : `Delete ${items.length} items`, 'Deleting…', async () => { const n = await send('deleteItems', { ids: items.map((i) => i.id) }); picked.clear(); closeModal(); toast(`${plural(n, 'item')} deleted.`); }, 'danger'), button('Cancel', closeModal)));
 }
@@ -686,7 +686,7 @@ function askOne(title, label, input, go2) {
   const f = el('form', { onsubmit: async (e) => { e.preventDefault(); if (await go2(input.value)) { closeModal(); picked.clear(); } } }, field(label, input), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Apply'), button('Cancel', closeModal)));
   modal(title, f);
 }
-const priceDialog = () => askOne('Change price', 'Percent (use -10 to lower by 10%)', el('input', { type: 'number', min: -90, max: 500, value: -10, required: true }), (v) => act('bulkEdit', { ids: [...picked], change: { pricePercent: v } }, 'Prices changed in TinyHub. Live listings keep their price until you update them.'));
+const priceDialog = () => askOne('Change price', 'Percent (use -10 to lower by 10%)', el('input', { type: 'number', min: -90, max: 500, value: -10, required: true }), (v) => act('bulkEdit', { ids: [...picked], change: { pricePercent: v } }, 'Prices changed in Flow State. Live listings keep their price until you update them.'));
 const labelDialog = () => askOne('Add label', 'Label', el('input', { maxLength: 40, required: true }), (v) => act('bulkEdit', { ids: [...picked], change: { addLabel: v } }, 'Label added.'));
 
 // A table of new items. Copied spreadsheet cells can be pasted into it.
@@ -851,7 +851,7 @@ function editor(item, start, fix) {
   }
   modal(fix ? fix.label || `Finish on ${fixing}` : item ? 'Edit item' : 'New item', form);
   drawPhotos(); drawAspects(); title.oninput();
-  if (fix) { form.prepend(fix.jobs.map((j) => el('p', { class: 'error' }, `${name(j.mp)}: ${j.error}`)), el('p', { class: 'muted' }, `Fill in what’s missing below. TinyHub then lists it on ${fixing} for you, out of sight.`)); for (const j of [...fix.jobs].reverse()) sites.show(j.mp); }
+  if (fix) { form.prepend(fix.jobs.map((j) => el('p', { class: 'error' }, `${name(j.mp)}: ${j.error}`)), el('p', { class: 'muted' }, `Fill in what’s missing below. Flow State then lists it on ${fixing} for you, out of sight.`)); for (const j of [...fix.jobs].reverse()) sites.show(j.mp); }
   if (start?.unsure) unsure.append(toCheck(start.unsure) || el('p', { class: 'muted' }, 'Read it through before you list.'));
 }
 $('dialog').addEventListener('click', (e) => { if (e.target === $('dialog') && !$('dialog').querySelector('form')) closeModal(); });
@@ -877,7 +877,7 @@ function finishFrom(ids, n = 0) {
 }
 function clearQueue(jobs) {
   const live = jobs.filter((j) => j.type === 'delist').length, pressed = jobs.filter((j) => j.type !== 'delist' && j.pressed).length;
-  if (confirm([`Clear all ${plural(jobs.length, 'step')} that need you? Your items stay in TinyHub, and nothing changes on the marketplaces.`,
+  if (confirm([`Clear all ${plural(jobs.length, 'step')} that need you? Your items stay in Flow State, and nothing changes on the marketplaces.`,
     live && `${plural(live, 'listing')} still to be removed may still be up, so a sold item could sell twice. Check those first.`,
     pressed && `${plural(pressed, 'listing')} may already be up. Check before you list again.`].filter(Boolean).join('\n\n'))) act('cancelJobs', { ids: jobs.map((j) => j.id) }, 'Cleared.');
 }
@@ -925,7 +925,7 @@ function acceptRow(mp, v) {
   };
   by.setAttribute('aria-label', 'Accept offers'); by.onchange = show; on.onchange = show; show();
   return el('div', { style: 'margin-top:10px' }, el('div', { class: 'row' }, el('span', { class: 'grow' }, on), by, percent, profit, amount, box('cap', '', 'a day at most', { min: 1 })), note,
-    el('p', { class: 'muted' }, mp === 'depop' ? 'The buyer still has to pay after you accept.' : 'Accepting is a sale you have to honor.', ' TinyHub looks every 5 minutes, and never accepts less than you paid. ', mp === 'ebay' ? ['It works through eBay’s official connection.', !keys.ebayRefresh && ' That isn’t connected yet.'] : [`It learns of offers from ${name(mp)}’s emails, so keep those switched on in ${name(mp)}.`, !state.mail.on && ' Gmail isn’t connected yet.']));
+    el('p', { class: 'muted' }, mp === 'depop' ? 'The buyer still has to pay after you accept.' : 'Accepting is a sale you have to honor.', ' Flow State looks every 5 minutes, and never accepts less than you paid. ', mp === 'ebay' ? ['It works through eBay’s official connection.', !keys.ebayRefresh && ' That isn’t connected yet.'] : [`It learns of offers from ${name(mp)}’s emails, so keep those switched on in ${name(mp)}.`, !state.mail.on && ' Gmail isn’t connected yet.']));
 }
 function viewAuto() {
   const s = state.settings;
@@ -937,7 +937,7 @@ function viewAuto() {
   } },
   el('div', { class: 'panel' }, check('paused', 'Pause all automations', s.paused)),
   el('div', { class: 'panel' }, el('h3', {}, 'Browser automation on Poshmark, Mercari and Depop'),
-    el('p', {}, 'These sites have no open seller connection, so TinyHub presses the buttons in your signed-in browser. Poshmark’s guidelines don’t allow automated sharing or following, and the other sites restrict bots too. Your account could be limited or closed.'),
+    el('p', {}, 'These sites have no open seller connection, so Flow State presses the buttons in your signed-in browser. Poshmark’s guidelines don’t allow automated sharing or following, and the other sites restrict bots too. Your account could be limited or closed.'),
     check('browserOk', 'I understand the risk. Allow browser automation.', s.browserOk)),
   el('div', { class: 'panel' }, el('h3', {}, 'Remove sold items automatically'), el('p', { class: 'muted' }, 'Vinted and Facebook always need you: you’ll get a link to each listing.'),
     el('div', { class: 'grid' }, MARKET_IDS.filter((m) => MARKETS[m].mode !== 'assist').map((m) => check(`del.${m}`, name(m), s.autoDelist[m])))),
@@ -984,7 +984,7 @@ function shippedMap() {
         el('div', { class: 'spots' }, el('div', { class: 'row' }, el('h3', { class: 'grow' }, at ? at.name : 'All states'), at && button('All states', () => pick(at.st), 'plain')), at && el('p', { class: 'muted' }, sums(at)),
           bars((at ? at.cities : p.states).map((x) => [x.name, x[by], sums(x)]))))],
     missing > 0 && el('div', { class: 'row', style: p.states.length ? 'margin-top:14px' : '' }, el('span', { class: 'muted grow' }, `${p.known ? `${p.known} of ${p.total} sales are on the map.` : 'No locations found yet.'} Cities and states come from ${TELLS.map(name).join(' and ')} sale emails. Other marketplaces leave them out.`)),
-    el('div', { class: 'row', style: p.states.length || missing ? 'margin-top:14px' : '' }, el('span', { class: 'muted grow' }, !p.typed ? 'TinyHub can check your sale emails for you, or you can type in what you shipped to each state. You can do both.' : days === '0' ? `Includes ${plural(p.typed, 'item')} you typed in.` : `The ${plural(p.typed, 'item')} you typed in have no dates, so they only show under All time.`),
+    el('div', { class: 'row', style: p.states.length || missing ? 'margin-top:14px' : '' }, el('span', { class: 'muted grow' }, !p.typed ? 'Flow State can check your sale emails for you, or you can type in what you shipped to each state. You can do both.' : days === '0' ? `Includes ${plural(p.typed, 'item')} you typed in.` : `The ${plural(p.typed, 'item')} you typed in have no dates, so they only show under All time.`),
       p.typed > 0 && days !== '0' && button('Show all time', () => { days = '0'; render(); }, 'plain'),
       slow('Check automatically', 'Reading emails…', () => withGmail('The map gets cities and states from your shops’ sale emails, so this device needs to read them.', 'insights', async () => { const n = await send('findPlaces'); await refresh(); render(); toast(n ? `Found where ${plural(n, 'sale')} went.` : 'No new locations found in your emails.'); })), button(p.typed ? 'Edit what I typed' : 'Type in states', shippedDialog)))];
 }
@@ -997,7 +997,7 @@ function shippedDialog() {
     if (!await act('saveShipped', { rows: Object.keys(STATES).map((id) => ({ id, sales: x[`${id}.sales`].value, revenue: x[`${id}.revenue`].value })) }, 'Map saved.')) return;
     closeModal(); days = '0'; await refresh(); render();
   } },
-  el('p', { class: 'muted' }, 'Fill in the states you want and leave the rest empty. These are added to what TinyHub found by itself, so leave those out. Only this map changes, not your sales or Finances.'),
+  el('p', { class: 'muted' }, 'Fill in the states you want and leave the rest empty. These are added to what Flow State found by itself, so leave those out. Only this map changes, not your sales or Finances.'),
   el('div', { class: 'typed' }, el('b', {}, 'State'), el('b', {}, 'Items'), el('b', {}, 'Money ($)'),
     Object.entries(STATES).sort((a, b) => a[1][0].localeCompare(b[1][0])).map(([st, [full]]) => [el('span', {}, full, found.has(st) && el('small', { class: 'muted' }, `${found.get(st)} found`)), box(st, 'sales', 'items shipped', { step: 1, inputmode: 'numeric' }), box(st, 'revenue', 'money, optional', { step: 0.01, inputmode: 'decimal', placeholder: 'Optional' })])),
   el('div', { class: 'foot stay' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', () => leaveModal())));
@@ -1084,7 +1084,7 @@ function statementDialog(mode = 'overview') {
   } },
   field('Statements', files, 'PDF or CSV from your bank or card. You can choose several.'),
   el('fieldset', { style: 'margin-top:20px' }, el('legend', {}, 'What do you want?'), el('div', { class: 'choices' }, choice('overview', 'Overview', 'Revenue, spending and profit', mode === 'overview'), choice('subs', 'Find subscriptions', 'Then you say which are for the business', mode === 'subs'), choice('ask', 'Look for something', 'You say what to look for', false))), ask,
-  el('p', { class: 'muted' }, `The statement goes to ${AIS[ai.id].name} ${viaAi(ai)}, and that account is billed. A PDF is sent whole, including your name and any account number on it. In a CSV, long numbers are removed first. TinyHub keeps the sorted list, not the file.`), said,
+  el('p', { class: 'muted' }, `The statement goes to ${AIS[ai.id].name} ${viaAi(ai)}, and that account is billed. A PDF is sent whole, including your name and any account number on it. In a CSV, long numbers are removed first. Flow State keeps the sorted list, not the file.`), said,
   el('div', { class: 'foot' }, go2, button('Cancel', leaveModal)));
   modal('Check a bank statement', f);
   guard = () => { if (working && !confirm('Stop checking this statement?')) return false; stopped = true; return true; };
@@ -1141,7 +1141,7 @@ function booksDialog(id, then) {
     if (!await act('updateBooks', { id, answers: { asks: answers, twice: policy } }, booksText)) return;
     await refresh(); render(); then();
   } }, plan.asks.length > 0 && [el('h2', {}, `Please check ${plural(plan.asks.length, 'line')}`), plan.asks.map(ask)], Object.values(twice), total,
-  el('p', { class: 'muted' }, 'Payouts from marketplaces are not added, because TinyHub already records each sale. You can take a statement back out of Finances at any time.'),
+  el('p', { class: 'muted' }, 'Payouts from marketplaces are not added, because Flow State already records each sale. You can take a statement back out of Finances at any time.'),
   el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Update finances'), button('Not now', then)));
   modal(`Before Finances updates: ${reviewName(r)}`, f); draw();
   $('dialog').querySelector('h1').focus({ preventScroll: true }); $('dialog').scrollTop = 0;
@@ -1176,7 +1176,7 @@ function reviewDialog(id) {
   };
   total(); table(); books();
   modal(reviewName(r), sums, booked,
-    b && el('p', { class: 'muted' }, `TinyHub recorded ${usd(b.revenue)} in sales for the same dates. Payouts reach the bank after fees and a few days late, so the two rarely match exactly.`),
+    b && el('p', { class: 'muted' }, `Flow State recorded ${usd(b.revenue)} in sales for the same dates. Payouts reach the bank after fees and a few days late, so the two rarely match exactly.`),
     el('h2', {}, r.question ? `You asked: ${r.question}` : 'Overview'), stale, el('p', { class: 'said' }, r.summary),
     r.findings.map((x) => el('div', { class: 'finding' }, el('b', {}, x.title), el('div', {}, x.detail), x.rows.length > 0 && el('details', { class: 'muted' }, el('summary', {}, `See ${plural(x.rows.length, 'line')}`), el('ul', {}, x.rows.map((n) => r.lines[n - 1]).map((l) => el('li', {}, `${shortDate(l.d)}: ${l.t}, ${usd(l.a)}`)))))),
     r.next.length > 0 && [el('h2', {}, 'What you could do next'), el('ul', {}, r.next.map((x) => el('li', {}, x)))],
@@ -1202,7 +1202,7 @@ function receiptDialog() {
       working = false; if (!stopped) checkReceipt(r);
     } catch (err) { if (!stopped) { toast(err.message, true); said.textContent = ''; } } finally { working = false; read.disabled = false; }
   } }, field('Receipt', file, 'A photo or PDF. Get the whole receipt in, flat and sharp.'),
-  el('p', { class: 'muted' }, `The receipt goes to ${AIS[ai.id].name} ${viaAi(ai)}, and that account is billed. TinyHub keeps the lines, not the picture, so keep your receipt.`), said, el('div', { class: 'foot' }, read, button('Cancel', leaveModal))));
+  el('p', { class: 'muted' }, `The receipt goes to ${AIS[ai.id].name} ${viaAi(ai)}, and that account is billed. Flow State keeps the lines, not the picture, so keep your receipt.`), said, el('div', { class: 'foot' }, read, button('Cancel', leaveModal))));
   guard = () => { if (working && !confirm('Stop reading this receipt?')) return false; stopped = true; return true; };
 }
 /** Shows what was read, so nothing lands in Finances unseen. */
@@ -1273,7 +1273,7 @@ function viewAssistant() {
     if (!answer) return;
     const boxes = answer.changes.map((c) => ({ c, box: el('input', { type: 'checkbox', checked: true }), item: cat.findItem(state, c.id) })).filter((x) => x.item);
     out.replaceChildren(el('div', { class: 'panel' }, el('p', { class: 'said' }, answer.reply), boxes.length > 0 && [el('h2', {}, 'Suggested changes'), boxes.map(({ c, box, item }) => el('label', { class: 'check', style: 'display:flex;margin:8px 0' }, box, el('span', {}, el('b', {}, item.title), el('br'), `${c.field}: ${item.d[c.field] ?? item[c.field] ?? ''} → ${c.value}`))),
-      el('p', { class: 'muted' }, 'This changes TinyHub only. Live listings are not edited.'),
+      el('p', { class: 'muted' }, 'This changes Flow State only. Live listings are not edited.'),
       slow('Apply ticked changes', 'Applying…', async () => {
         for (const { c, box } of boxes) {
           if (!box.checked) continue;
@@ -1296,20 +1296,20 @@ function viewAssistant() {
 
 // ---------- My account ----------
 
-// Each copy of TinyHub holds one person's data, so your account is this copy. There is no TinyHub server with everyone's accounts.
+// Each copy of Flow State holds one person's data, so your account is this copy. There is no Flow State server with everyone's accounts.
 const PHONE_APP = 'https://tinyhub.us/', OLD_ADDRESS = WEB && location.hostname === 'bigskril.github.io';
 // Data stays with the address it was saved under, so a device that has some syncs, then opens the new address with a one-time code.
-const moving = () => OLD_ADDRESS && el('div', { class: 'panel row' }, el('div', { class: 'grow' }, el('b', {}, 'TinyHub has moved to tinyhub.us'), el('p', { class: 'muted' }, canPair() ? 'Your items come along. Afterwards, add the new page to your home screen and remove the old icon.' : 'Sign in with your account here first, so your items can come along.')),
+const moving = () => OLD_ADDRESS && el('div', { class: 'panel row' }, el('div', { class: 'grow' }, el('b', {}, 'Flow State has moved to tinyhub.us'), el('p', { class: 'muted' }, canPair() ? 'Your items come along. Afterwards, add the new page to your home screen and remove the old icon.' : 'Sign in with your account here first, so your items can come along.')),
   canPair() && slow('Move this device', 'Moving…', async () => { const info = await send('syncNow'); if (info?.error || info?.ask) throw new Error(info.error || 'Sync has a question for you first. Open Settings > Phone and PC sync.'); location.assign(`${PHONE_APP}#connect=${await send('makePair')}`); }, 'primary'));
 const PC_STEPS = [`Open ${PHONE_APP}download. It saves a ZIP file.`, 'Unzip it into a folder you will keep, like Documents.', 'Open your browser’s extensions page and turn on Developer mode.', 'Choose Load unpacked and pick the unzipped folder that has manifest.json in it.',
-  SHARED_AI ? 'Open TinyHub and create your account. That turns on AI.' : 'Open TinyHub. If I gave you an AI code, paste it in Settings > AI.', 'In My Account, connect your first store.'];
-const SHARE = `TinyHub helps you run your reselling business. Your copy starts empty and is only yours.
+  SHARED_AI ? 'Open Flow State and create your account. That turns on AI.' : 'Open Flow State. If I gave you an AI code, paste it in Settings > AI.', 'In My Account, connect your first store.'];
+const SHARE = `Flow State helps you run your reselling business. Your copy starts empty and is only yours.
 
 Try it on a phone or computer: open ${PHONE_APP} and sign up. On a phone, add it to your home screen.
 
 To connect your stores, add it to your browser on a PC (Chrome, Brave, Edge or Opera):
 ${PC_STEPS.map((x, n) => `${n + 1}. ${x}`).join('\n')}`;
-const getExtension = () => modal('Get the TinyHub extension', el('p', { class: 'muted' }, 'For Chrome, Brave, Edge or Opera on a PC.'), el('ol', {}, PC_STEPS.map((x) => el('li', {}, x))), el('div', { class: 'foot' }, el('a', { class: 'btn', href: `${PHONE_APP}download`, target: '_blank', rel: 'noopener' }, 'Download')));
+const getExtension = () => modal('Get the Flow State extension', el('p', { class: 'muted' }, 'For Chrome, Brave, Edge or Opera on a PC.'), el('ol', {}, PC_STEPS.map((x) => el('li', {}, x))), el('div', { class: 'foot' }, el('a', { class: 'btn', href: `${PHONE_APP}download`, target: '_blank', rel: 'noopener' }, 'Download')));
 // Fills the shape from the middle of the picture, small enough to save with your settings.
 async function cropPhoto(file, width, height) {
   const m = await createImageBitmap(file), scale = Math.max(width / m.width, height / m.height), w = width / scale, h = height / scale, c = Object.assign(document.createElement('canvas'), { width, height });
@@ -1323,7 +1323,7 @@ function credits() {
     (err) => { out.lastChild.textContent = err instanceof TypeError ? 'Your credits can’t be checked right now.' : err.message; });
   return out;
 }
-// Being tried out: only on the test site and in the owner's own TinyHub, even if this version goes live.
+// Being tried out: only on the test site and in the owner's own Flow State, even if this version goes live.
 const tokensOn = () => TEST_SITE || canDevelop(keys);
 function tokenPanel() {
   const booked = state.sales.filter((x) => cat.isBooked(x) && x.foundAt > Date.now() - 90 * 86400000), sales = booked.filter(cat.isConfirmed).slice(0, 5000).map((x) => x.id), open = booked.length - sales.length;
@@ -1346,7 +1346,7 @@ function tokenPanel() {
   else if (!keys.aiCode) waiting('Sign in to trade your tokens.');
   else tinyTokens(keys, { sales }).then((r) => (r ? show(r.tokens, r.price, r.tokens >= r.price && foot(slow(label(r.price), 'Trading…', async () => { await tinyTokens(keys, { spend: true }); render(); toast('You have 1 more AI credit this month.'); }))) : waiting('Test version: trading starts once this is live.')),
     (err) => { body.replaceChildren(el('p', { class: 'muted' }, err instanceof TypeError ? 'Your tokens can’t be checked right now.' : err.message)); });
-  return el('section', { class: 'panel' }, el('h2', {}, 'Tiny Tokens ', el('span', { class: 'chip' }, 'Test')), el('p', { class: 'muted' }, 'Every sale a shop confirms, on its sold page or in its email, earns 1 Tiny Token, worth 1 cent. Trade them for AI credits, which last until the end of the month. When TinyHub has paid plans, tokens will pay toward those too. They can’t be cashed out.'), body);
+  return el('section', { class: 'panel' }, el('h2', {}, 'Tiny Tokens ', el('span', { class: 'chip' }, 'Test')), el('p', { class: 'muted' }, 'Every sale a shop confirms, on its sold page or in its email, earns 1 Tiny Token, worth 1 cent. Trade them for AI credits, which last until the end of the month. When Flow State has paid plans, tokens will pay toward those too. They can’t be cashed out.'), body);
 }
 // Shown until you have items, and afterwards only if you started this way.
 function firstStore() {
@@ -1358,7 +1358,7 @@ function firstStore() {
     storeDialog(mp, fresh);
   }, 'btn');
   return el('section', { class: 'panel' }, el('h2', {}, store ? `Your first store: ${name(store)}` : 'Connect your first store'),
-    el('p', { class: 'muted' }, store ? 'Read it again to add anything you’ve listed there since.' : 'Pick one and sign in on its own page. TinyHub reads what you have for sale and builds your inventory from it. It changes nothing in your store.'),
+    el('p', { class: 'muted' }, store ? 'Read it again to add anything you’ve listed there since.' : 'Pick one and sign in on its own page. Flow State reads what you have for sale and builds your inventory from it. It changes nothing in your store.'),
     el('div', { class: 'foot' }, (store ? [store] : STORES).map(read)));
 }
 function storeDialog(mp, list) {
@@ -1373,7 +1373,7 @@ function storeDialog(mp, list) {
 }
 const setMe = async (change, done) => { if (await act('saveSettings', { settings: { me: change } }, done)) { await refresh(); render(); sendProfile(); } };
 const onShared = () => !!SHARED_AI && (keys.aiCode || '').startsWith(`${SHARED_AI}#`);
-// Whoever runs this TinyHub sees who has an account. Sent again only when something changed; if it fails, the next opening tries again.
+// Whoever runs this Flow State sees who has an account. Sent again only when something changed; if it fails, the next opening tries again.
 async function sendProfile() {
   const { name, shop, photo, banner } = state.settings.me; if (!onShared() || !name) return;
   const now = JSON.stringify([keys.aiCode, name, shop, photo, banner]), { profileSent } = await chrome.storage.local.get('profileSent');
@@ -1390,13 +1390,13 @@ const pairButton = (cls) => slow(PHONE ? 'Connect another device' : 'Connect my 
   const code = await send('makePair'), shown = `${code.slice(0, 4)}-${code.slice(4)}`, url = `${PHONE_APP}#connect=${code}`; keys = await secrets.get();
   modal(PHONE ? 'Connect another device' : 'Connect your phone', el('p', {}, 'Send yourself this link and open it on the other device. It connects by itself.'),
     el('div', { class: 'foot' }, button('Copy link', () => copyText(url, 'Link copied.'), 'primary')),
-    el('p', {}, 'Or open TinyHub there and enter this code:'), el('code', { class: 'aicode paircode' }, shown),
+    el('p', {}, 'Or open Flow State there and enter this code:'), el('code', { class: 'aicode paircode' }, shown),
     el('p', { class: 'muted' }, 'It works once, for 10 minutes. Don’t share it: whoever uses it sees your items and sales.'), el('div', { class: 'foot' }, button('Copy code', () => copyText(shown, 'Code copied.')), button('Done', closeModal)));
 }, cls);
 async function connect(text) {
   if (/#[\w-]{43}$/.test(text.trim())) await syncTask('syncOn', { code: text }); // the long code from your own sync server
   else {
-    if ((state.items.length || syncOn()) && !confirm('This device already has TinyHub data. Connect it anyway? Its items are combined with the other device’s.')) return;
+    if ((state.items.length || syncOn()) && !confirm('This device already has Flow State data. Connect it anyway? Its items are combined with the other device’s.')) return;
     await send('usePair', { code: text }); keys = await secrets.get(); await refresh();
   }
   render(); toast('Connected. Your items are on their way.');
@@ -1425,7 +1425,7 @@ const FORM = { shop: 'M4 10v10h16V10M3 10l2-6h14l2 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0
 const input = (pic, label, props) => el('label', { class: 'inp' }, icon(pic), el('input', { placeholder: ' ', required: true, ...props }), el('span', {}, label)); // the label sits in the box and moves up when you type
 const agreeTo = (words) => [words, ' ', link('Terms of Service', 'terms.html'), ' and ', link('Privacy Policy', 'privacy.html'), '.'];
 function forgot() {
-  modal('Forgot your password?', el('p', {}, 'Ask whoever shared TinyHub with you for a reset link. It lets you set a new password right away.'), el('p', { class: 'muted' }, 'If you signed up with Google, use Continue with Google instead.'), el('div', { class: 'foot' }, button('OK', closeModal, 'primary')));
+  modal('Forgot your password?', el('p', {}, 'Ask whoever shared Flow State with you for a reset link. It lets you set a new password right away.'), el('p', { class: 'muted' }, 'If you signed up with Google, use Continue with Google instead.'), el('div', { class: 'foot' }, button('OK', closeModal, 'primary')));
 }
 function signForm(title = 'h2') {
   const { me } = state.settings, adding = onShared(), making = adding || !signing;
@@ -1445,9 +1445,9 @@ function signForm(title = 'h2') {
     making ? [el('small', {}, 'At least 8 characters.'), el('label', { class: 'check agree' }, el('input', { type: 'checkbox', name: 'agree', required: true }), el('span', {}, agreeTo('I agree to the')))] : button('Forgot password?', forgot, 'plain forgot'),
     el('button', { class: 'primary' }, adding ? 'Add sign-in' : making ? 'Create Account' : 'Sign In', icon(FORM.arrow)));
   return el('div', { class: 'signform' },
-    !adding && [segments('Account', [['new', 'Create Account'], ['in', 'Sign In']], signing ? 'in' : 'new', (id) => turn(id === 'in')), el(title, {}, making ? 'Create Your Account' : 'Welcome Back'), el('p', { class: 'muted lede' }, making ? 'Get started with TinyHub in seconds.' : 'Sign in and your items appear by themselves.')],
+    !adding && [segments('Account', [['new', 'Create Account'], ['in', 'Sign In']], signing ? 'in' : 'new', (id) => turn(id === 'in')), el(title, {}, making ? 'Create Your Account' : 'Welcome Back'), el('p', { class: 'muted lede' }, making ? 'Get started with Flow State in seconds.' : 'Sign in and your items appear by themselves.')],
     making ? [google, form] : [form, google],
-    making && el('p', { class: 'muted' }, 'Whoever runs this TinyHub sees your profile and credits used, and could technically unlock your items.'),
+    making && el('p', { class: 'muted' }, 'Whoever runs this Flow State sees your profile and credits used, and could technically unlock your items.'),
     !adding && el('p', { class: 'swap' }, making ? 'Already have an account?' : 'New here?', ' ', button(making ? 'Sign In' : 'Create Account', () => turn(making), 'plain')),
     !making && WEB && el('details', {}, el('summary', {}, 'Have a code from your other device?'), pairForm()));
 }
@@ -1485,7 +1485,7 @@ const thisPhone = async () => (await (await navigator.serviceWorker?.getRegistra
 async function phoneAlerts(on, key) {
   const old = await thisPhone();
   if (!on) { if (old) { await watchCall('DELETE', '/watch/phone', { endpoint: old.endpoint }); await old.unsubscribe(); } return; }
-  if (await Notification.requestPermission() !== 'granted') throw new Error('Your phone is blocking alerts from TinyHub. Allow notifications for it in your phone’s settings, then try again.');
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Your phone is blocking alerts from Flow State. Allow notifications for it in your phone’s settings, then try again.');
   const sub = old || await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }), { endpoint, keys: k } = sub.toJSON();
   if (!(await watchCall('POST', '/watch/phone', { endpoint, ...k })).sent) throw new Error('Alerts were saved, but the first one could not be sent. Turn them off and on again.');
 }
@@ -1494,7 +1494,7 @@ const SALE_MAIL = `from:(${Object.values(SENDERS).flat().join(' OR ')}) subject:
 function mailPart(box, does) {
   const change = (method) => () => watchCall(method, '/watch/mail', {}), address = box && `${box.id}@tinyhub.us`, copy = (text) => el('p', {}, el('code', { style: 'overflow-wrap:anywhere' }, text), ' ', button('Copy', () => copyText(text, 'Copied.')));
   return [el('h3', {}, 'Sale emails'),
-    el('p', { class: !box?.at ? 'muted' : 'good' }, !box ? 'Off. Gmail can pass the shops’ sale emails to your TinyHub server, which then alerts your phone. This needs no Nifty and no PC.' : box.at ? `Working. Last sale email ${ago(box.at)}.` : 'Set up in Gmail, below. No sale email has arrived yet.'),
+    el('p', { class: !box?.at ? 'muted' : 'good' }, !box ? 'Off. Gmail can pass the shops’ sale emails to your Flow State server, which then alerts your phone. This needs no Nifty and no PC.' : box.at ? `Working. Last sale email ${ago(box.at)}.` : 'Set up in Gmail, below. No sale email has arrived yet.'),
     box && el('details', { open: !box.at }, el('summary', {}, 'Gmail steps'), el('ol', {},
       el('li', {}, 'On a computer, open Gmail’s settings, then Forwarding and POP/IMAP. Choose Add a forwarding address and paste this one. Keep it private.', copy(address)),
       el('li', {}, box.code ? el('span', {}, 'Gmail’s confirmation code is ', el('b', {}, box.code), '. Enter it there and press Verify.') : 'Gmail sends a confirmation code. Open this page again after a minute and it shows here.'),
@@ -1511,14 +1511,14 @@ function watchPanel() {
     const late = r.on && !r.status && Date.now() - r.ok > 30 * 60000;
     out.lastChild.replaceWith(el('div', {},
       el('p', { class: !r.on ? 'muted' : r.status || late ? 'error' : 'good' }, !r.on ? 'Off.' : r.status ? 'Nifty needs you to connect again on your PC.' : late ? `On, but Nifty isn’t answering. ${r.ok ? `The last check that worked was ${ago(r.ok)}. ` : ''}It keeps trying.` : `On. Last checked ${ago(r.ok)}.`),
-      el('p', { class: 'muted' }, 'Your TinyHub server asks Nifty for new sales every 2 minutes, even with your PC off, and sends an alert to your phone. The server keeps its own Nifty sign-in for this, which can only read. TinyHub takes sold items down from other shops when your PC is on, so keep Nifty’s auto-delist on.'),
+      el('p', { class: 'muted' }, 'Your Flow State server asks Nifty for new sales every 2 minutes, even with your PC off, and sends an alert to your phone. The server keeps its own Nifty sign-in for this, which can only read. Flow State takes sold items down from other shops when your PC is on, so keep Nifty’s auto-delist on.'),
       (r.shops || []).map((x) => el('div', { class: 'row' }, el('p', { class: x.status ? 'error grow' : 'grow' }, `${name(x.mp)}: ${x.status ? 'stopped. Connect it again on your PC, under Sales.' : `checked with your sign-in. Last worked ${ago(x.ok)}.`}`), does('Turn off', 'One moment…', () => (WEB ? watchCall('DELETE', '/watch/shop', { mp: x.mp }) : send('quietSet', { mp: x.mp, server: false })), `${name(x.mp)} is off. Its sign-in was deleted from the server.`))),
-      el('p', {}, r.phones.length ? `Alerts go to ${plural(r.phones.length, 'device')}${mine ? ', this one included' : ''}.` : WEB ? 'No phone gets alerts yet.' : 'No phone gets alerts yet. Open TinyHub on your phone, sign in to this account, and turn them on there in Settings > Online sale checks.'),
+      el('p', {}, r.phones.length ? `Alerts go to ${plural(r.phones.length, 'device')}${mine ? ', this one included' : ''}.` : WEB ? 'No phone gets alerts yet.' : 'No phone gets alerts yet. Open Flow State on your phone, sign in to this account, and turn them on there in Settings > Online sale checks.'),
       el('div', { class: 'foot' },
         !WEB && (!r.on || r.status) && does(r.on ? 'Connect Nifty again' : 'Turn on', 'Waiting for Nifty…', () => send('watchOn'), 'Online sale checks are on.', 'primary'),
         can && (mine ? does('Stop alerts here', 'One moment…', () => phoneAlerts(false), 'Alerts are off on this device.') : does('Send alerts here', 'One moment…', () => phoneAlerts(true, r.key), 'Alerts are on. A first one is on its way.', 'primary')),
         r.on && does('Turn off', 'One moment…', () => watchCall('DELETE', '/watch', {}), 'Online sale checks are off.')),
-      WEB && !can && el('p', { class: 'muted' }, 'This browser can’t show alerts. Open TinyHub from its home screen icon, or in Chrome.'), WEB && !r.on && el('p', { class: 'muted' }, 'Turn the checks on in TinyHub on your PC, under Settings > Online sale checks.'), ...mailPart(r.mail, does)));
+      WEB && !can && el('p', { class: 'muted' }, 'This browser can’t show alerts. Open Flow State from its home screen icon, or in Chrome.'), WEB && !r.on && el('p', { class: 'muted' }, 'Turn the checks on in Flow State on your PC, under Settings > Online sale checks.'), ...mailPart(r.mail, does)));
   })().catch((err) => { out.lastChild.textContent = err.message; });
   return out;
 }
@@ -1643,7 +1643,7 @@ const pages = () => Object.keys(VIEWS).filter((id) => id !== 'developer' || canD
 let presses = 0, lastPress = 0;
 async function aboutPress() {
   presses = Date.now() - lastPress < 2000 ? presses + 1 : 1; lastPress = Date.now();
-  if (presses === 1) toast('TinyHub runs your reselling business from one place.');
+  if (presses === 1) toast('Flow State runs your reselling business from one place.');
   if (presses < 7) return; presses = 0;
   if (!canDevelop(keys)) { await secrets.set({ devOn: true }); keys = await secrets.get(); toast('Developer is unlocked on this device.'); }
   go('developer');
@@ -1666,7 +1666,7 @@ const unlocked = async () => { await setDev(true); asked = true; if (canMail()) 
 function viewDeveloper() {
   const top = el('div', { class: 'top' }, el('h1', {}, 'Developer'), devOpen() && !newPassword && !mailed && el('div', { class: 'row' }, button('Change password', () => { newPassword = true; render(); }), button('Lock', async () => { await setDev(false); render(); }), keys.devOn && !keys.aiAdmin && !keys.admin && button('Hide Developer', async () => { await setDev(false); await secrets.set({ devOn: false }); keys = await secrets.get(); go('settings'); toast('Developer is hidden on this device.'); })));
   if (!keys.devLock || newPassword) return [top, el('section', { class: 'panel' }, el('h2', {}, keys.devLock ? 'New password' : 'Create a password'),
-    el('p', { class: 'muted' }, 'It guards your AI keys, AI codes, eBay connection, backups and AI costs on this device. TinyHub can’t tell you what it is later, so save it in your password manager.'),
+    el('p', { class: 'muted' }, 'It guards your AI keys, AI codes, eBay connection, backups and AI costs on this device. Flow State can’t tell you what it is later, so save it in your password manager.'),
     el('form', { onsubmit: devSay(async (x) => { if (x.pass.value !== x.again.value) throw new Error('The two passwords are different.'); await secrets.set({ devLock: { ...await makeLock(x.pass.value), mail: !!keys.devLock?.mail } }); await setDev(true); newPassword = false; toast('Password saved.'); if (keys.aiAdmin && keys.aiServer) await loadInvites().catch(() => {}); }) },
       el('div', { class: 'grid' }, password('pass', 'Password', 'new-password', 'At least 8 characters.'), password('again', 'Same password again', 'new-password')),
       el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save password'), newPassword && button('Cancel', () => { newPassword = false; render(); }))))];
@@ -1702,7 +1702,7 @@ async function aiServer(method, path, body) {
   const { token } = await keysFor('', keys.aiAdmin); let res;
   try { res = await fetch(keys.aiServer + path, { method, cache: 'no-store', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(30000) }); } catch { throw new Error('Could not reach your AI server. Check the address and your connection.'); }
   const out = await res.json().catch(() => ({}));
-  if (!res.ok || !(out.people || out.code || out.ok)) throw new Error(out.error?.message || 'That address isn’t your TinyHub AI server.');
+  if (!res.ok || !(out.people || out.code || out.ok)) throw new Error(out.error?.message || 'That address isn’t your Flow State AI server.');
   return out;
 }
 const loadInvites = async () => { invites = await aiServer('GET', '/people'); };
@@ -1728,7 +1728,7 @@ function invitesBody() {
     const { token } = await keysFor('', keys.aiAdmin);
     await copyText(token, 'Server token copied. Save it in Cloudflare as the secret TOKEN.');
   });
-  const intro = el('p', { class: 'muted' }, 'Lets people you share TinyHub with use AI on your account. Your keys stay in your own Cloudflare account. People get their own code when they create an account in TinyHub, and you can stop anyone. Set a monthly spending limit at platform.claude.com or platform.openai.com too: you pay for what they use.');
+  const intro = el('p', { class: 'muted' }, 'Lets people you share Flow State with use AI on your account. Your keys stay in your own Cloudflare account. People get their own code when they create an account in Flow State, and you can stop anyone. Set a monthly spending limit at platform.claude.com or platform.openai.com too: you pay for what they use.');
   if (!keys.aiServer) return [intro, el('p', { class: 'muted' }, 'The README has the Cloudflare steps.'), el('div', { class: 'foot' }, file),
     el('form', { onsubmit: devSay(async (x) => { const url = cleanUrl(x.url.value); if (!keys.aiAdmin) throw new Error('Copy the server token into Cloudflare first.'); const was = keys; keys = { ...keys, aiServer: url }; try { await loadInvites(); } catch (err) { keys = was; throw err; } await secrets.set({ aiServer: url }); toast('AI server connected.'); }) },
       field('Server address', el('input', { name: 'url', type: 'text', inputmode: 'url', placeholder: 'https://tinyhub-ai.your-name.workers.dev', required: true })), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Connect')))];
@@ -1785,7 +1785,7 @@ function settingParts() {
     MARKET_IDS.map((m) => el('details', {}, el('summary', {}, name(m)), el('div', { class: 'grid', style: 'margin:10px 0 16px' }, field('Price difference (%)', el('input', { name: `pct.${m}`, type: 'number', value: s.pricing[m].percent })), check(`end.${m}`, 'End prices in .99', s.pricing[m].end99)))),
     el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save prices')));
   const signedIn = (m) => { const c = state.checks[m]?.status; return c === 'signin' ? ['bad', 'Sign in again'] : s.markets[m].signedIn || ['ok', 'none'].includes(c) ? ['good', 'Signed in'] : ['off', 'Not checked yet']; };
-  const sites = [el('p', { class: 'muted' }, 'Sign in on each site’s own page, in a small window that closes by itself. Your browser keeps you signed in, and TinyHub uses that. It never sees your password.'),
+  const sites = [el('p', { class: 'muted' }, 'Sign in on each site’s own page, in a small window that closes by itself. Your browser keeps you signed in, and Flow State uses that. It never sees your password.'),
     el('div', { class: 'signins' }, MARKET_IDS.map((m) => { const [tone, words] = signedIn(m), closet = m === 'poshmark' && s.markets[m].listUrl.match(/\/closet\/([\w.-]+)/)?.[1];
       return el('div', { class: 'row' }, el('b', { class: 'grow' }, name(m), closet && el('span', { class: 'muted' }, ` ${closet}`)), light(tone, words), slow(tone === 'good' ? 'Check sign-in' : 'Sign in', 'Waiting for you…', async () => { await send('signIn', { mp: m }); toast(`Signed in to ${name(m)}.`); await refresh(); render(); }, tone === 'good' ? '' : 'primary')); })),
     el('details', {}, el('summary', {}, 'Page addresses, if a site moves its pages'), el('form', { onsubmit: save((x) => ({ markets: perMarket((m) => ({ soldUrl: x[`sold.${m}`].value, listUrl: x[`list.${m}`].value })) })) },
@@ -1798,7 +1798,7 @@ function settingParts() {
   const loadAcct = async () => { acct = await send('ebayAccount'); render(); };
   const restore = el('input', { type: 'file', accept: '.json', hidden: true, onchange: async (ev) => {
     try {
-      const old = await readBackup(ev.target.files[0], (s) => confirm(`Replace everything in TinyHub with this backup of ${s.items.length} items?`));
+      const old = await readBackup(ev.target.files[0], (s) => confirm(`Replace everything in Flow State with this backup of ${s.items.length} items?`));
       if (!old) return;
       await chrome.storage.local.set({ state: cat.upgrade({ ...old, posts: [...state.posts, ...(old.posts || []).filter((p) => !state.posts.some((x) => x.id === p.id))], settings: { ...old.settings, paused: true } }) });
       toast('Backup restored. Automations are paused until you turn them back on.');
@@ -1812,14 +1812,14 @@ function settingParts() {
     setting('prices', 'Prices', null, pricing),
     onShared() && setting('watch', 'Online sale checks', el('span', { class: 'muted' }, 'With your PC off'), watchPanel()),
     setting('nifty', 'Nifty', light(!state.nifty.on ? 'off' : state.nifty.status === 'ok' ? 'good' : 'bad', !state.nifty.on ? 'Not connected' : state.nifty.status === 'ok' ? 'Connected' : 'Needs you'), state.nifty.on ? el('p', { class: state.nifty.status === 'ok' ? 'good' : 'error' }, niftyLine()) : el('p', { class: 'muted' }, 'Not connected.'),
-      el('p', { class: 'muted' }, 'Keeps TinyHub matched to Nifty while you use both. It copies your whole Nifty inventory three times a day, and asks for new sales every 30 seconds. TinyHub only reads from Nifty and never changes anything there.'),
+      el('p', { class: 'muted' }, 'Keeps Flow State matched to Nifty while you use both. It copies your whole Nifty inventory three times a day, and asks for new sales every 30 seconds. Flow State only reads from Nifty and never changes anything there.'),
       el('div', { class: 'foot' }, slow(state.nifty.on ? 'Connect again' : 'Connect Nifty', 'Waiting for Nifty…', async () => { const r = await send('niftyConnect'); toast(syncText(r)); await refresh(); render(); }, state.nifty.on ? '' : 'primary'),
         state.nifty.on && slow('Sync now', 'Syncing…', async () => { toast(syncText(await send('niftySync'))); await refresh(); render(); }, 'primary'),
         state.nifty.skip?.length > 0 && button(`Bring back ${plural(state.nifty.skip.length, 'deleted item')}`, async () => { if (await act('niftyBringBack', {}, 'They come back with the next sync.')) { await refresh(); render(); } }, 'plain'),
-        state.nifty.on && button('Disconnect', async () => { if (await act('niftyDisconnect', {}, 'Nifty disconnected. Your items stay in TinyHub.')) { await refresh(); render(); } }))),
+        state.nifty.on && button('Disconnect', async () => { if (await act('niftyDisconnect', {}, 'Nifty disconnected. Your items stay in Flow State.')) { await refresh(); render(); } }))),
     WEB ? setting('gmail', 'Gmail', light(gmailOn() ? 'good' : 'off', gmailOn() ? 'Connected' : 'Not connected'), el('p', { class: 'muted' }, 'Lets this device get shipping labels and fill in your sales map from your shops’ emails, even with your PC off. It only reads email when you press a button.'), el('p', { class: 'muted' }, googleNote),
       el('div', { class: 'foot' }, webGmail('settings'), gmailOn() && button('Disconnect', async () => { if (await act('mailDisconnect', {}, 'Gmail disconnected.')) { keys = await secrets.get(); await refresh(); render(); } }))) : setting('gmail', 'Gmail sale emails', light(!state.mail.on ? 'off' : state.mail.status === 'ok' ? 'good' : 'bad', !state.mail.on ? 'Not connected' : state.mail.status === 'ok' ? 'Connected' : 'Needs you'), el('p', { class: !state.mail.on ? 'muted' : state.mail.status === 'ok' ? 'good' : 'error' }, !state.mail.on ? canSignIn(keys) ? 'Not connected. Sign in with the Google account that gets your sale emails.' : 'Not connected. The README has the one-time Google setup.' : state.mail.status === 'ok' ? 'Watching for new sale emails every 30 seconds.' : state.mail.detail),
-      el('p', { class: 'muted' }, 'Catches sales on any marketplace that emails you, without Nifty. TinyHub asks only for emails from eBay, Poshmark, Mercari, Depop, Vinted and Facebook, and opens the ones that look like a sale or news about a parcel. It can’t send or delete email, and email text stays on this PC.'),
+      el('p', { class: 'muted' }, 'Catches sales on any marketplace that emails you, without Nifty. Flow State asks only for emails from eBay, Poshmark, Mercari, Depop, Vinted and Facebook, and opens the ones that look like a sale or news about a parcel. It can’t send or delete email, and email text stays on this PC.'),
       canSignIn(keys) && el('p', { class: 'muted' }, googleNote),
       canSignIn(keys) && el('div', { class: 'foot' }, mailButtons),
       canSignIn(keys) ? el('details', { style: 'margin-top:16px' }, el('summary', {}, 'Use my own Google keys instead'), ownGoogle) : ownGoogle),
@@ -1839,7 +1839,7 @@ function settingParts() {
     setting('ai', 'AI (Claude or ChatGPT)', light(chosenAi(keys).key ? 'good' : 'off', chosenAi(keys).key ? `Using ${AIS[chosenAi(keys).id].name}${chosenAi(keys).url ? ' with your credits' : ' with your own key'}` : 'Not set up'), el('form', { onsubmit: saveAi },
       el('div', { class: 'row', role: 'radiogroup', 'aria-label': 'Which AI to use', style: 'margin:10px 0' }, 'Write with', Object.entries(AIS).map(([id, a]) => el('label', { class: 'check' }, el('input', { type: 'radio', name: 'ai', value: id, checked: chosenAi(keys).id === id, style: 'padding:0' }), a.name))),
       el('div', { class: 'grid' }, field('Assistant’s name', el('input', { name: 'helper', value: s.me.helper || '', maxLength: 30, placeholder: 'Assistant', autocomplete: 'off' }), 'Call it anything. Change it whenever you like.'), field('AI code', el('input', { name: 'aiCode', type: 'password', autocomplete: 'off', placeholder: keys.aiCode ? '••••••••' : '' }), keys.aiCode ? 'Saved. Leave empty to keep it.' : 'Only if someone shared their AI with you.')),
-      el('h3', {}, 'Your own Claude or ChatGPT'), el('p', { class: 'muted' }, 'Optional. Create a key at ', link('platform.claude.com', 'https://platform.claude.com/settings/keys'), ' or ', link('platform.openai.com', 'https://platform.openai.com/api-keys'), ' and paste it here. TinyHub then talks straight to that AI, with no server and no credits, and that account is billed for what you use. A Claude or ChatGPT chat plan doesn’t cover it. Keys stay in this browser, unencrypted, so don’t do this on a shared computer.'),
+      el('h3', {}, 'Your own Claude or ChatGPT'), el('p', { class: 'muted' }, 'Optional. Create a key at ', link('platform.claude.com', 'https://platform.claude.com/settings/keys'), ' or ', link('platform.openai.com', 'https://platform.openai.com/api-keys'), ' and paste it here. Flow State then talks straight to that AI, with no server and no credits, and that account is billed for what you use. A Claude or ChatGPT chat plan doesn’t cover it. Keys stay in this browser, unencrypted, so don’t do this on a shared computer.'),
       el('div', { class: 'grid' }, secret('claude', 'Claude API key', keys.claude), secret('openai', 'OpenAI API key (for ChatGPT)', keys.openai)),
       keys.aiCode && el('div', { class: 'row', role: 'radiogroup', 'aria-label': 'What to use', style: 'margin:10px 0' }, 'Use', [['credits', 'My credits'], ['own', 'My own key']].map(([v, t]) => el('label', { class: 'check' }, el('input', { type: 'radio', name: 'payer', value: v, checked: (v === 'own') === !!keys.ownAi, style: 'padding:0' }), t))),
       el('p', { class: 'muted' }, 'Photos, listing text and bank statements are sent only when you use an AI button. With an AI code, they pass through the server of whoever gave it to you.'),
@@ -1855,8 +1855,8 @@ function settingParts() {
     el('h2', {}, 'Accessibility'),
     setting('look', 'Appearance', el('span', { class: 'muted', id: 'look-now' }, lookText()), ...appearance()),
     el('h2', {}, 'About'),
-    setting('share', 'Share TinyHub', null, ...sharePart()),
-    el('p', { class: 'foot' }, button('About this TinyHub', aboutPress, 'plain')),
+    setting('share', 'Share Flow State', null, ...sharePart()),
+    el('p', { class: 'foot' }, button('About this Flow State', aboutPress, 'plain')),
   ].filter((x) => x && (!WEB || !['set-sites', 'set-checks', 'set-nifty', 'set-ebay'].includes(x.id))); // those connections live on the PC
 }
 
@@ -1872,7 +1872,7 @@ const ownPage = (mp) => mp === 'ebay' && keys?.ebayRefresh; // checked by itself
 const slowWatch = () => state.settings.auto && MARKET_IDS.some((m) => state.settings.markets[m].on && ownPage(m));
 function watchText() {
   const s = state.settings, fast = fastWatch();
-  if (WEB) return PHONE ? 'Your PC watches for sales' : 'The TinyHub extension watches for sales';
+  if (WEB) return PHONE ? 'Your PC watches for sales' : 'The Flow State extension watches for sales';
   if (s.paused) return 'Automations paused';
   return fast ? 'Watching sales every 30 seconds' : slowWatch() ? `Checking sales every ${s.interval} min` : 'Automatic checks off';
 }
@@ -1897,7 +1897,7 @@ function renderNav() {
   } else $('tabs').replaceChildren(...pages().filter((id) => !UNDER[id]).map((id) => tabButton(id, id === 'account' ? 'last' : '')));
   saleBanner(ping);
   $('pulse').textContent = niftyBusy ? 'Syncing Nifty…' : busy ? 'Working…' : watchText();
-  document.title = counts.sales + counts.todo + counts.social ? `(${counts.sales + counts.todo + counts.social}) TinyHub` : 'TinyHub';
+  document.title = counts.sales + counts.todo + counts.social ? `(${counts.sales + counts.todo + counts.social}) Flow State` : 'Flow State';
 }
 function render() {
   const first = newHere(); document.documentElement.classList.toggle('signup', first);
@@ -1935,7 +1935,7 @@ chrome.storage.onChanged.addListener((c) => { if (c.state || c.busy || c.niftyBu
 
 if (!WEB) await catchUp().catch(() => {});
 watchPc();
-if (!WEB) $('update').onclick = () => { if (confirm('Update TinyHub now? This page closes and opens again, so save what you are typing first.')) act('updateNow'); };
+if (!WEB) $('update').onclick = () => { if (confirm('Update Flow State now? This page closes and opens again, so save what you are typing first.')) act('updateNow'); };
 await refresh();
 await startLog(state.finds); aiLog = await readLog();
 keys = await secrets.get();

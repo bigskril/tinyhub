@@ -76,7 +76,7 @@
   }
 }
 
-/* ---------- Neon: black, with glowing outlines and numbers, like the logo. ---------- */
+/* ---------- Neon: black, with glowing outlines and numbers. ---------- */
 :root[data-mode=neon] {
   --bg: #040308; --side: #040308; --panel: #08060f; --raised: #14101f; --hover: #201933; --line: color-mix(in srgb, var(--accent) 34%, #0a0812); --edge: color-mix(in srgb, var(--accent) 58%, #0a0812); --dash: var(--accent); --faint: #9a94ab; --soft: #b7b1c6; --ink: #fff; --rim: var(--edge);
   --accent-text: color-mix(in srgb, var(--accent-light) 80%, #fff); --fill: transparent; --glow: 0 0 14px color-mix(in srgb, var(--accent) 55%, transparent), inset 0 0 12px color-mix(in srgb, var(--accent) 28%, transparent); --lit: 0 0 18px var(--accent), 0 0 2px var(--accent-light);
@@ -95,7 +95,7 @@
   &:not(.phone) nav { border-right-color: var(--edge); } &:not(.phone) #tabs button { border: 1px solid transparent; } &:not(.phone) #tabs button[aria-current=page] { background: var(--hover); border-color: var(--accent); box-shadow: var(--glow); }
 }
 
-/* ---------- Flow State: black and white, sharp corners, thin lines, big capitals, and its own logo. It has no accent color, so the color scheme does not change it. ---------- */
+/* ---------- Flow State: black and white, sharp corners, thin lines, and big capitals. It has no accent color, so the color scheme does not change it. ---------- */
 :root[data-mode=flow] {
   --bg: #050505; --side: #050505; --panel: #0b0b0b; --raised: #1a1a1a; --hover: #262626; --line: #2b2b2b; --edge: #4a4a4a; --dash: #6a6a6a; --faint: #8f8f8f; --soft: #adadad; --ink: #f5f5f5; --gray: #7a7a7a; --rim: #3a3a3a;
   --accent: #d4d4d4; --accent-deep: #5a5a5a; --accent-dark: #404040; --accent-light: #ededed; --accent-text: #ededed; --tint: #ffffff17; --fill: #f2f2f2; --glow: none;
@@ -104,7 +104,6 @@
 :where(:root[data-mode=flow]:not(.signup)) {
   body, &.phone body { background: var(--bg); }
   main::before { content: "// " attr(data-page); display: block; margin-bottom: 8px; color: var(--soft); font-size: 12px; font-weight: 500; letter-spacing: .18em; text-transform: uppercase; } main[data-page=Dashboard]::before { content: "// Command center"; }
-  .brand { background: url(icons/flowstate.svg) center / contain no-repeat; } .brand .logo { opacity: 0; }
   .panel, .stats div, .sales, .tablewrap, .goal, .card, .costs, .choice, .platform, .fbanner, .drop, &.phone .panel, &.phone .stats div, &.phone .sales, &.phone .goal, &.phone .card, &.phone .tablewrap, &.phone .feat { border: 1px solid var(--rim); border-radius: 4px; }
   .drop { border: 1px dashed var(--dash); } .panel .panel { background: var(--bg); }
   h1, &.phone h1 { font-size: 34px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; text-transform: uppercase; } &.phone h1 { font-size: 27px; } dialog h1, &.phone dialog h1 { font-size: 21px; }
@@ -123,7 +122,7 @@
   #tabs button { border-color: transparent; color: var(--ink); } #tabs button:hover:enabled { background: var(--raised); border-color: transparent; }
   .count, #tabs .count, #tabs button[aria-current=page] .count, &.phone #tabs button[aria-current=page] .count { border-radius: 3px; background: var(--fill); color: #0a0a0a; }
   &:not(.phone) #tabs button[aria-current=page] { background: var(--fill); color: #0a0a0a; font-weight: 700; } &:not(.phone) #tabs button[aria-current=page] .count { background: #0a0a0a; color: #fff; }
-  &.phone nav { border-bottom-color: var(--rim); } &.phone .brand { width: 130px; height: 50px; } &.phone .burger { border-color: transparent; }
+  &.phone nav { border-bottom-color: var(--rim); } &.phone .burger { border-color: transparent; }
   &.phone #tabs button:not(.add) { color: var(--soft); } &.phone #tabs button[aria-current=page]:not(.add) { color: var(--ink); } &.phone #tabs button.add { background: var(--fill); color: #0a0a0a; border-radius: 4px; }
   .subsad { background: var(--panel); } .subsad :is(div, button, span, i):not(.rail *) { border-radius: 3px; box-shadow: none; }
   fieldset:has([name=scheme]) { display: none; }

@@ -1,5 +1,5 @@
-// TinyHub sync server: a Cloudflare Worker that keeps your data so your phone and PC can share it.
-// Don't copy this file by hand. TinyHub > Settings > Phone and PC sync copies it with your own token filled in.
+// Flow State sync server: a Cloudflare Worker that keeps your data so your phone and PC can share it.
+// Don't copy this file by hand. Flow State > Settings > Phone and PC sync copies it with your own token filled in.
 // Everything arrives encrypted by your devices. The key never comes here, so nothing stored can be read here.
 // Bindings: DB (a D1 database) and, for photos, PHOTOS (an R2 bucket).
 const TOKEN = '__TOKEN__';

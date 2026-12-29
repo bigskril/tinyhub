@@ -44,7 +44,7 @@ export function subsPage({ act, toast, modal, closeModal, getState, go, statemen
     el('details', { open: !!(x.url || x.note) }, el('summary', {}, 'More details'), el('div', { class: 'grid', style: 'margin-top:10px' }, field('Expense type', select('type', EXPENSE_TYPES.map((t) => [t, t]), x.type)), field('Where you manage or cancel it', el('input', { name: 'url', type: 'url', value: x.url || '', placeholder: 'https://' })), field('Note', el('input', { name: 'note', maxLength: 300, value: x.note || '' })))),
     el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', closeModal),
       sub && button(sub.on ? 'I cancelled it' : 'I have it again', async () => { if (await act('endSub', { id: sub.id, on: !sub.on }, sub.on ? 'Moved to Cancelled. No more reminders.' : 'Back on.')) closeModal(); }, 'push'),
-      sub && button('Delete', async () => { if (confirm(`Delete ${sub.name} from TinyHub? Expenses already added stay.`) && await act('deleteSub', { id: sub.id }, 'Deleted.')) closeModal(); }, 'danger')));
+      sub && button('Delete', async () => { if (confirm(`Delete ${sub.name} from Flow State? Expenses already added stay.`) && await act('deleteSub', { id: sub.id }, 'Deleted.')) closeModal(); }, 'danger')));
     modal(sub ? 'Edit subscription' : 'Add a subscription', f);
   }
 
@@ -123,7 +123,7 @@ export function subsPage({ act, toast, modal, closeModal, getState, go, statemen
       el('div', { class: 'stats' }, tile('Business a month', usd(t.business)), tile('Personal a month', usd(t.personal)), tile('Business a year', usd(Math.round(t.business * 1200) / 100)), tile('Next renewal', on[0] ? nice(on[0].date) : '–')),
       ...calendar(),
       el('h2', {}, 'All subscriptions'),
-      on.length ? el('div', { class: 'sales' }, on.map(row)) : el('div', { class: 'panel empty' }, 'None yet. Add one, or let TinyHub look through a bank statement.'),
+      on.length ? el('div', { class: 'sales' }, on.map(row)) : el('div', { class: 'panel empty' }, 'None yet. Add one, or let Flow State look through a bank statement.'),
       on.length > 0 && el('p', { class: 'muted' }, 'You’re reminded 10 and 5 days before each renewal. Weekly ones are only on the calendar.'),
       off.length > 0 && el('details', { style: 'margin-top:12px' }, el('summary', {}, `Cancelled (${off.length})`), el('div', { class: 'sales', style: 'margin-top:10px' }, off.map((x) => row({ x })))),
       s.notSubs.length > 0 && button(`Ask again about ${plural(s.notSubs.length, 'purchase')} I said wasn’t a subscription`, () => act('askAgain', {}, 'They’ll be asked again.'), 'plain'),

@@ -69,7 +69,7 @@ export function finderPage({ act, toast, modal, closeModal, slow, getState, setG
       el('fieldset', {}, el('legend', {}, 'Search sources'), el('div', { class: 'chips' }, Object.entries(f.PLACES).map(([k, [l]]) => el('label', { class: 'pickchip' }, el('input', { type: 'checkbox', checked: form.places.includes(k), onchange: (e) => { form.places = Object.keys(f.PLACES).filter((x) => (x === k ? e.target.checked : form.places.includes(x))); } }), l)))),
       el('div', { class: 'grid' }, pick('kind', f.KINDS, 'Category'), pick('who', Object.entries(f.WHO), 'Gender'), pick('size', f.SIZES, 'Size focus'), pick('days', Object.entries(f.SPANS), 'Timeframe', true)),
       el('label', { class: 'check', style: 'margin-top:14px' }, el('input', { type: 'checkbox', class: 'switch', checked: form.tips, onchange: (e) => { form.tips = e.target.checked; } }), 'Include thrift tips'),
-      running && el('p', { class: 'fsaid', role: 'status', id: 'fsaid' }, said), running && el('p', { class: 'muted' }, 'This can take a few minutes. You can use other TinyHub pages while it runs, but keep this tab open.'));
+      running && el('p', { class: 'fsaid', role: 'status', id: 'fsaid' }, said), running && el('p', { class: 'muted' }, 'This can take a few minutes. You can use other Flow State pages while it runs, but keep this tab open.'));
   }
 
   // ---------- Parts of a brand ----------

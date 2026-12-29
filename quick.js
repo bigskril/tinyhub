@@ -91,7 +91,7 @@ export function quickPage({ toast, getState, redraw, openItem, showDrafts }) {
     starting = true;
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1920 } } }); } catch (e) {
-      toast(e.name === 'NotAllowedError' ? 'TinyHub isn’t allowed to use the camera. Allow it in your browser’s settings for this site, or use Choose photos.' : 'The camera could not be opened. Use Choose photos instead.', true); return;
+      toast(e.name === 'NotAllowedError' ? 'Flow State isn’t allowed to use the camera. Allow it in your browser’s settings for this site, or use Choose photos.' : 'The camera could not be opened. Use Choose photos instead.', true); return;
     } finally { starting = false; }
     const video = el('video', { muted: true, autoplay: true, playsInline: true }), count = el('p', { role: 'status' }), strip = el('div', { class: 'bstrip' });
     const snap = el('button', { type: 'button', class: 'shutter', 'aria-label': 'Take photo', onclick: () => {
@@ -130,7 +130,7 @@ export function quickPage({ toast, getState, redraw, openItem, showDrafts }) {
         el('button', { type: 'button', class: 'primary ico wideb', onclick: openCam }, icon(CAM), n ? 'Keep taking photos' : 'Open camera'), pick,
         el('div', { class: 'row even' }, button('Choose photos', () => pick.click()), n > 0 && [button('Undo last', undo), button('Next item', next, 'primary')]),
         check('auto', 'Write each listing as soon as I move on', q.auto, (e) => { q.auto = e.target.checked; keep(); show(); pump(); })),
-      q.rows.length > 0 && [el('h2', {}, `In progress (${q.rows.length})`), el('div', { class: 'panel' }, q.rows.map(rowOf), !writing && todo > 0 && el('button', { type: 'button', class: 'primary wideb', onclick: () => pump(true) }, `Write ${plural(todo, 'listing')}`)), el('p', { class: 'muted' }, 'Keep TinyHub open while it writes. If you leave, it carries on when you come back.')],
+      q.rows.length > 0 && [el('h2', {}, `In progress (${q.rows.length})`), el('div', { class: 'panel' }, q.rows.map(rowOf), !writing && todo > 0 && el('button', { type: 'button', class: 'primary wideb', onclick: () => pump(true) }, `Write ${plural(todo, 'listing')}`)), el('p', { class: 'muted' }, 'Keep Flow State open while it writes. If you leave, it carries on when you come back.')],
       done.length > 0 && [el('h2', {}, 'Ready to check'), el('div', { class: 'panel recents' }, done.map((x) => el('button', { type: 'button', class: 'recent', onclick: () => openItem(x.id) }, el('span', { class: 'shot' }, photo(x.photo)), el('span', { class: 'about' }, el('b', {}, x.title), el('span', { class: 'muted' }, 'Check the details and price'))))), button('See everything not listed yet', showDrafts, 'plain')],
       el('p', { class: 'muted' }, 'Finished items are saved with AI’s suggested price, on your phone and PC. Nothing is posted until you choose to.')];
   }

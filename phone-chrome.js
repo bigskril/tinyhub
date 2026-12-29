@@ -1,4 +1,4 @@
-// From its link TinyHub is a web app, not an extension. This stands in for the extension features it uses, and keeps its data on the phone.
+// From its link Flow State is a web app, not an extension. This stands in for the extension features it uses, and keeps its data on the phone.
 // Work that opens marketplace pages can only happen on the PC, so it says so instead.
 globalThis.WEB = true; // phone.html decides between the phone and the PC look
 
@@ -13,7 +13,7 @@ const run = (mode, fn) => new Promise((resolve, reject) => {
 });
 
 const event = () => { const fns = []; return { addListener: (f) => fns.push(f), fire: (...a) => fns.map((f) => f(...a)) }; };
-const changed = event(), onMessage = event(), nothing = async () => {}, onlyPc = async () => { throw new Error('This only works in the TinyHub extension on your PC.'); };
+const changed = event(), onMessage = event(), nothing = async () => {}, onlyPc = async () => { throw new Error('This only works in the Flow State extension on your PC.'); };
 const list = (k) => [].concat(k);
 const tell = (o) => changed.fire(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { newValue: v }])));
 

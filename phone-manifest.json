@@ -1,12 +1,12 @@
 {
-  "name": "TinyHub",
-  "short_name": "TinyHub",
+  "name": "Flow State",
+  "short_name": "Flow State",
   "description": "The reseller command center.",
   "start_url": "phone.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#08070d",
-  "theme_color": "#08070d",
+  "background_color": "#050505",
+  "theme_color": "#050505",
   "icons": [
     { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" },
     { "src": "icons/128.png", "sizes": "128x128", "type": "image/png" }

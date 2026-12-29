@@ -38,8 +38,6 @@ svg.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentCol
 #shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: calc(100vh / var(--z)); }
 nav { background: var(--side); border-right: 1px solid var(--line); padding: 22px 12px; position: sticky; top: 0; height: calc(100vh / var(--z)); display: flex; flex-direction: column; gap: 24px; }
 .brand { padding: 0 2px; } .logo { display: block; width: 100%; max-width: 196px; height: auto; }
-.l1 { stop-color: var(--accent-light); } .l2 { stop-color: var(--accent); } .logo path { stroke-linejoin: round; stroke-linecap: round; } .lfill, .lstar { fill: url(#th); } .lw { fill: var(--ink); stroke: var(--ink); stroke-width: 2.6; } .lp { fill: url(#th); stroke: url(#th); stroke-width: 2.6; }
-.lscreen { fill: color-mix(in srgb, var(--accent) 16%, var(--side)); stroke: var(--accent); stroke-width: 2.4; } .lring { fill: none; stroke: var(--accent-light); } .lcube { fill: none; stroke: var(--ink); stroke-width: 3.4; } .lline { fill: none; stroke: var(--accent-light); stroke-width: 2.8; } .lstar { fill: var(--ink); stroke: var(--side); stroke-width: 1.5; }
 #tabs { display: flex; flex-direction: column; gap: 2px; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; } #tabs button { flex: none; } #tabs button.last { margin-top: auto; }
 #tabs button { display: flex; align-items: center; gap: 11px; background: none; border: 0; color: var(--soft); text-align: left; padding: 9px 10px; font-weight: 500; }
 #tabs button:hover { background: var(--panel); color: var(--ink); }
@@ -323,7 +321,8 @@ progress { appearance: none; height: 8px; border: 0; } progress::-webkit-progres
 .signform .agree { min-height: 44px; font-size: 14px; } .signform .agree input { width: 22px; height: 22px; } .signform .forgot { justify-self: end; min-height: 44px; padding: 0 4px; color: var(--accent-text); }
 .signform form > button.primary { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 54px; border-radius: 14px; font-size: 17px; background: linear-gradient(100deg, var(--accent-dark), var(--accent) 60%); border-color: var(--accent-light); box-shadow: 0 0 24px color-mix(in srgb, var(--accent) 40%, transparent); } .signform form > button.primary:hover:enabled { filter: brightness(1.1); }
 .signform .swap { text-align: center; } .signform .swap button { min-height: 44px; padding: 0 6px; color: var(--accent-text); font-weight: 600; }
-/* The first screen: what TinyHub does on the left, the form on the right */
+/* The first screen: what Flow State does on the left, the form on the right */
+:root.signup { filter: grayscale(1); } /* the page and its picture were drawn in purple */
 .signup body { color-scheme: dark; --bg: #08070d; --side: #12101b; --panel: #15121f; --raised: #231d33; --hover: #2c2540; --line: #2d2440; --edge: #43345f; --soft: #b8b3c7; --ink: #fff; --accent: #9333ea; --accent-dark: #6b21a8; --accent-light: #c084fc; --accent-text: #c084fc;
   color: var(--ink); min-height: 100vh; font-family: Outfit, "Google Sans", Poppins, Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; background: radial-gradient(60vw 50vh at 0 0, #9333ea40, transparent 70%), radial-gradient(60vw 50vh at 100% 100%, #9333ea38, transparent 70%), var(--bg); background-attachment: fixed; }
 .signup #shell { display: grid; grid-template: "logo" auto "promo" auto "card" auto / minmax(0, 1fr); gap: 16px; max-width: 520px; min-height: 0; margin: 0 auto; padding: 20px 16px calc(32px + env(safe-area-inset-bottom)); }

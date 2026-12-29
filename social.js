@@ -203,7 +203,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
         el('div', { class: 'row', role: 'radiogroup', 'aria-label': 'When', style: 'margin-top:10px' }, radio('when', 'now', 'Now', !later, () => setLater(false)), radio('when', 'later', 'Schedule', later, () => setLater(true)), at),
         el('h3', { style: 'margin-top:18px' }, 'Final step'),
         el('div', { class: 'stack', role: 'radiogroup', 'aria-label': 'Final step' }, radio('press', 'me', 'Fill everything in and let me press Post', !d.press, () => { d.press = false; }), radio('press', 'app', 'Press Post for me', d.press, () => { d.press = true; })),
-        el('p', { class: 'muted' }, 'These sites limit automated posting, so letting TinyHub press Post carries some risk to your accounts.'),
+        el('p', { class: 'muted' }, 'These sites limit automated posting, so letting Flow State press Post carries some risk to your accounts.'),
         el('div', { class: 'foot' }, submit, draft, d.id && button('Cancel changes', () => { composer = null; pane = 'waiting'; go('social'); }, 'plain')))));
   }
 
@@ -225,7 +225,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
         el('div', { class: 'muted' }, post.draft ? 'Draft' : finished(post) ? `Posted ${when(last)}` : post.scheduled ? nice(post.runAt) : 'Now', post.photos?.length > 0 && `, ${plural(post.photos.length, 'photo')}${post.sound ? ' with sound' : ''}`)),
       canEdit(post) && button('Edit', () => { composer = compose(post); pane = 'create'; go('social'); }),
       finished(post) && (have ? button('Post again', () => reuse(post, ids[0]), 'primary') : [where && slow('Get it back', 'Copying…', () => getAgain(post, where)), button('Use caption again', () => reuse(post, ids[0]))]),
-      !running && button(finished(post) ? 'Remove' : 'Delete', () => { if (confirm(finished(post) ? 'Remove this post and its numbers from TinyHub? It stays up on the site.' : 'Delete this post and TinyHub’s copy of its video or photos? Anything already on a platform stays up.')) act('deletePost', { id: post.id }); }, 'plain')),
+      !running && button(finished(post) ? 'Remove' : 'Delete', () => { if (confirm(finished(post) ? 'Remove this post and its numbers from Flow State? It stays up on the site.' : 'Delete this post and Flow State’s copy of its video or photos? Anything already on a platform stays up.')) act('deletePost', { id: post.id }); }, 'plain')),
       ids.map((id) => {
         const t = post.targets[id], [tone, label] = TONE[t.status], n = latest(t);
         return el('div', { class: 'target' }, el('span', { class: 'where' }, PLATFORMS[id].name), el('span', { class: `state ${tone}` }, label), t.status === 'needs you' && [el('span', { class: 'why' }, t.error),
@@ -237,7 +237,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
       }));
   }
 
-  // Starts a new post from an older one, with its video or photos when TinyHub has them. The other platforms are switched on.
+  // Starts a new post from an older one, with its video or photos when Flow State has them. The other platforms are switched on.
   function reuse(post, id) {
     const have = mediaOf(post).length > 0 && !post.gone;
     const text = (id && captionFor(post, id)) || post.caption;
@@ -289,7 +289,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
         await send('editPosted', { id: post.id, target: id, edit: { caption: caption.value, link: got ? { id: got.id, key: got.key, url: got.url } : to, stats: changed ? typed : got?.stats } });
         closeModal(); toast('Saved.');
       } catch (err) { toast(err.message, true); if (b) { b.disabled = false; b.textContent = 'Save'; } }
-    } }, field('Link to the post', url), el('div', { style: 'margin-top:14px' }, field('Caption', caption, 'Changes here stay in TinyHub. The post on the site isn’t edited.')),
+    } }, field('Link to the post', url), el('div', { style: 'margin-top:14px' }, field('Caption', caption, 'Changes here stay in Flow State. The post on the site isn’t edited.')),
     el('h2', {}, 'Numbers'), el('p', { class: 'muted' }, 'Read from the post’s page. Type in anything the site doesn’t show there, such as Instagram or Pinterest views.'), boxGrid(boxes),
     el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', closeModal)));
     modal(`${PLATFORMS[id].name} post`, f);
@@ -364,7 +364,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
       links.value = left.join('\n');
     });
     buttons();
-    modal('Add posts you already posted', el('p', { class: 'muted' }, 'Paste a link to each of your own posts, one per line. TinyHub copies in the video or photos, caption, date and numbers, and you can change any of it before you save. Nothing on the sites is edited.'),
+    modal('Add posts you already posted', el('p', { class: 'muted' }, 'Paste a link to each of your own posts, one per line. Flow State copies in the video or photos, caption, date and numbers, and you can change any of it before you save. Nothing on the sites is edited.'),
       links, el('div', { class: 'row', style: 'margin-top:10px' }, read, wantVideo), found, el('div', { class: 'foot' }, saveButton, again, button('Cancel', leaveModal)));
     setGuard(() => !list.length || confirm('Close without saving these posts?'));
     document.getElementById('dialog').addEventListener('close', () => { if (!saved) for (const x of list) forget(x); }, { once: true });
@@ -378,7 +378,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
   const has = (p, ...st) => Object.values(p.targets).some((t) => st.includes(t.status));
   const oldButton = (cls) => button('Add posts you already posted', addOld, cls);
   let allPosted = false, from = null; // which posts to show: '' all, 'tinyhub' or 'added'
-  const FROM = { tinyhub: 'Made with TinyHub', added: 'Added by you', '': 'All' };
+  const FROM = { tinyhub: 'Made with Flow State', added: 'Added by you', '': 'All' };
 
   function waitingPane() {
     const { waiting } = sorted(), { settings } = getState(), needs = waiting.filter((p) => has(p, 'needs you')), drafts = waiting.filter((p) => p.draft);
@@ -393,7 +393,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
     const mine = done.filter((p) => !from || (from === 'added') === !!p.added), shown = allPosted ? mine : mine.slice(0, KEEP_VIDEOS);
     return [el('div', { class: 'row', style: 'margin-bottom:12px' }, el('p', { class: 'muted grow' }, `Your latest ${KEEP_VIDEOS} posts keep their video or photos, so you can open them or post them again.`), oldButton()),
       el('div', { id: 'social-from' }, segments('Which posts', Object.entries(FROM).map(([k, l]) => [k, l, count[k]]), from, (k) => { from = k; allPosted = false; draw(); document.querySelector('#social-from [aria-pressed=true]')?.focus(); })),
-      mine.length ? el('div', { class: 'sales' }, shown.map(row), mine.length > shown.length && button(`Show all ${mine.length}`, () => { allPosted = true; draw(); }, 'more')) : el('div', { class: 'panel empty' }, from === 'tinyhub' ? 'Nothing posted with TinyHub yet.' : 'No posts yet. Add ones you posted before, or make a new one.')];
+      mine.length ? el('div', { class: 'sales' }, shown.map(row), mine.length > shown.length && button(`Show all ${mine.length}`, () => { allPosted = true; draw(); }, 'more')) : el('div', { class: 'panel empty' }, from === 'tinyhub' ? 'Nothing posted with Flow State yet.' : 'No posts yet. Add ones you posted before, or make a new one.')];
   }
   // ---------- Analytics ----------
 
@@ -416,7 +416,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
   const tile = (label, value) => el('div', {}, el('span', { class: 'muted' }, label), el('b', {}, value));
   function analyticsPane() {
     const s = upgradePosts(getState()), r = socialReport(s, only, whose), any = socialReport(s).rows.length, p = socialPatterns(r);
-    if (!any) return [el('div', { class: 'panel empty' }, el('p', {}, 'Your numbers show here once TinyHub knows about your posts.'), el('div', { class: 'foot', style: 'justify-content:center' }, oldButton('primary')))];
+    if (!any) return [el('div', { class: 'panel empty' }, el('p', {}, 'Your numbers show here once Flow State knows about your posts.'), el('div', { class: 'foot', style: 'justify-content:center' }, oldButton('primary')))];
     const platform = select('only', [['', 'All platforms'], ...PLATFORM_IDS.map((id) => [id, PLATFORMS[id].name])], only);
     platform.setAttribute('aria-label', 'Platform'); platform.onchange = () => { only = platform.value; draw(); };
     const which = select('whose', [['', 'All posts'], ['tinyhub', FROM.tinyhub], ['added', FROM.added]], whose);
@@ -429,10 +429,10 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
     return [
       el('div', { class: 'row', style: 'margin-bottom:16px' }, el('span', { class: 'muted grow', role: 'status' }, updating ? `${updating}.` : checked ? `Last read ${when(checked)}.` : 'Not read yet.'), which, platform,
         updating ? button('Stop', () => { stop = true; }) : linked > 0 && button('Update numbers', updateAll, 'primary')),
-      el('div', { class: 'panel row' }, el('label', { class: 'check grow' }, el('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: s.settings.social.dailyPages, onchange: (e) => act('socialAuto', { on: e.target.checked }, e.target.checked ? 'Numbers will update by themselves.' : 'Automatic updates are off.') }), 'Update posts made with TinyHub automatically'), el('span', { class: s.settings.social.dailyPages && s.settings.paused ? 'error' : 'muted' }, s.settings.social.dailyPages && s.settings.paused ? 'On hold while automations are paused.' : 'Opens each post in a minimized window: daily for a month, then weekly until 90 days. Posts you added yourself change only when you press Update numbers.')),
+      el('div', { class: 'panel row' }, el('label', { class: 'check grow' }, el('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: s.settings.social.dailyPages, onchange: (e) => act('socialAuto', { on: e.target.checked }, e.target.checked ? 'Numbers will update by themselves.' : 'Automatic updates are off.') }), 'Update posts made with Flow State automatically'), el('span', { class: s.settings.social.dailyPages && s.settings.paused ? 'error' : 'muted' }, s.settings.social.dailyPages && s.settings.paused ? 'On hold while automations are paused.' : 'Opens each post in a minimized window: daily for a month, then weekly until 90 days. Posts you added yourself change only when you press Update numbers.')),
       el('div', { class: 'stats' }, tile('Views', r.total.views == null ? '–' : compact(r.total.views)), ...['likes', 'comments', 'shares', 'saves'].map((k) => tile(COUNTS[k], r.total[k] == null ? '–' : compact(r.total[k]))), tile('Engagement', r.engagement == null ? '–' : `${r.engagement.toFixed(1)}%`)),
       el('p', { class: 'muted' }, [`From ${plural(r.read, 'post')}.`, r.engagement != null && 'Engagement is likes, comments, shares and saves for every 100 views.', r.noViews > 0 && `${plural(r.noViews, 'post')} ${r.noViews === 1 ? 'has' : 'have'} no view count, because the site doesn’t show it on the post. Choose Edit to type it in.`].filter(Boolean).join(' ')),
-      r.noLink > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${plural(r.noLink, 'post')} ${r.noLink === 1 ? 'has' : 'have'} no link, so TinyHub can’t read ${r.noLink === 1 ? 'its' : 'their'} numbers. For new posts it looks for the link itself during the first day.`), button('Add links', () => { pane = 'posted'; from = ''; draw(); })),
+      r.noLink > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${plural(r.noLink, 'post')} ${r.noLink === 1 ? 'has' : 'have'} no link, so Flow State can’t read ${r.noLink === 1 ? 'its' : 'their'} numbers. For new posts it looks for the link itself during the first day.`), button('Add links', () => { pane = 'posted'; from = ''; draw(); })),
       r.growth.length > 1 && r.growth.at(-1).views > 0 && [el('h2', {}, 'Total views over time'), el('div', { class: 'panel' }, el('p', { class: 'muted' }, 'One point for each day you updated. Adding an older post raises the line too.'),
         lineChart(r.growth.map((g) => { const d = new Date(`${g.day}T12:00:00`); return { label: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), full: when(d), value: g.views }; }), { title: 'Total views over time', show: whole, short: compact }))],
       el('div', { class: 'charts' },
@@ -449,7 +449,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
   }
 
   const PANES = {
-    create: () => [composer ||= compose(), el('p', { class: 'muted' }, `Scheduled posts need this PC awake and the browser open. TinyHub keeps the videos and photos of your latest ${KEEP_VIDEOS} posts so you can use them again, then clears the oldest. Your original file isn’t touched.`)],
+    create: () => [composer ||= compose(), el('p', { class: 'muted' }, `Scheduled posts need this PC awake and the browser open. Flow State keeps the videos and photos of your latest ${KEEP_VIDEOS} posts so you can use them again, then clears the oldest. Your original file isn’t touched.`)],
     waiting: waitingPane, posted: postedPane, analytics: analyticsPane,
   };
   const tabs = () => { const { waiting, done } = sorted(); return segments('Social pages', [['create', 'New post'], ['waiting', 'Not posted yet', waiting.length], ['posted', 'Posted', done.length], ['analytics', 'Analytics']], pane, (id) => { pane = id; draw(); document.querySelector('#social-tabs [aria-pressed=true]')?.focus(); }); };

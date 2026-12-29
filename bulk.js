@@ -229,7 +229,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
   function generateStep() {
     const list = used(), todo = list.filter((r) => !r.out).length, w = prefs().writing;
     cards.clear(); for (const r of list) cards.set(r.id, listing(r));
-    return [(todo > 0 || running) && el('div', { class: 'panel row' }, el('div', { class: 'grow' }, el('h3', {}, running ? 'Writing your listings' : `${plural(todo, 'item')} to write`), el('p', { class: 'muted' }, running ? 'You can open other tabs in TinyHub while this runs. Keep this page open.' : `Up to ${plural(w.photos, 'photo')} for each item ${w.photos === 1 ? 'is' : 'are'} sent to the AI you chose, billed to your own key.`)),
+    return [(todo > 0 || running) && el('div', { class: 'panel row' }, el('div', { class: 'grow' }, el('h3', {}, running ? 'Writing your listings' : `${plural(todo, 'item')} to write`), el('p', { class: 'muted' }, running ? 'You can open other tabs in Flow State while this runs. Keep this page open.' : `Up to ${plural(w.photos, 'photo')} for each item ${w.photos === 1 ? 'is' : 'are'} sent to the AI you chose, billed to your own key.`)),
       running ? button('Stop', (e) => { stop = true; e.target.disabled = true; }) : glyph(SPARK, `Generate ${plural(todo, 'listing')}`, 'ico primary', () => writeAll().catch((e) => { running = false; draw(); toast(e.message, true); }))),
     [...cards.values()], catList('depop'), el('p', { class: 'muted' }, 'Saved items go to Not listed yet. Nothing goes on a marketplace until you choose to list it.'), footer()];
   }
@@ -261,7 +261,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
       if (b.step > 1) defaults(); keep(); closeModal(); draw();
     } }, el('p', { class: 'muted' }, 'Filled in for every item you add here. You can change them on each item.'),
     el('div', { class: 'grid' }, field('Condition', select('condition', [['', 'Let AI decide'], ...cat.CONDITIONS.map((c) => [c, c])], p.condition)), field('Weight (oz)', el('input', { name: 'weightOz', type: 'number', min: 0, step: 0.1, value: p.weightOz ?? '' })),
-      field('SKU starts with', el('input', { name: 'skuPrefix', maxLength: 20, value: p.skuPrefix, placeholder: 'B-' }), 'TinyHub continues from your highest number.'), field('Label', el('input', { name: 'label', maxLength: 40, value: p.label, placeholder: 'Optional' }))),
+      field('SKU starts with', el('input', { name: 'skuPrefix', maxLength: 20, value: p.skuPrefix, placeholder: 'B-' }), 'Flow State continues from your highest number.'), field('Label', el('input', { name: 'label', maxLength: 40, value: p.label, placeholder: 'Optional' }))),
     el('div', { style: 'margin:16px 0' }, field('Add to the end of every description', el('textarea', { name: 'footer', maxLength: 1000, value: p.footer, placeholder: 'Ships within 1 business day. Bundle to save.', style: 'min-height:80px' }))),
     el('fieldset', {}, el('legend', {}, 'Where you usually list'), el('div', { class: 'grid' }, MARKET_IDS.map((m) => check(m, MARKETS[m].name, p.sites.includes(m)))), el('small', {}, 'Adds a button that saves and then opens the listing choices with these ticked.')),
     el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', closeModal)));

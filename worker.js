@@ -67,7 +67,7 @@ const note = (mp, message, bad) => change((s) => cat.log(s, mp, message, bad));
 
 // ---------- The helper window ----------
 
-// Every page TinyHub works on opens in one minimized window, never beside your own tabs.
+// Every page Flow State works on opens in one minimized window, never beside your own tabs.
 // It has to open at full size first: a window that starts out minimized gives its pages no size at all.
 const HELPER = chrome.runtime.getURL('helper.html');
 let making = null;
@@ -76,7 +76,7 @@ async function helper() {
   if (helpWin && await chrome.windows.get(helpWin).catch(() => null)) return helpWin;
   return making ||= (async () => {
     const all = await chrome.windows.getAll({ windowTypes: ['normal'] });
-    if (!all.length) throw new Error('Open a browser window so TinyHub can work.');
+    if (!all.length) throw new Error('Open a browser window so Flow State can work.');
     const [left] = await chrome.tabs.query({ url: HELPER }); // the browser brought it back after a restart
     let id = left?.windowId;
     if (id) await chrome.windows.update(id, { state: 'minimized' }).catch(() => {}); // it comes back at full size
@@ -239,7 +239,7 @@ async function watchQuiet() {
     if (r.bad) {
       const bad = r.bad === 'signin' || r.bad === 'blocked' ? 5 : (w.bad || 0) + 1; // a blank or odd answer may pass
       await saveQuiet(mp, { bad, seen: [], ...(bad >= 5 && { status: r.bad }) });
-      if (bad >= 5) await chrome.notifications.create(`quiet-${mp}`, { type: 'basic', iconUrl: 'icons/128.png', title: `${MARKETS[mp].name} checks stopped`, message: 'Open Sales in TinyHub to see why.' });
+      if (bad >= 5) await chrome.notifications.create(`quiet-${mp}`, { type: 'basic', iconUrl: 'icons/128.png', title: `${MARKETS[mp].name} checks stopped`, message: 'Open Sales in Flow State to see why.' });
       continue;
     }
     if (r.sales.length) await recordSold(mp, { url: s.settings.markets[mp].soldUrl, textLength: 999, rows: r.sales.map((id) => ({ texts: [], hrefs: [listingUrl(mp, id)], context: 'Sold' })) });
@@ -274,7 +274,7 @@ async function quietSet({ mp, on, server }) {
 // Waits its turn, so two things never open pages at once.
 async function alone(fn) {
   for (let i = 0; working && i < 90; i++) await sleep(1000);
-  if (working) throw new Error('TinyHub is still busy with something else. Try again in a few minutes.');
+  if (working) throw new Error('Flow State is still busy with something else. Try again in a few minutes.');
   working = true;
   const awake = keepAwake();
   await chrome.storage.session.set({ busy: Date.now() });
@@ -304,7 +304,7 @@ const findTracking = () => alone(async () => {
 
 // ---------- Signing in to marketplaces ----------
 
-// You sign in on the site's own page. TinyHub only sees whether that page still asks for it, never what you type.
+// You sign in on the site's own page. Flow State only sees whether that page still asks for it, never what you type.
 // The browser keeps the sign-in, like any other site you use.
 async function signInState() { // runs in the page
   const vinted = /(^|\.)vinted\.com$/.test(location.hostname), out = vinted && !!document.querySelector('[data-testid="header--login-button"]');
@@ -347,13 +347,13 @@ async function signIn(mp) {
 
 // Signs you in, then reads what you have for sale. The window stays in view, because pages that load as you scroll stop when hidden.
 async function readStore(mp) {
-  if (!store.STORES.includes(mp)) throw new Error('TinyHub can’t read this store yet.');
+  if (!store.STORES.includes(mp)) throw new Error('Flow State can’t read this store yet.');
   let list = [];
   if (mp === 'ebay' && await ebay.connected()) list = (await ebay.activeListings()).map((l) => ({ ...l, url: listingUrl('ebay', l.id) }));
   else {
     await signIn(mp);
     const { listUrl } = (await load()).settings.markets[mp];
-    if (mp === 'vinted' && !/\/member\/\d+/.test(listUrl)) throw new Error('You’re signed in, but TinyHub couldn’t find your Vinted profile page.');
+    if (mp === 'vinted' && !/\/member\/\d+/.test(listUrl)) throw new Error('You’re signed in, but Flow State couldn’t find your Vinted profile page.');
     const page = (n) => { const u = new URL(listUrl); if (mp === 'poshmark') u.searchParams.set('availability', 'available'); if (mp === 'ebay') { u.searchParams.set('limit', '200'); u.searchParams.set('offset', String(n * 200)); } return u.href; };
     list = await alone(async () => {
       const win = await chrome.windows.create({ url: page(0), type: 'popup', width: 1100, height: 850, focused: true });
@@ -407,7 +407,7 @@ async function niftyFailed(e) {
   const before = (await load()).nifty.status;
   await change((s) => Object.assign(s.nifty, { status: e.signin ? 'signin' : 'error', detail: e.message, triedAt: Date.now() }));
   await chrome.storage.session.set({ niftyWait: Date.now() + 5 * 60000 });
-  if (e.signin && before !== 'signin') await chrome.notifications.create('nifty', { type: 'basic', iconUrl: 'icons/128.png', title: 'Nifty needs you', message: 'TinyHub can’t read Nifty any more. Connect it again in Settings.', priority: 2, requireInteraction: true });
+  if (e.signin && before !== 'signin') await chrome.notifications.create('nifty', { type: 'basic', iconUrl: 'icons/128.png', title: 'Nifty needs you', message: 'Flow State can’t read Nifty any more. Connect it again in Settings.', priority: 2, requireInteraction: true });
 }
 
 // Reads the whole Nifty inventory. Listing links and descriptions follow in the background.
@@ -570,12 +570,12 @@ async function watchMail() {
     } catch (e) {
       await change((s) => Object.assign(s.mail, { status: e.signin ? 'signin' : 'error', detail: e.message }));
       await chrome.storage.session.set({ mailWait: Date.now() + 3 * 60000 });
-      if (e.signin) await chrome.notifications.create('gmail', { type: 'basic', iconUrl: 'icons/128.png', title: 'Gmail needs you', message: 'TinyHub can’t read your sale emails any more. Connect Gmail again in Settings.', priority: 2, requireInteraction: true });
+      if (e.signin) await chrome.notifications.create('gmail', { type: 'basic', iconUrl: 'icons/128.png', title: 'Gmail needs you', message: 'Flow State can’t read your sale emails any more. Connect Gmail again in Settings.', priority: 2, requireInteraction: true });
     }
   } finally { clearInterval(awake); mailing = false; }
 }
 
-// Shows what TinyHub would have made of the last 60 days, and changes nothing.
+// Shows what Flow State would have made of the last 60 days, and changes nothing.
 async function tryPastMails() {
   const awake = keepAwake();
   try {
@@ -614,7 +614,7 @@ async function findPlaces() {
 
 async function alertSales(sales) {
   const show = (id, title, message) => chrome.notifications.create(id, { type: 'basic', iconUrl: 'icons/128.png', title, message, priority: 2, requireInteraction: true });
-  if (sales.length > 3) return show('many', `${sales.length} sales to look at`, 'Open TinyHub to see them.');
+  if (sales.length > 3) return show('many', `${sales.length} sales to look at`, 'Open Flow State to see them.');
   for (const s of sales) {
     const where = MARKETS[s.mp]?.name || 'another marketplace';
     const title = s.kind === 'double' ? `Sold twice! Also sold on ${where}` : s.kind === 'review' ? `Possible sale on ${where}` : `Sold on ${where}`;
@@ -645,7 +645,7 @@ async function delist(state, item, job) {
   if (!r.ok) throw new NeedsYou(r.why);
   // Pressing the button isn't proof. Look at the listing again before calling it removed.
   const now = await withTab(listingUrl(mp, id), async (tab) => inPage(tab, pageGone, listingId(mp, (await chrome.tabs.get(tab)).url) !== id));
-  if (now !== 'gone') throw new NeedsYou(now === 'stuck' ? `${MARKETS[mp].name} asked for a sign-in or a human check, so TinyHub couldn’t see whether the listing is gone. Please check it.` : 'The listing may still be up. Please check it.');
+  if (now !== 'gone') throw new NeedsYou(now === 'stuck' ? `${MARKETS[mp].name} asked for a sign-in or a human check, so Flow State couldn’t see whether the listing is gone. Please check it.` : 'The listing may still be up. Please check it.');
 }
 
 async function doJob(job) {
@@ -720,7 +720,7 @@ async function listOn(state, item, job) {
   if (job.pressed) {
     const id = await findListed(state, item, mp, oldId);
     if (id) return { id };
-    throw new NeedsYou(`List was already pressed on ${name}, and TinyHub can’t find the listing. Check ${name} before listing it again.`);
+    throw new NeedsYou(`List was already pressed on ${name}, and Flow State can’t find the listing. Check ${name} before listing it again.`);
   }
   const tab = await openQuiet(MARKETS[mp].newUrl);
   let keep = false;
@@ -729,7 +729,7 @@ async function listOn(state, item, job) {
     await waitForLoad(tab.id);
     const r = await inPage(tab.id, fillForm, await formFor(state, item, mp, true));
     if (r.problem) await yours(r.problem);
-    if (r.todo.length) await yours(`Filled in, except: ${r.todo.join(', ')}. What TinyHub saw: ${r.seen.join('; ').replace(/\.$/, '')}.${r.todo.includes('brand') ? ` To fix the brand, press Finish on ${name} and change Brand under ${name}.` : ''}`);
+    if (r.todo.length) await yours(`Filled in, except: ${r.todo.join(', ')}. What Flow State saw: ${r.seen.join('; ').replace(/\.$/, '')}.${r.todo.includes('brand') ? ` To fix the brand, press Finish on ${name} and change Brand under ${name}.` : ''}`);
     // Saved before pressing, so a crash can never lead to two listings of the same item.
     await setJob(job.id, { pressed: true });
     const p = await inPage(tab.id, pressList, LIST[mp]).catch(() => ({ ok: true })); // the page moving on means it was pressed
@@ -783,7 +783,7 @@ async function openFilled(id, mp, relist) {
   if (r.problem) throw new Error(r.problem);
   return r;
 }
-// The page TinyHub left open for this job, or a freshly filled one when it is gone.
+// The page Flow State left open for this job, or a freshly filled one when it is gone.
 async function finishJob(id) {
   const job = (await load()).jobs.find((j) => j.id === id);
   if (!job) return;
@@ -820,16 +820,16 @@ async function runRules() {
 
 function followersPage(state) {
   const name = state.settings.markets.poshmark.listUrl.match(/\/closet\/([\w.-]+)/)?.[1];
-  if (!name) throw new Error('Sign in to Poshmark under Settings > Marketplaces first, so TinyHub knows your closet.');
+  if (!name) throw new Error('Sign in to Poshmark under Settings > Marketplaces first, so Flow State knows your closet.');
   return `https://poshmark.com/user/${name}/followers`;
 }
 
 async function repeat(mp, rule, url, recipe, max) {
-  if (rule === 'share' && !/\/closet\/[\w.-]+/.test(url)) throw new Error('Sign in to Poshmark under Settings > Marketplaces first, so TinyHub knows your closet.');
+  if (rule === 'share' && !/\/closet\/[\w.-]+/.test(url)) throw new Error('Sign in to Poshmark under Settings > Marketplaces first, so Flow State knows your closet.');
   const r = await withTab(url, (tab) => inPage(tab, repeatClicks, { ...recipe, max }));
   await change((s) => {
     cat.spend(s, mp, rule, r.n);
-    if (r.blocked) s.checks[mp] = { ...s.checks[mp], at: Date.now(), status: 'blocked', detail: 'The site asked for a human check. TinyHub is staying away until you open the site yourself.' };
+    if (r.blocked) s.checks[mp] = { ...s.checks[mp], at: Date.now(), status: 'blocked', detail: 'The site asked for a human check. Flow State is staying away until you open the site yourself.' };
     cat.log(s, mp, `${rule}: ${r.n} done. ${r.why || ''}`.trim(), !!r.why);
   });
 }
@@ -883,12 +883,12 @@ async function acceptMailed(mp, left) {
     await change((x) => {
       const mine = x.offers.find((y) => y.id === id); mine.tries++; mine.done ||= took || !!r.no || !!r.gone || giveUp;
       if (took) { cat.spend(x, mp, 'accept', 1); if (said.item && mp !== 'depop') x.accepted[said.item.id] = Date.now(); }
-      if (r.blocked) x.checks[mp] = { ...x.checks[mp], at: Date.now(), status: 'blocked', detail: 'The site asked for a human check. TinyHub is staying away until you open the site yourself.' };
+      if (r.blocked) x.checks[mp] = { ...x.checks[mp], at: Date.now(), status: 'blocked', detail: 'The site asked for a human check. Flow State is staying away until you open the site yourself.' };
       cat.log(x, mp, r.ok ? `Accepted $${o.offer.toFixed(2)} from @${o.buyer} for ${said.title}` : r.unsure ? `Pressed Accept on the ${what} for ${said.title}, but couldn’t see if it worked. Please check.` : `${what} not accepted: ${r.no || r.why}`, !!(r.unsure || (!r.ok && !r.no && !r.gone)));
     });
     if (r.ok) await tell(`${shop} offer accepted: $${o.offer.toFixed(2)}`, mp === 'depop' ? `${said.title}. The buyer still has to pay.` : said.title);
-    else if (r.unsure) await tell(`Check your ${shop} offers`, `TinyHub pressed Accept on @${o.buyer}’s offer, but couldn’t see if it worked.`);
-    else if (giveUp) await tell(`Answer an offer on ${shop}`, `@${o.buyer} offered $${o.offer.toFixed(2)}. TinyHub couldn’t accept it: ${r.why}.`);
+    else if (r.unsure) await tell(`Check your ${shop} offers`, `Flow State pressed Accept on @${o.buyer}’s offer, but couldn’t see if it worked.`);
+    else if (giveUp) await tell(`Answer an offer on ${shop}`, `@${o.buyer} offered $${o.offer.toFixed(2)}. Flow State couldn’t accept it: ${r.why}.`);
     if (r.blocked) return;
   }
 }
@@ -930,7 +930,7 @@ async function postTo(post, id, front = false) {
   if (wrong.length) throw new Error(wrong.join(' '));
   const photos = social.goesAs(post, id) === 'photos', kind = photos ? 'image' : 'video', where = plan.where || 'input[type="file"]', url = plan.url || p.url;
   const parts = await Promise.all((photos ? post.photos.slice(0, p.photos) : [post.videoId]).map(getVideo));
-  if (parts.some((b) => !b)) throw new Error(`The ${photos ? 'photos are' : 'video is'} no longer saved in TinyHub. Make a new post.`);
+  if (parts.some((b) => !b)) throw new Error(`The ${photos ? 'photos are' : 'video is'} no longer saved in Flow State. Make a new post.`);
 
   const tab = await openQuiet(url);
   await set({ tab: tab.id });
@@ -953,7 +953,7 @@ async function postTo(post, id, front = false) {
   filled = need(await inPage(tab.id, fillPost, { steps: plan.steps, kind, where, files: photos ? parts.map((b, n) => ({ name: `photo-${n + 1}.jpg`, type: 'image/jpeg' })) : [{ name, type }], press: post.press }));
   } catch (e) { if (failed) return again(failed); throw e; }
   const { todo, seen } = filled;
-  if (todo.length) return again(`Filled in, but set these yourself on the ${p.name} page, then post it: ${todo.join(', ')}. What TinyHub saw: ${seen.join('; ')}.`);
+  if (todo.length) return again(`Filled in, but set these yourself on the ${p.name} page, then post it: ${todo.join(', ')}. What Flow State saw: ${seen.join('; ')}.`);
   if (!post.press) throw new Error(`Filled in. Check it on the ${p.name} page and post it.`);
 
   // Saved before pressing, so a crash can never lead to the same post going out twice.
@@ -1014,7 +1014,7 @@ async function sweepVideos() {
   if (posts.some(lost)) await change((s) => { for (const p of s.posts) if (lost(p)) p.gone = true; });
 }
 
-// Reads the post that is open in this tab. With `video`, its video, or its photos and sound, are copied into TinyHub too.
+// Reads the post that is open in this tab. With `video`, its video, or its photos and sound, are copied into Flow State too.
 async function readHere(tab, want, video) {
   if (!want.key) {
     const now = postLink((await chrome.tabs.get(tab)).url);
@@ -1051,7 +1051,7 @@ let readingPost = false;
 async function readPost(url, video) { const want = postLink(url); return turn(() => withTab(want.url, (tab) => readHere(tab, want, video))); }
 async function turn(work) {
   for (let i = 0; working; i++) {
-    if (i > 90) throw new Error('TinyHub is busy with sales. Try again in a few minutes.');
+    if (i > 90) throw new Error('Flow State is busy with sales. Try again in a few minutes.');
     await chrome.runtime.getPlatformInfo(); // keeps this background worker awake
     await sleep(2000);
   }
@@ -1109,7 +1109,7 @@ async function dropPictures(before) {
 }
 const listEdit = async (fn) => { let before; const r = await change((s) => { before = finder.listPhotos(s); return fn(s); }); await dropPictures(before); return r; };
 
-// Finds the link of a post TinyHub just made, by looking through the newest posts on your own page.
+// Finds the link of a post Flow State just made, by looking through the newest posts on your own page.
 async function findLink(post, id) {
   const known = new Set((await load()).posts.map((p) => p.targets[id]?.key).filter(Boolean));
   return withTab(OWN_PAGE[id], async (tab) => {
@@ -1130,7 +1130,7 @@ async function findLink(post, id) {
   });
 }
 
-// One post at a time, and only those made with TinyHub. Posts you brought in are read when you ask.
+// One post at a time, and only those made with Flow State. Posts you brought in are read when you ask.
 async function watchPosts() {
   const state = await load(), next = social.nextReading(state);
   if (!next || working || posting || cat.nextJob(state)) return;
@@ -1157,7 +1157,7 @@ async function watchPosts() {
 // ---------- Updating itself ----------
 
 // The files on this PC can be newer than the copy the browser is running. Reloading picks them up, but it also closes
-// TinyHub's own pages and forgets half-filled forms, so it waits until nothing is going on.
+// Flow State's own pages and forgets half-filled forms, so it waits until nothing is going on.
 let asks = 0; // requests from the app page still being worked on
 async function canReload() {
   if (asks || working || posting || syncing || detailing || copying || watching || mailing || readingPost || reading.size) return false;
@@ -1268,7 +1268,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
       if (fill.oldId) cat.addJob(s, 'delist', mp, fill.itemId, Date.now(), { linkId: fill.oldId });
       for (const j of s.jobs) if (j.itemId === fill.itemId && j.mp === mp && j.type !== 'delist' && j.status === 'needs you') Object.assign(j, { status: 'done', error: '' });
     });
-    if (tab.windowId === helpWin) { await sleep(2500); await chrome.tabs.remove(tabId).catch(() => {}); await putAway(); await openApp(); return; } // done here, back to TinyHub
+    if (tab.windowId === helpWin) { await sleep(2500); await chrome.tabs.remove(tabId).catch(() => {}); await putAway(); await openApp(); return; } // done here, back to Flow State
   }
 
   if (info.status !== 'complete' || reading.has(tabId) || tab.windowId === helpWin) return;
@@ -1353,7 +1353,7 @@ async function joinSync({ code, url, key, over = !!code }) {
   await devices.inLine(async () => { await devices.forget(); await ebay.secrets.set({ syncUrl: to.url, syncKey: to.key }); if (over) await chrome.storage.local.set({ syncTake: true }); });
   return syncDevices();
 }
-// A phone has no background timer, so it syncs while TinyHub is open and as you leave it.
+// A phone has no background timer, so it syncs while Flow State is open and as you leave it.
 if (WEB) {
   let timer;
   chrome.storage.onChanged.addListener((c) => { if (c.state) { clearTimeout(timer); timer = setTimeout(syncDevices, 3000); } });
@@ -1429,7 +1429,7 @@ const EDITS = {
 
 const TASKS = {
   updateNow: async () => {
-    if (!await canReload()) throw new Error('TinyHub is in the middle of something, or a form is still open. Try again when it is done.');
+    if (!await canReload()) throw new Error('Flow State is in the middle of something, or a form is still open. Try again when it is done.');
     const { updateReady } = await chrome.storage.session.get('updateReady');
     await reloadNow(updateReady, true);
   },
@@ -1447,7 +1447,7 @@ const TASKS = {
   checkNow: async () => {
     const { settings: s, nifty: n, mail: m } = await load();
     if (s.paused) throw new Error('Automations are paused. Turn them back on to check for sales.');
-    if (!n.on && !m.on && !await ebay.connected()) throw new Error('Connect Nifty or Gmail in Settings first, so TinyHub can check for sales.');
+    if (!n.on && !m.on && !await ebay.connected()) throw new Error('Connect Nifty or Gmail in Settings first, so Flow State can check for sales.');
     await chrome.storage.session.remove(['niftyWait', 'mailWait']); watch().catch(() => {}); watchMail().catch(() => {}); (async () => { for (let i = 0; readingPost && i < 60; i++) await sleep(2000); await tick({ sales: true, rules: false }); })();
   },
   niftyConnect: async () => {

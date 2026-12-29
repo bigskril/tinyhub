@@ -30,12 +30,7 @@ export function phonePages({ canDev, icons, toast, modal, closeModal, getState, 
     [I.bolt, 'Quick Listing', 'Photos of one item after another. AI writes them as you go', () => go('quick')],
     [I.cam, 'Identify & Value', 'Find out what it is and what it’s worth', () => openFinder('value')], [I.spark, 'Generate Listing', 'Let AI write it from your photos', () => { if (!busy) g = FRESH(); go('write'); }], [I.pen, 'Add item', 'Type in the details yourself', () => addItem()]]);
 
-  // The logo on one line, and the menu button.
-  {
-    const brand = document.querySelector('.brand'), mark = brand.querySelector('svg'), word = mark.cloneNode(true);
-    mark.setAttribute('viewBox', '26 -2 212 78'); word.setAttribute('viewBox', '18 76 208 56'); word.setAttribute('aria-hidden', 'true'); word.classList.add('word');
-    brand.append(word); brand.after(el('button', { type: 'button', class: 'plain burger', 'aria-label': 'Menu', onclick: menu }, icon(I.menu)));
-  }
+  document.querySelector('.brand').after(el('button', { type: 'button', class: 'plain burger', 'aria-label': 'Menu', onclick: menu }, icon(I.menu)));
   const BAR = [['home', 'Home'], ['inventory', 'Inventory'], [], ['sales', 'Sales'], ['finder', 'Finder']];
   function nav(tab, counts, ping) {
     $('tabs').replaceChildren(...BAR.map(([id, label]) => (!id ? el('button', { type: 'button', class: 'add', 'aria-label': 'Add or identify an item', onclick: add }, icon(I.plus))
@@ -75,7 +70,7 @@ export function phonePages({ canDev, icons, toast, modal, closeModal, getState, 
       field('Anything the photos don’t show (optional)', el('input', { value: g.hint, maxLength: 300, placeholder: 'Flaws or measurements', oninput: (e) => { g.hint = e.target.value; } })),
       n ? el('button', { type: 'button', class: 'primary ico wideb', disabled: busy, onclick: generate }, icon(I.spark), busy ? 'Writing…' : 'Generate Listing') : el('button', { type: 'button', class: 'primary ico wideb', onclick: () => pick.click() }, icon(I.cam), 'Add photos'),
       n > 0 && !busy && el('div', { class: 'row even' }, button('Add more photos', () => pick.click()), button('Fill it in myself', () => open(g))),
-      el('p', { class: 'muted' }, 'It’s saved as an item on your phone and PC. Post it from TinyHub on your PC.')];
+      el('p', { class: 'muted' }, 'It’s saved as an item on your phone and PC. Post it from Flow State on your PC.')];
   }
   return { nav, start, back, write, startWrite: (from) => { if (busy) return toast('A listing is still being written.', true); g = { ...FRESH(), title: from.title, d: from.d, worth: from.worth, value: from.value, photos: [...(from.d.photos || [])], saved: from.saved }; go('write'); } };
 }

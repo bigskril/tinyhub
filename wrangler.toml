@@ -2,7 +2,7 @@
 name = "tinyhub-ai"
 main = "ai-server.js"
 compatibility_date = "2026-12-01"
-workers_dev = true # TinyHub on every device talks to the server at this address
+workers_dev = true # Flow State on every device talks to the server at this address
 routes = [{ pattern = "tinyhub.us", custom_domain = true }, { pattern = "www.tinyhub.us", custom_domain = true }, { pattern = "test.tinyhub.us", custom_domain = true }]
 keep_vars = true
 

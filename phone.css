@@ -9,7 +9,7 @@
 
 /* Header. It has no blur: that would pull the bottom bar inside it. */
 .phone nav { position: sticky; top: 0; z-index: 6; flex-direction: row; align-items: center; justify-content: center; gap: 0; height: auto; min-height: 56px; padding: calc(6px + env(safe-area-inset-top)) 56px 6px; background: var(--bg); border-bottom: 1px solid var(--line); }
-.phone .brand { display: flex; align-items: center; gap: 8px; } .phone .logo { width: auto; height: 28px; max-width: none; } .phone .logo.word { height: 25px; } .phone .logo .lstar, .phone .logo .lfill[transform] { display: none; }
+.phone .brand { display: flex; align-items: center; } .phone .logo { width: auto; height: 48px; max-width: none; }
 .phone .burger { position: absolute; right: 8px; bottom: 6px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; color: var(--accent-text); } .phone .burger svg { width: 24px; height: 24px; }
 
 /* Bottom bar */

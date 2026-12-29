@@ -857,6 +857,12 @@ function finishFrom(ids, n = 0) {
   if (n >= ids.length) return closeModal();
   editor(cat.findItem(state, ids[n]), null, { jobs: canFinish(ids[n]), label: ids.length > 1 ? `Item ${n + 1} of ${ids.length}` : '', next: ids.length > 1 && (() => finishFrom(ids, n + 1)) });
 }
+function clearQueue(jobs) {
+  const live = jobs.filter((j) => j.type === 'delist').length, pressed = jobs.filter((j) => j.type !== 'delist' && j.pressed).length;
+  if (confirm([`Clear all ${plural(jobs.length, 'step')} that need you? Your items stay in TinyHub, and nothing changes on the marketplaces.`,
+    live && `${plural(live, 'listing')} still to be removed may still be up, so a sold item could sell twice. Check those first.`,
+    pressed && `${plural(pressed, 'listing')} may already be up. Check before you list again.`].filter(Boolean).join('\n\n'))) act('cancelJobs', { ids: jobs.map((j) => j.id) }, 'Cleared.');
+}
 function viewTodo() {
   const drafts = state.items.filter((i) => stage(i) === 'draft').length;
   // One block for each item, with a line for each marketplace.
@@ -876,7 +882,7 @@ function viewTodo() {
       j.type === 'delist' && link('Open listing', i.links[j.mp]?.url || state.settings.markets[j.mp].listUrl),
       j.type === 'delist' && button('I removed it', async () => { await act('markDelisted', { id: i.id, mp: j.mp }); act('cancelJob', { id: j.id }); }),
       button(j.pressed ? 'Look for it again' : 'Try again', async () => { await act('retryJob', { id: j.id }); act('runNow'); }), drop(j)], (i) => [canFinish(i.id).length > 0 && button('Finish', () => finishFrom([i.id]), 'primary'), button('Edit item', () => editor(i))],
-      waiting.length > 0 && el('div', { class: 'row', style: 'margin-bottom:10px' }, button(waiting.length > 1 ? `Go through all ${waiting.length}` : 'Start', () => finishFrom(waiting), 'primary'), el('span', { class: 'muted' }, 'One item at a time, with all of its marketplaces together.'))),
+      el('div', { class: 'row', style: 'margin-bottom:10px' }, waiting.length > 0 && button(waiting.length > 1 ? `Go through all ${waiting.length}` : 'Start', () => finishFrom(waiting), 'primary'), el('span', { class: 'muted grow' }, waiting.length > 0 && 'One item at a time, with all of its marketplaces together.'), button('Clear all', () => clearQueue(by('needs you', 'failed'))))),
     group('Waiting', by('waiting', 'running'), (j) => [el('span', { class: 'muted' }, j.status === 'running' ? 'Working on it' : j.runAt > Date.now() ? new Date(j.runAt).toLocaleString() : 'Next up'), j.status === 'waiting' && drop(j)]),
     group('Done', by('done').reverse().slice(0, 50), (j) => el('span', { class: 'muted' }, ago(j.endedAt || j.runAt))),
   ].filter(Boolean);

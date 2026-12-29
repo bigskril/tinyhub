@@ -1399,6 +1399,7 @@ const EDITS = {
   } },
   retryJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j) shut(j.tab); if (j) Object.assign(j, { status: 'waiting', tries: 0, runAt: Date.now(), error: '', ...(m.again && { pressed: false }), ...(m.press && { press: true }) }); },
   cancelJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j && j.status !== 'running') { shut(j.tab); j.status = 'cancelled'; } },
+  cancelJobs: (s, m) => { for (const j of s.jobs) if (m.ids.includes(j.id) && ['needs you', 'failed'].includes(j.status)) { shut(j.tab); j.status = 'cancelled'; } },
   addItems: (s, m) => cat.addItems(s, m.items),
   addPosted: (s, m) => social.addPosted(s, m.posts),
   socialAuto: (s, m) => { s.settings.social.dailyPages = !!m.on; s.settings.social.wait = {}; },

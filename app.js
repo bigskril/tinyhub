@@ -110,6 +110,7 @@ $('dialog').addEventListener('cancel', (e) => { if (guard && !guard()) e.prevent
 // ---------- Dashboard ----------
 
 let period = '30';
+const periodDates = ['', ''];
 const whole = (n) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: n % 1 ? 2 : 0 });
 const checkSales = () => !WEB && el('button', { type: 'button', class: 'primary', disabled: busy, onclick: () => act('checkNow', {}, 'Checking your marketplaces. This can take a minute.') }, busy ? 'Checking…' : 'Check sales');
 const tiles = (list) => el('div', { class: `stats${list.length === 3 ? ' three' : ''}` }, list.map(([label, value, now, before]) => {
@@ -117,8 +118,8 @@ const tiles = (list) => el('div', { class: `stats${list.length === 3 ? ' three' 
   return el('div', {}, el('span', { class: 'muted' }, label), el('b', {}, String(value)), change != null && el('span', { class: `change ${change < 0 ? 'down' : change ? 'up' : ''}`, title: 'Compared with the same length of time before' }, `${change < 0 ? '↓' : change ? '↑' : ''} ${Math.abs(change)}%`));
 }));
 function revenueChart() {
-  const edges = cat.periodEdges(period), [, , size] = cat.PERIODS[period];
-  const label = (t) => new Date(t).toLocaleDateString('en-US', size ? { month: 'short', day: 'numeric' } : { month: 'short' });
+  const edges = cat.periodEdges(period, Date.now(), periodDates), size = cat.periodSize(period, edges);
+  const label = (t) => new Date(t).toLocaleDateString('en-US', size ? { month: 'short', day: 'numeric' } : { month: 'short', year: edges.length > 13 ? '2-digit' : undefined });
   return lineChart(cat.revenueByEdge(state, edges).map((value, i) => ({ label: label(edges[i]), full: size === 7 ? `Week from ${label(edges[i])}` : label(edges[i]), value })), { title: `Revenue ${size === 7 ? 'by week' : size ? 'by day' : 'by month'}`, show: usd, short: whole });
 }
 
@@ -175,11 +176,10 @@ function goalDialog(g) {
 }
 
 function viewHome() {
-  const edges = cat.periodEdges(period), from = edges[0], to = edges.at(-1);
+  const edges = cat.periodEdges(period, Date.now(), periodDates), from = edges[0], to = edges.at(-1);
   const r = cat.report(state, from, to), was = cat.reportBefore(state, from, to);
   const hour = new Date().getHours(), todo = attention(), { me } = state.settings, who = me.name.split(' ')[0] || me.shop;
-  const range = select('period', Object.entries(cat.PERIODS).map(([k, [l]]) => [k, l]), period);
-  range.setAttribute('aria-label', 'Period'); range.onchange = () => { period = range.value; render(); };
+  const range = periodPicker(Object.entries(cat.PERIODS).map(([k, [l]]) => [k, l]), period, periodDates, (v) => { period = v; });
   const recent = state.sales.filter((x) => ['open', 'review', 'done'].includes(x.state)).sort((a, b) => b.foundAt - a.foundAt).slice(0, 5);
   const today = (PHONE || easy()) && cat.report(state, new Date().setHours(0, 0, 0, 0), Date.now() + 1);
   const needsYou = [el('h2', {}, 'Needs you'),
@@ -194,7 +194,7 @@ function viewHome() {
     ...tucked('homemore', 'More numbers', easy() && range, tiles([['Total sales', usd(r.revenue), r.revenue, was?.revenue], ['Items sold', r.sales, r.sales, was?.sales], ['Profit', usd(r.profit), r.profit, was?.profit], ['Active items', state.items.filter((i) => i.status === 'active' && i.markets.length).length]]),
     gapsRow(r),
     ...goalsSection(),
-    el('div', { class: 'panel', style: 'margin-top:12px' }, el('h3', {}, 'Revenue'), r.revenue > 0 ? revenueChart() : el('p', { class: 'empty' }, 'No priced sales in this period.'))),
+    edges.length > 2 && el('div', { class: 'panel', style: 'margin-top:12px' }, el('h3', {}, 'Revenue'), r.revenue > 0 ? revenueChart() : el('p', { class: 'empty' }, 'No priced sales in this period.'))),
     ...(PHONE || easy() ? [] : needsYou),
     el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), recent.length > 0 && button('See all sales', () => go('sales'), 'plain')),
     recent.length ? el('div', { class: 'sales' }, recent.map(saleRow)) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
@@ -885,18 +885,19 @@ function viewAuto() {
 
 // ---------- Finances and Analytics ----------
 
-let days = '90', dates = ['', '']; // shared by both pages
+const dates = ['', '']; let days = '90'; // shared by both pages
 const span = () => cat.daysSpan(days, dates);
 const moneyReport = () => cat.report(state, ...span());
 const moneyGaps = (r) => [r.unpriced && `${r.unpriced} sale${r.unpriced > 1 ? 's have no price and aren’t' : ' has no price and isn’t'} counted in revenue.`, r.uncosted && `${r.uncosted} priced sale${r.uncosted > 1 ? 's have' : ' has'} no item cost, so profit may look too high.`].filter(Boolean).join(' ');
 const gapsRow = (r) => (r.unpriced > 0 || r.uncosted > 0) && el('div', { class: 'row', style: 'margin-top:12px' }, el('span', { class: 'muted' }, moneyGaps(r)), r.uncosted > 0 && button('Add costs', () => costDialog('sold')));
-function daysPicker() {
-  const range = select('days', [['1', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last 12 months'], ['0', 'All time'], ['dates', 'Pick dates']], days);
-  range.setAttribute('aria-label', 'Period'); range.onchange = () => { if (range.value === 'dates' && !dates[0]) dates = [today(), today()]; days = range.value; render(); };
-  const date = (n, label) => el('input', { type: 'date', class: 'date', value: dates[n], max: today(), 'aria-label': label, onchange: (e) => { if (!e.target.value) return; dates[n] = e.target.value; if (dates[0] > dates[1]) dates = [e.target.value, e.target.value]; render(); } });
-  if (days === 'dates') return el('div', { class: 'row' }, range, date(0, 'From'), el('span', { class: 'muted' }, 'to'), date(1, 'To'));
-  return range;
+/** A list of periods that ends with Pick dates, which shows a first and last day to choose. */
+function periodPicker(list, now, dates, change) {
+  const range = select('days', [...list, ['dates', 'Pick dates']], now);
+  range.setAttribute('aria-label', 'Period'); range.onchange = () => { if (range.value === 'dates' && !dates[0]) dates.fill(today()); change(range.value); render(); };
+  const date = (n, label) => el('input', { type: 'date', class: 'date', value: dates[n], max: today(), 'aria-label': label, onchange: (e) => { if (!e.target.value) return; dates[n] = e.target.value; if (dates[0] > dates[1]) dates.fill(e.target.value); render(); } });
+  return now === 'dates' ? el('div', { class: 'row' }, range, el('div', { class: 'row dates' }, date(0, 'From'), el('span', { class: 'muted' }, 'to'), date(1, 'To'))) : range;
 }
+const daysPicker = () => periodPicker([['1', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['365', 'Last 12 months'], ['0', 'All time']], days, dates, (v) => { days = v; });
 
 let place = ''; // the state picked on the map
 function shippedMap() {

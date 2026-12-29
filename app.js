@@ -13,6 +13,7 @@ import { SENDERS } from './lib/sale-words.js';
 import { reportLine, mailWorks } from './lib/quiet.js';
 import { STORES } from './lib/store.js';
 import { secrets } from './lib/ebay.js';
+import { canDevelop, checkAdmin } from './lib/owner.js';
 import { readReceipt, sameAs, supplies, SUPPLY } from './lib/receipts.js';
 import { GROUPS, SPENDING, LEFT_OUT, readStatement, joinStatements, statementTotals, reviewStatements, planBooks, mustAsk } from './lib/statements.js';
 import { postsNeedingYou, upgradePosts, posted, finished } from './lib/social.js';
@@ -59,7 +60,7 @@ const TEST_SITE = WEB && location.hostname === 'test.tinyhub.us', TESTER = TEST_
 let finderTab = PHONE ? 'start' : 'value';
 const value = valuePage({ act, toast, modal, closeModal: () => closeModal(), getState: () => state, openSetting: (id) => openSetting(id), addItem: (start) => (PHONE ? phone.startWrite(start) : editor(null, start)),
   redraw: async () => { await refresh(); if (tab === 'finder' && finderTab === 'value') { const y = scrollY; render(); scrollTo(0, y); } } });
-const phone = PHONE && (await import('./phone.js')).phonePages({ icons: ICONS, toast, modal, closeModal: () => closeModal(), getState: () => state, go: (id) => go(id), openSetting: (id) => openSetting(id), addItem: (start) => editor(null, start),
+const phone = PHONE && (await import('./phone.js')).phonePages({ canDev: () => canDevelop(keys), icons: ICONS, toast, modal, closeModal: () => closeModal(), getState: () => state, go: (id) => go(id), openSetting: (id) => openSetting(id), addItem: (start) => editor(null, start),
   openFinder: (id) => { finderTab = id; go('finder'); }, redraw: () => { if (tab === 'write') render(); } });
 const quick = PHONE && (await import('./quick.js')).quickPage({ toast, getState: () => state, showDrafts: () => showDrafts(), redraw: () => { if (tab === 'quick') { const y = scrollY; render(); scrollTo(0, y); } },
   openItem: async (id) => { await refresh(); editor(cat.findItem(state, id)); } });
@@ -1290,6 +1291,8 @@ async function sendProfile() {
   try { await account(SHARED_AI, 'PUT', '/profile', keys.aiCode.split('#')[1], { name, shop, photo, banner }); await chrome.storage.local.set({ profileSent: now }); } catch { /* Tried again next time. */ }
 }
 
+const findAdmin = async () => { if (await checkAdmin().catch(() => {})) { keys = await secrets.get(); renderNav(); } };
+
 // ---------- Connect a phone ----------
 
 const canPair = () => onShared() || (!!SHARED_AI && keys.aiServer === SHARED_AI && syncOn());
@@ -1323,7 +1326,7 @@ let signing = false, hasGoogle = null; // signing: the sign-in form instead of t
 async function signIn(m) {
   if (state.items.length && !onShared() && !confirm('This device already has items. They’ll be added to the account you use now. Continue?')) return;
   const r = await send('logIn', m); if (r.leaving) return; // the web version is on its way to Google
-  keys = await secrets.get(); signing = false; await refresh(); render(); sendProfile();
+  keys = await secrets.get(); signing = false; await refresh(); render(); sendProfile(); findAdmin();
   toast(r.problem ? `You’re signed in, but sync didn’t start: ${r.problem}` : 'You’re signed in.', !!r.problem);
 }
 const GOOGLE = [['#4285F4', 'M22.560 12.250c0-.780-.070-1.530-.200-2.250H12v4.260h5.920c-.260 1.370-1.040 2.530-2.210 3.310v2.770h3.570c2.080-1.920 3.280-4.740 3.280-8.090z'], ['#34A853', 'M12 23c2.970 0 5.460-.980 7.280-2.660l-3.570-2.770c-.980.660-2.230 1.060-3.710 1.060-2.860 0-5.290-1.930-6.160-4.530H2.180v2.840C3.990 20.530 7.700 23 12 23z'], ['#FBBC05', 'M5.840 14.090c-.220-.660-.350-1.360-.350-2.090s.130-1.430.350-2.090V7.070H2.180C1.430 8.550 1 10.220 1 12s.430 3.450 1.180 4.930l2.850-2.220.810-.620z'], ['#EA4335', 'M12 5.380c1.620 0 3.060.560 4.210 1.640l3.150-3.150C17.450 2.090 14.970 1 12 1 7.700 1 3.990 3.470 2.180 7.070l3.660 2.840c.870-2.600 3.300-4.530 6.160-4.530z']];
@@ -1411,7 +1414,7 @@ function mailPart(box, does) {
 }
 /** Sale checks on the server, for when the PC is off, and which phones hear about them. */
 function watchPanel() {
-  const out = el('section', { class: 'panel' }, el('h2', {}, 'Online sale checks'), el('p', { class: 'muted' }, 'Checking…'));
+  const out = el('div', {}, el('p', { class: 'muted' }, 'Checking…'));
   const does = (label, during, fn, done, cls) => slow(label, during, async () => { await fn(); toast(done); render(); }, cls);
   (async () => {
     const r = await watchCall('GET'), sub = WEB && await thisPhone(), mine = !!sub && r.phones.includes(sub.endpoint), can = WEB && 'PushManager' in window && 'Notification' in window;
@@ -1420,12 +1423,12 @@ function watchPanel() {
       el('p', { class: !r.on ? 'muted' : r.status || late ? 'error' : 'good' }, !r.on ? 'Off.' : r.status ? 'Nifty needs you to connect again on your PC.' : late ? `On, but Nifty isn’t answering. ${r.ok ? `The last check that worked was ${ago(r.ok)}. ` : ''}It keeps trying.` : `On. Last checked ${ago(r.ok)}.`),
       el('p', { class: 'muted' }, 'Your TinyHub server asks Nifty for new sales every 2 minutes, even with your PC off, and sends an alert to your phone. The server keeps its own Nifty sign-in for this, which can only read. TinyHub takes sold items down from other shops when your PC is on, so keep Nifty’s auto-delist on.'),
       (r.shops || []).map((x) => el('div', { class: 'row' }, el('p', { class: x.status ? 'error grow' : 'grow' }, `${name(x.mp)}: ${x.status ? 'stopped. Connect it again on your PC, under Sales.' : `checked with your sign-in. Last worked ${ago(x.ok)}.`}`), does('Turn off', 'One moment…', () => (WEB ? watchCall('DELETE', '/watch/shop', { mp: x.mp }) : send('quietSet', { mp: x.mp, server: false })), `${name(x.mp)} is off. Its sign-in was deleted from the server.`))),
-      el('p', {}, r.phones.length ? `Alerts go to ${plural(r.phones.length, 'device')}${mine ? ', this one included' : ''}.` : WEB ? 'No phone gets alerts yet.' : 'No phone gets alerts yet. Open TinyHub on your phone, sign in to this account, and turn them on here in My Account.'),
+      el('p', {}, r.phones.length ? `Alerts go to ${plural(r.phones.length, 'device')}${mine ? ', this one included' : ''}.` : WEB ? 'No phone gets alerts yet.' : 'No phone gets alerts yet. Open TinyHub on your phone, sign in to this account, and turn them on there in Settings > Online sale checks.'),
       el('div', { class: 'foot' },
         !WEB && (!r.on || r.status) && does(r.on ? 'Connect Nifty again' : 'Turn on', 'Waiting for Nifty…', () => send('watchOn'), 'Online sale checks are on.', 'primary'),
         can && (mine ? does('Stop alerts here', 'One moment…', () => phoneAlerts(false), 'Alerts are off on this device.') : does('Send alerts here', 'One moment…', () => phoneAlerts(true, r.key), 'Alerts are on. A first one is on its way.', 'primary')),
         r.on && does('Turn off', 'One moment…', () => watchCall('DELETE', '/watch', {}), 'Online sale checks are off.')),
-      WEB && !can && el('p', { class: 'muted' }, 'This browser can’t show alerts. Open TinyHub from its home screen icon, or in Chrome.'), WEB && !r.on && el('p', { class: 'muted' }, 'Turn the checks on in TinyHub on your PC, under My Account.'), ...mailPart(r.mail, does)));
+      WEB && !can && el('p', { class: 'muted' }, 'This browser can’t show alerts. Open TinyHub from its home screen icon, or in Chrome.'), WEB && !r.on && el('p', { class: 'muted' }, 'Turn the checks on in TinyHub on your PC, under Settings > Online sale checks.'), ...mailPart(r.mail, does)));
   })().catch((err) => { out.lastChild.textContent = err.message; });
   return out;
 }
@@ -1443,6 +1446,9 @@ function signInPanel() {
 const noAccount = () => el('section', { class: 'panel' }, el('h2', {}, 'Sign-in'), el('p', {}, 'This device isn’t signed in to an account, so there’s no email to show.'),
   el('p', { class: 'muted' }, keys.aiServer ? 'It runs as the owner, with your own keys. Emails of everyone with an account, yours too if you made one, are in Developer > People.' : 'It uses your own AI key or code.'),
   keys.aiServer && el('div', { class: 'foot' }, button('Open People', () => openSetting('invites'))), !!SHARED_AI && el('details', { open: signing }, el('summary', {}, 'Sign in or create an account'), signForm()));
+const sharePart = () => [
+  el('p', { class: 'muted' }, 'Anyone you share it with gets their own empty copy. Their items, photos, sign-ins and keys stay in their browser, and neither of you can see the other’s. If you run the server, you see their name, email, shop name and pictures. Don’t send them your own phone code, sync code or a backup: those hold your data.'),
+  el('div', { class: 'foot' }, button('Copy the steps to send', () => copyText(SHARE, 'Steps copied. Paste them in a message.'), 'primary'), button('Copy link', () => copyText(PHONE_APP, 'Link copied. It opens on phones and computers.')))];
 function viewAccount() {
   const { me } = state.settings, sold = state.sales.filter((x) => cat.isBooked(x)), selling = state.items.filter((i) => i.status === 'active').length;
   const join = canJoin(keys);
@@ -1456,16 +1462,10 @@ function viewAccount() {
         el('div', { class: 'row' }, me.name && !join && !editMe && button('Edit details', () => { editMe = true; render(); }), button(me.photo ? 'Change photo' : 'Add photo', () => pick.click()), me.photo && button('Remove photo', () => setMe({ photo: '' }, 'Photo removed.'), 'plain'),
           button(me.banner ? 'Change banner' : 'Add banner', () => pickBanner.click()), me.banner && button('Remove banner', () => setMe({ banner: '' }, 'Banner removed.'), 'plain'))),
       join ? signForm() : (!me.name || editMe) && detailsForm()),
-    onShared() ? [signInPanel(), watchPanel()] : !join && noAccount(),
+    onShared() ? signInPanel() : !join && noAccount(),
     tiles([['For sale', selling], ['Sold', sold.length], ['Total sales', whole(sold.reduce((n, x) => n + (x.price || 0), 0))]]),
-    firstStore(),
-    canPair() && el('section', { class: 'panel' }, el('h2', {}, PHONE ? 'Your other devices' : 'Your phone'), el('p', { class: 'muted' }, 'Keeps your items, sales and expenses the same on every device you connect. Signing in on the other device works too.'), el('div', { class: 'foot' }, pairButton('primary'))),
-    el('div', { class: 'hub' },
-      chosenAi(keys).url ? credits() : el('section', { class: 'panel' }, el('h2', {}, 'AI'), el('p', { class: 'muted' }, chosenAi(keys).key ? `Using ${AIS[chosenAi(keys).id].name} with your own key, so there are no credits to count.` : join ? 'Create your account to turn on AI.' : 'AI isn’t set up yet.'), !join && el('div', { class: 'foot' }, button('AI settings', () => openSetting('ai')))),
-      el('section', { class: 'panel links' }, el('h2', {}, 'Shortcuts'), [[ICONS.look, 'Appearance', 'look'], !WEB && [ICONS.sales, 'Marketplaces', 'sites'], [ICONS.sync, 'Phone and PC sync', 'sync'], [ICONS.assistant, 'AI and assistant', 'ai']].filter(Boolean).map(([d, label, id]) => el('button', { type: 'button', onclick: () => openSetting(id) }, icon(d), el('span', { class: 'grow' }, label), icon('m9 6 6 6-6 6'))))),
-    el('section', { class: 'panel' }, el('h2', {}, 'Share TinyHub'),
-      el('p', { class: 'muted' }, 'Anyone you share it with gets their own empty copy. Their items, photos, sign-ins and keys stay in their browser, and neither of you can see the other’s. If you run the server, you see their name, email, shop name and pictures. Don’t send them your own phone code, sync code or a backup: those hold your data.'),
-      el('div', { class: 'foot' }, button('Copy the steps to send', () => copyText(SHARE, 'Steps copied. Paste them in a message.'), 'primary'), button('Copy link', () => copyText(PHONE_APP, 'Link copied. It opens on phones and computers.')))),
+    !state.items.length && firstStore(),
+    chosenAi(keys).url && credits(),
   ];
 }
 
@@ -1546,6 +1546,17 @@ function syncBody() {
 
 // Behind a password you choose the first time. Locks again when the page is closed or refreshed.
 const DEV_PARTS = ['set-invites', 'set-ebay', 'set-backup', 'set-costs'];
+const inDev = (id) => DEV_PARTS.includes(id) && (id !== 'set-backup' || canDevelop(keys)); // everyone needs backups, so without Developer they are in Settings
+const pages = () => Object.keys(VIEWS).filter((id) => id !== 'developer' || canDevelop(keys));
+// Seven presses in a row show Developer where it is hidden. It only opens this device's own tools: other people's data needs the server token.
+let presses = 0, lastPress = 0;
+async function aboutPress() {
+  presses = Date.now() - lastPress < 2000 ? presses + 1 : 1; lastPress = Date.now();
+  if (presses === 1) toast('TinyHub runs your reselling business from one place.');
+  if (presses < 7) return; presses = 0;
+  if (!canDevelop(keys)) { await secrets.set({ devOn: true }); keys = await secrets.get(); toast('Developer is unlocked on this device.'); }
+  go('developer');
+}
 let newPassword = false, invites = null, asked = false, mailed = false;
 const today = () => new Date().toLocaleDateString('en-CA');
 const devOpen = () => !!keys.devLock && keys.devDay === `${today()}|${keys.devLock.salt}`; // until midnight, and only for this password
@@ -1562,7 +1573,7 @@ const codeForm = (title, then) => el('section', { class: 'panel' }, el('h2', {},
 const setMail = async (mail) => { await secrets.set({ devLock: { ...(await secrets.get()).devLock, mail } }); keys = await secrets.get(); render(); toast(mail ? 'Email codes are on for this device.' : 'Email codes are off for this device.'); };
 const unlocked = async () => { await setDev(true); asked = true; if (canMail()) await loadInvites().catch((err) => toast(err.message, true)); };
 function viewDeveloper() {
-  const top = el('div', { class: 'top' }, el('h1', {}, 'Developer'), devOpen() && !newPassword && !mailed && el('div', { class: 'row' }, button('Change password', () => { newPassword = true; render(); }), button('Lock', async () => { await setDev(false); render(); })));
+  const top = el('div', { class: 'top' }, el('h1', {}, 'Developer'), devOpen() && !newPassword && !mailed && el('div', { class: 'row' }, button('Change password', () => { newPassword = true; render(); }), button('Lock', async () => { await setDev(false); render(); }), keys.devOn && !keys.aiAdmin && !keys.admin && button('Hide Developer', async () => { await setDev(false); await secrets.set({ devOn: false }); keys = await secrets.get(); go('settings'); toast('Developer is hidden on this device.'); })));
   if (!keys.devLock || newPassword) return [top, el('section', { class: 'panel' }, el('h2', {}, keys.devLock ? 'New password' : 'Create a password'),
     el('p', { class: 'muted' }, 'It guards your AI keys, AI codes, eBay connection, backups and AI costs on this device. TinyHub can’t tell you what it is later, so save it in your password manager.'),
     el('form', { onsubmit: devSay(async (x) => { if (x.pass.value !== x.again.value) throw new Error('The two passwords are different.'); await secrets.set({ devLock: { ...await makeLock(x.pass.value), mail: !!keys.devLock?.mail } }); await setDev(true); newPassword = false; toast('Password saved.'); if (keys.aiAdmin && keys.aiServer) await loadInvites().catch(() => {}); }) },
@@ -1574,7 +1585,7 @@ function viewDeveloper() {
       password('pass', 'Password', 'current-password'), el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Unlock'), button('Forgot it', async () => {
         if (!confirm('Remove the password? This also removes the AI keys, the AI server link and the eBay connection saved on this device. Your items, sales and photos stay.')) return;
         if (keys.ebayRefresh) await send('ebayDisconnect');
-        await secrets.set({ devLock: null, claude: '', openai: '', aiAdmin: '', aiServer: '', ebayId: '', ebaySecret: '', ebayRuName: '' }); keys = await secrets.get(); invites = null; render();
+        await secrets.set({ devOn: true, devLock: null, claude: '', openai: '', aiAdmin: '', aiServer: '', ebayId: '', ebaySecret: '', ebayRuName: '' }); keys = await secrets.get(); invites = null; render();
       }, 'plain'))))];
   if (!invites && !asked && keys.aiAdmin && keys.aiServer) { asked = true; loadInvites().then(render, (err) => toast(err.message, true)); }
   return [top, canMail() && el('section', { class: 'panel row' }, el('div', { class: 'grow' }, el('b', {}, 'Test version'), el('p', { class: 'muted' }, 'New updates reach this PC and ', link('test.tinyhub.us', 'https://test.tinyhub.us/'), ' first. Everyone else gets them when you press Put to live.')), slow('Put to live', 'Checking…', liveDialog, 'primary')),
@@ -1648,8 +1659,8 @@ function invitesBody() {
       button('Disconnect', async () => { await secrets.set({ aiServer: '' }); keys = await secrets.get(); invites = null; render(); }, 'plain')))];
 }
 
-function openSetting(id) { if (id === 'ai' && canJoin(keys)) return go('account'); openGroups.set(id, true); go(DEV_PARTS.includes(`set-${id}`) ? 'developer' : 'settings'); $(`set-${id}`)?.scrollIntoView({ block: 'start' }); }
-const viewSettings = () => settingParts().filter((x) => !DEV_PARTS.includes(x.id));
+function openSetting(id) { if (id === 'ai' && canJoin(keys)) return go('account'); openGroups.set(id, true); go(inDev(`set-${id}`) ? 'developer' : 'settings'); $(`set-${id}`)?.scrollIntoView({ block: 'start' }); }
+const viewSettings = () => settingParts().filter((x) => (x.id === 'set-backup' ? !inDev(x.id) : !DEV_PARTS.includes(x.id)));
 function settingParts() {
   const s = state.settings;
   const saved = (v) => (v ? 'Saved. Leave empty to keep it.' : '');
@@ -1706,9 +1717,10 @@ function settingParts() {
     el('div', { class: 'top' }, el('h1', {}, 'Settings')),
     setting('look', 'Appearance', el('span', { class: 'muted', id: 'look-now' }, lookText()), ...appearance()),
     setting('prices', 'Prices', null, pricing),
-    !WEB && el('h2', {}, 'Marketplaces and sales'),
-    setting('sites', 'Marketplaces', light(MARKET_IDS.some((m) => signedIn(m)[0] === 'bad') ? 'bad' : MARKET_IDS.some((m) => signedIn(m)[0] === 'good') ? 'good' : 'off', `${MARKET_IDS.filter((m) => signedIn(m)[0] === 'good').length} of ${MARKET_IDS.length} signed in`), ...sites),
+    (!WEB || onShared()) && el('h2', {}, 'Marketplaces and sales'),
+    setting('sites', 'Marketplaces', light(MARKET_IDS.some((m) => signedIn(m)[0] === 'bad') ? 'bad' : MARKET_IDS.some((m) => signedIn(m)[0] === 'good') ? 'good' : 'off', `${MARKET_IDS.filter((m) => signedIn(m)[0] === 'good').length} of ${MARKET_IDS.length} signed in`), ...sites, state.items.length > 0 && firstStore()),
     setting('checks', 'Sale checks', light(s.paused || (!slowWatch() && !fastWatch()) ? 'off' : 'good', watchText()), saleChecks),
+    onShared() && setting('watch', 'Online sale checks', el('span', { class: 'muted' }, 'With your PC off'), watchPanel()),
     setting('nifty', 'Nifty', light(!state.nifty.on ? 'off' : state.nifty.status === 'ok' ? 'good' : 'bad', !state.nifty.on ? 'Not connected' : state.nifty.status === 'ok' ? 'Connected' : 'Needs you'), state.nifty.on ? el('p', { class: state.nifty.status === 'ok' ? 'good' : 'error' }, niftyLine()) : el('p', { class: 'muted' }, 'Not connected.'),
       el('p', { class: 'muted' }, 'Keeps TinyHub matched to Nifty while you use both. It copies your whole Nifty inventory three times a day, and asks for new sales every 30 seconds. TinyHub only reads from Nifty and never changes anything there.'),
       el('div', { class: 'foot' }, slow(state.nifty.on ? 'Connect again' : 'Connect Nifty', 'Waiting for Nifty…', async () => { const r = await send('niftyConnect'); toast(syncText(r)); await refresh(); render(); }, state.nifty.on ? '' : 'primary'),
@@ -1721,7 +1733,7 @@ function settingParts() {
       canSignIn(keys) && el('p', { class: 'muted' }, googleNote),
       canSignIn(keys) && el('div', { class: 'foot' }, mailButtons),
       canSignIn(keys) ? el('details', { style: 'margin-top:16px' }, el('summary', {}, 'Use my own Google keys instead'), ownGoogle) : ownGoogle),
-    el('h2', {}, 'Sync and AI'),
+    el('h2', {}, 'Your data and AI'),
     setting('sync', 'Phone and PC sync', light(!syncOn() ? 'off' : synced.error && !synced.offline ? 'bad' : 'good', !syncOn() ? 'Off' : synced.error && !synced.offline ? 'Needs you' : 'On'), el('div', { id: 'sync' }, syncBody())),
     setting('backup', 'Backup', null, el('p', { class: 'muted' }, 'Everything lives in this browser. Removing the extension deletes it. Backups include items, photos, sales, goals, bank statement checks, subscriptions, sourcing lists, saved finds, settings and posted social posts, but not the videos and photos of social posts, scheduled posts or your keys.'), restore,
       el('div', { class: 'foot' }, slow('Save backup', 'Saving…', async () => {
@@ -1750,6 +1762,9 @@ function settingParts() {
           keys.ebayRefresh && slow('Import my eBay listings', 'Importing…', async () => { const r = await send('ebayImport'); toast(`${r.added} added, ${r.updated} matched, ${r.known} already linked.`); }), keys.ebayRefresh && slow('Load my policies', 'Loading…', loadAcct), keys.ebayRefresh && button('Disconnect', async () => { await act('ebayDisconnect'); keys = await secrets.get(); render(); }))),
       acct && !acct.loc.length && el('div', { class: 'row' }, 'Add where you ship from: ', zip, slow('Add', 'Adding…', async () => { await send('ebayLocation', { zip: zip.value }); await loadAcct(); })), defaults),
     setting('costs', 'AI costs', null, el('div', { id: 'dev' }, developer())),
+    el('h2', {}, 'About'),
+    setting('share', 'Share TinyHub', null, ...sharePart()),
+    el('p', { class: 'foot' }, button('About this TinyHub', aboutPress, 'plain')),
   ].filter((x) => x && (!WEB || !['set-sites', 'set-checks', 'set-nifty', 'set-ebay'].includes(x.id))); // those connections live on the PC
 }
 
@@ -1784,11 +1799,11 @@ function renderNav() {
   const counts = needs(), ping = newSale();
   const tabButton = (id, cls) => el('button', { type: 'button', class: cls, 'aria-current': tab === id ? 'page' : null, onclick: () => go(id) }, ICONS[id] ? icon(ICONS[id]) : easy() && icon(ICONS[UNDER[id]]), VIEWS[id][0], id === 'sales' && ping && el('span', { class: 'ping' }, el('span', { class: 'hush' }, 'New sale')), counts[id] > 0 && el('span', { class: 'count' }, String(counts[id])));
   if (PHONE) phone.nav(tab, counts, ping); else if (easy()) {
-    const rest = Object.keys(VIEWS).filter((id) => ![...EASY_TABS, 'settings'].includes(id)), open = moreOpen ?? rest.includes(tab);
+    const rest = pages().filter((id) => ![...EASY_TABS, 'settings'].includes(id)), open = moreOpen ?? rest.includes(tab);
     $('tabs').replaceChildren(...EASY_TABS.filter((id) => VIEWS[id]).map((id) => tabButton(id, '')),
       el('button', { type: 'button', class: 'more', 'aria-expanded': String(open), onclick: () => { moreOpen = !open; renderNav(); $('tabs').querySelector('.more').focus(); } }, icon('M5 12h.01M12 12h.01M19 12h.01'), 'More'),
       ...(open ? rest.map((id) => tabButton(id, '')) : []), tabButton('settings', 'last'));
-  } else $('tabs').replaceChildren(...Object.keys(VIEWS).filter((id) => !UNDER[id]).map((id) => {
+  } else $('tabs').replaceChildren(...pages().filter((id) => !UNDER[id]).map((id) => {
     const inside = Object.keys(UNDER).filter((x) => UNDER[x] === id), open = unfolded === id;
     if (!inside.length) return tabButton(id, id === 'account' ? 'last' : '');
     const fold = el('button', { type: 'button', class: 'fold', 'aria-expanded': String(open), 'aria-label': `More under ${VIEWS[id][0]}`, onclick: () => { unfolded = open ? '' : id; renderNav(); $('tabs').querySelector(`[data-fold=${id}]`).focus(); } }, icon('m9 6 6 6-6 6'));
@@ -1804,7 +1819,7 @@ function render() {
   if (first) return void $('view').replaceChildren(...viewSignUp());
   if (tab === 'sales' && !document.hidden) sawSales(); renderNav(); $('view').replaceChildren(...VIEWS[tab][1]().flat().filter(Boolean)); if (tab === 'home') subs.popup();
 }
-function go(id) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } tab = id; unfolded = UNDER[id] || (Object.values(UNDER).includes(id) ? id : ''); history.replaceState(null, '', `#${id}`); render(); scrollTo(0, 0); }
+function go(id) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } if (id === 'developer' && !canDevelop(keys)) id = 'settings'; tab = id; unfolded = UNDER[id] || (Object.values(UNDER).includes(id) ? id : ''); history.replaceState(null, '', `#${id}`); render(); scrollTo(0, 0); }
 
 async function refresh() {
   state = upgradePosts(cat.upgrade((await chrome.storage.local.get('state')).state));
@@ -1847,7 +1862,7 @@ const RESET = /^#reset=([0-9a-f]{43})$/, resetting = RESET.exec(location.hash)?.
 const pairing = /^#connect=/i.test(location.hash) && cleanPair(location.hash);
 go(Object.hasOwn(VIEWS, location.hash.slice(1)) ? location.hash.slice(1) : 'home');
 if (TEST_SITE) document.body.append(el('div', { class: 'testbar' }, 'Test version', TESTER ? button('End test', endTest, 'primary') : slow('Put to live', 'Checking…', liveDialog, 'primary')));
-sendProfile();
+sendProfile(); findAdmin();
 if (back) { toast('Signing in…'); try {
   const google = webAnswer(back);
   if (google.gmail) { await send('mailConnect', { google }); keys = await secrets.get(); go(google.gmail); toast('Gmail connected. Press the button again.'); } else await signIn({ how: 'google', google });

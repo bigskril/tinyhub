@@ -442,7 +442,7 @@ async function checkSales(env, w) {
   } catch (e) {
     if (!e.signin) { console.log(e.message); return; } // may pass by itself
     await set("status = 'signin'");
-    await alertPhones(env, w.account, { title: 'Nifty needs you', body: 'Online sale checks have stopped. On your PC, open My Account and connect Nifty again.' });
+    await alertPhones(env, w.account, { title: 'Nifty needs you', body: 'Online sale checks have stopped. On your PC, open Settings > Online sale checks and connect Nifty again.' });
   }
 }
 async function checkAll(env) {

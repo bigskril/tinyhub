@@ -1256,7 +1256,7 @@ async function logIn({ how, email = '', pass = '', name = '', shop = '', google 
 }
 async function logOut() {
   const s = await ebay.secrets.get();
-  await ebay.secrets.set({ aiCode: '' });
+  await ebay.secrets.set({ aiCode: '', admin: false, devOn: false });
   if (s.syncUrl === SHARED_AI) await devices.inLine(async () => { await ebay.secrets.set({ syncUrl: '', syncKey: '' }); await devices.forget(); });
 }
 async function makePair() {

@@ -10,7 +10,7 @@ import * as gmail from './lib/gmail.js';
 import * as mail from './lib/mail-sync.js';
 import { extractPage } from './lib/extract.js';
 import { fillForm, followSteps, repeatClicks, pageGone, pressList, listedYet } from './lib/pages.js';
-import { SITES, sitePicks } from './lib/forms.js';
+import { SITES, siteGaps, sitePicks } from './lib/forms.js';
 import { normalize } from './lib/match.js';
 import * as quiet from './lib/quiet.js';
 import * as receipts from './lib/receipts.js';
@@ -58,7 +58,7 @@ function change(fn) {
 }
 
 async function badge(state) {
-  const n = core.openCount(state) + social.postsNeedingYou(state) + state.jobs.filter((j) => ['needs you', 'failed'].includes(j.status)).length;
+  const n = core.openCount(state) + social.postsNeedingYou(state) + cat.itemsWaiting(state);
   await chrome.action.setBadgeBackgroundColor({ color: '#7c3aed' });
   await chrome.action.setBadgeText({ text: n ? String(n) : '' });
 }
@@ -681,7 +681,7 @@ async function doJob(job) {
     return;
   }
   if (mp === 'ebay') throw new NeedsYou('Connect eBay in Settings first. Until then, list this one on eBay yourself.');
-  if (!job.press) throw new NeedsYou('Ready to list. Open the filled form, check it and publish.');
+  if (!job.press) throw new NeedsYou('Ready to list. Press Finish to check it and list it.');
   if (job.type === 'list' && item.markets.includes(mp)) return; // it went up some other way meanwhile
   const { id, note } = await listOn(state, item, job);
   await change((s) => {
@@ -697,7 +697,7 @@ const formFor = async (state, item, mp, press) => {
   for (const p of d.photos.slice(0, SITES[mp].photos)) photos.push(await toBase64(p, 1600));
   // Depop has no title box, so the title leads the description, unless it is there already.
   const description = MARKETS[mp].titleMax || lead ? d.description : [item.title, d.description].filter(Boolean).join('\n\n');
-  return { title: MARKETS[mp].titleMax ? item.title : '', description, price: cat.priceFor(state, item, mp), photos, press, picks: sitePicks(d, mp), choose: d.weightOz ? [`Weight: ${d.weightOz} oz`] : [] };
+  return { title: MARKETS[mp].titleMax ? item.title : '', description, price: cat.priceFor(state, item, mp), photos, press, picks: sitePicks(d, mp), choose: [siteGaps(d, mp).includes('a category') && 'Category first: other boxes, such as size, can stay closed until then', d.weightOz && `Weight: ${d.weightOz} oz`].filter(Boolean) };
 };
 const setJob = (id, patch) => change((s) => { const j = s.jobs.find((x) => x.id === id); if (j) Object.assign(j, patch); });
 // Remembers what a form is for, so the listing is recognised when you publish it yourself.
@@ -729,7 +729,7 @@ async function listOn(state, item, job) {
     await waitForLoad(tab.id);
     const r = await inPage(tab.id, fillForm, await formFor(state, item, mp, true));
     if (r.problem) await yours(r.problem);
-    if (r.todo.length) await yours(`Filled in, except: ${r.todo.join(', ')}. What TinyHub saw: ${r.seen.join('; ').replace(/\.$/, '')}.${r.todo.includes('brand') ? ` To fix the brand, press Finish on ${name} and choose it there, or press Edit item, change Brand under ${name}, save, then Try again.` : ''}`);
+    if (r.todo.length) await yours(`Filled in, except: ${r.todo.join(', ')}. What TinyHub saw: ${r.seen.join('; ').replace(/\.$/, '')}.${r.todo.includes('brand') ? ` To fix the brand, press Finish on ${name} and change Brand under ${name}.` : ''}`);
     // Saved before pressing, so a crash can never lead to two listings of the same item.
     await setJob(job.id, { pressed: true });
     const p = await inPage(tab.id, pressList, LIST[mp]).catch(() => ({ ok: true })); // the page moving on means it was pressed
@@ -1397,7 +1397,7 @@ const EDITS = {
     const j = old || cat.addJob(s, m.job, mp, id, runAt);
     if (j.status !== 'running') Object.assign(j, { status: 'waiting', tries: 0, error: '', runAt, press: !!m.press });
   } },
-  retryJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j) shut(j.tab); if (j) Object.assign(j, { status: 'waiting', tries: 0, runAt: Date.now(), error: '', ...(m.again && { pressed: false }) }); },
+  retryJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j) shut(j.tab); if (j) Object.assign(j, { status: 'waiting', tries: 0, runAt: Date.now(), error: '', ...(m.again && { pressed: false }), ...(m.press && { press: true }) }); },
   cancelJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j && j.status !== 'running') { shut(j.tab); j.status = 'cancelled'; } },
   addItems: (s, m) => cat.addItems(s, m.items),
   addPosted: (s, m) => social.addPosted(s, m.posts),

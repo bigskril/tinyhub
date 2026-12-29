@@ -77,7 +77,7 @@ export function quickPage({ toast, getState, redraw, openItem, showDrafts }) {
       const start = v.asItem({ r, value: v.valueOf(r.worth, []), photos: row.photos });
       title = start.title || 'Untitled item';
       const notes = [start.d.notes, r.unsure?.length && `Check: ${r.unsure.join(', ')}`].filter(Boolean).join('. ');
-      [id] = await send('addItems', { items: [{ title, sku: cat.nextSkus(s, p.skuPrefix, 1)[0], d: { ...start.d, aspects: r.aspects, notes, condition: p.condition || start.d.condition, weightOz: p.weightOz, labels: [p.label], description: [r.description, p.footer].filter(Boolean).join('\n\n') } }] });
+      [id] = await send('addItems', { items: [{ title, sku: cat.nextSkus(s, p.skuPrefix, 1)[0], d: { ...start.d, aspects: r.aspects, sites: r.sites, notes, condition: p.condition || start.d.condition, weightOz: p.weightOz, labels: [p.label], description: [r.description, p.footer].filter(Boolean).join('\n\n') } }] });
     }
     q.rows = q.rows.filter((x) => x !== row);
     q.done = [{ id, title, photo: row.photos[0] }, ...q.done].slice(0, SHOWN);

@@ -52,7 +52,7 @@ export function phonePages({ canDev, icons, toast, modal, closeModal, getState, 
   async function addPhotos(files) { const to = g; for (const f of files) try { to.photos.push(await addFile(f)); } catch (e) { toast(e.message, true); } redraw(); }
   const open = (from, r = {}) => {
     const got = Object.fromEntries(['description', 'brand', 'size', 'color', 'category', 'condition'].filter((k) => r[k]).map((k) => [k, r[k]]));
-    addItem({ title: r.title || from.title, unsure: r.unsure, worth: r.worth || from.worth, value: r.worth ? null : from.value, d: { ...from.d, ...got, photos: from.photos, aspects: { ...from.d.aspects, ...r.aspects } }, saved: async () => { await from.saved?.(); if (g === from) g = FRESH(); redraw(); } });
+    addItem({ title: r.title || from.title, unsure: r.unsure, worth: r.worth || from.worth, value: r.worth ? null : from.value, d: { ...from.d, ...got, photos: from.photos, aspects: { ...from.d.aspects, ...r.aspects }, sites: { ...r.sites, ...from.d.sites } }, saved: async () => { await from.saved?.(); if (g === from) g = FRESH(); redraw(); } });
   };
   async function generate() {
     if (busy) return;

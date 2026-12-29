@@ -3,6 +3,8 @@ import { MARKETS, MARKET_IDS } from './lib/markets.js';
 import * as cat from './lib/catalog.js';
 import { addFile, toBase64 } from './lib/photos.js';
 import { AIS, chosenAi, noAi, writeListing } from './lib/ai.js';
+import { SITES, siteStart } from './lib/forms.js';
+import { catList } from './sites.js';
 import { valueOf } from './lib/value.js';
 import { pricer } from './value.js';
 import { secrets } from './lib/ebay.js';
@@ -135,13 +137,14 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
   const strip = (r) => el('div', { class: 'bstrip' }, r.photos.map((id) => photo(id, '')));
   const conditions = (o, any) => { const s = select('condition', [...(any ? [['', 'Let AI decide']] : []), ...cat.CONDITIONS.map((c) => [c, c])], o.condition || ''); s.onchange = () => { o.condition = s.value; keep(); }; return s; };
 
+  const toListings = () => el('button', { type: 'button', class: 'primary', onclick: () => { if ([...box().querySelectorAll('input')].every((x) => x.reportValidity())) step(3); } }, 'Next: Generate Listings');
   function reviewStep() {
     const list = used();
     return [el('p', { class: 'muted' }, 'Check that each item has the right photos, then add what they don’t show. Everything here is optional.'),
       list.map((r) => el('div', { class: 'panel' }, el('div', { class: 'row' }, el('h3', { class: 'grow' }, `Item ${numberOf(r)}`), button('Change photos', () => { b.at = r.id; step(1); box().querySelector('.brow.on')?.scrollIntoView({ block: 'center' }); }, 'plain')), strip(r),
         el('div', { class: 'grid' }, el('div', { class: 'wide' }, field('Notes for AI', input(r, 'note', { placeholder: 'Flaws, measurements, or anything else the photos don’t show', maxLength: 600 }))),
           field('Price', input(r, 'price', money)), field('What you paid', input(r, 'cost', money)), field('SKU', input(r, 'sku', { maxLength: 60 })), field('Quantity', input(r, 'qty', { type: 'number', min: 1, step: 1, placeholder: '1' })), field('Weight (oz)', input(r, 'weightOz', { type: 'number', min: 0, step: 0.1 })), field('Condition', conditions(r, true))))),
-      el('div', { class: 'foot' }, button('Back', () => step(1)), el('button', { type: 'button', class: 'primary', onclick: () => { if ([...box().querySelectorAll('input')].every((x) => x.reportValidity())) step(3); } }, 'Next: Generate Listings'))];
+      el('div', { class: 'foot' }, button('Back', () => step(1)), toListings())];
   }
 
   // ---------- 3. The listings ----------
@@ -173,6 +176,9 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
   }
   const byHand = (r) => { r.out = { title: '', description: withFooter(''), brand: '', size: '', color: '', category: '', condition: r.condition || 'Good', aspects: {}, unsure: [] }; r.error = ''; keep(); redo(r); foot(); };
 
+  const shopCat = (o, mp) => { const f = ((o.sites ||= {})[mp] ||= { f: {} }).f; return field(`${MARKETS[mp].name} category`, el('input', { value: f.Category || '', list: `cats-${mp}`, placeholder: 'Start typing', oninput: (e) => { f.Category = e.target.value; keep(); } })); };
+  const PARCEL = SITES.depop.fields.find((f) => f.k === 'Parcel size');
+  const parcel = (r) => { const f = (((r.out.sites ||= {}).depop ||= { f: {} }).f), s = select('parcel', [['', 'Choose'], ...PARCEL.options.map((x) => [x, x])], f['Parcel size'] || siteStart({ weightOz: Number(r.weightOz) }, PARCEL)); s.onchange = () => { f['Parcel size'] = s.value; keep(); }; return field('Depop parcel size', s); };
   function listing(r) {
     const o = r.out, count = el('small', {}), tally = () => { count.textContent = `${o.title.length} of 80 characters`; };
     const cost = input(r, 'price', money), prices = o && pricer({ toast, keep, now: r.est ||= {}, about: () => o, use: (n) => { r.price = cost.value = String(n); keep(); } });
@@ -184,7 +190,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
     strip(r), r.error && el('p', { class: 'error' }, r.error),
     o && [toCheck(o.unsure),
       el('div', { class: 'grid' }, el('div', { class: 'wide' }, field('Title', title), count), el('div', { class: 'wide' }, field('Description', el('textarea', { value: o.description, oninput: (e) => { o.description = e.target.value; keep(); } }))),
-        field('Price', cost), field('Brand', input(o, 'brand')), field('Size', input(o, 'size')), field('Color', input(o, 'color')), field('Category', input(o, 'category')), field('Condition', conditions(o))), prices.node]);
+        field('Price', cost), field('Brand', input(o, 'brand')), field('Size', input(o, 'size')), field('Color', input(o, 'color')), field('Material', input(o.aspects ||= {}, 'Material')), field('Category', input(o, 'category')), field('Condition', conditions(o)), shopCat(o, 'poshmark'), shopCat(o, 'depop'), parcel(r)), prices.node]);
   }
   const redo = (r) => { const old = cards.get(r.id); if (!old?.isConnected) return; const now = listing(r); cards.set(r.id, now); old.replaceWith(now); };
 
@@ -211,7 +217,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
     cards.clear(); for (const r of list) cards.set(r.id, listing(r));
     return [(todo > 0 || running) && el('div', { class: 'panel row' }, el('div', { class: 'grow' }, el('h3', {}, running ? 'Writing your listings' : `${plural(todo, 'item')} to write`), el('p', { class: 'muted' }, running ? 'You can open other tabs in TinyHub while this runs. Keep this page open.' : `Up to ${plural(w.photos, 'photo')} for each item ${w.photos === 1 ? 'is' : 'are'} sent to the AI you chose, billed to your own key.`)),
       running ? button('Stop', (e) => { stop = true; e.target.disabled = true; }) : glyph(SPARK, `Generate ${plural(todo, 'listing')}`, 'ico primary', () => writeAll().catch((e) => { running = false; draw(); toast(e.message, true); }))),
-    [...cards.values()], el('p', { class: 'muted' }, 'Saved items go to Not listed yet. Nothing goes on a marketplace until you choose to list it.'), footer()];
+    [...cards.values()], catList('poshmark'), catList('depop'), el('p', { class: 'muted' }, 'Saved items go to Not listed yet. Nothing goes on a marketplace until you choose to list it.'), footer()];
   }
 
   // ---------- Settings ----------
@@ -254,7 +260,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
   function body() {
     if (b.step > 1 && !used().length) b.step = 1;
     return [picker, folder,
-      el('div', { class: 'row', style: 'margin-bottom:18px' }, glyph(BACK, 'Back to listings', 'ico plain', () => go('todo')), el('span', { class: 'grow' }), glyph(SPARK, 'AI Settings', 'ico spark', aiSettings), glyph(GEAR, 'Listing Settings', 'ico', listingSettings)),
+      el('div', { class: 'row', style: 'margin-bottom:18px' }, glyph(BACK, 'Back to listings', 'ico plain', () => go('todo')), el('span', { class: 'grow' }), glyph(SPARK, 'AI Settings', 'ico spark', aiSettings), glyph(GEAR, 'Listing Settings', 'ico', listingSettings), b.step === 2 && toListings()),
       el('div', { class: 'heading' }, el('h1', { class: 'btitle' }, icon(SPARK), 'Bulk Generate Listings with AI'), el('p', { class: 'muted' }, 'Upload photos for multiple items and let AI create optimized listings for each one.')),
       el('ol', { class: 'steps' }, STEPS.map((l, n) => el('li', {}, el('button', { type: 'button', 'aria-current': b.step === n + 1 ? 'step' : null, disabled: running || (n > 0 && !used().length), onclick: () => step(n + 1) }, el('span', {}, String(n + 1)), l)))),
       ...[photosStep, reviewStep, generateStep][b.step - 1]().flat(2).filter(Boolean)];

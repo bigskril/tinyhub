@@ -1,6 +1,6 @@
 // The marketplace part of the item editor: one box per site, with everything that site asks for.
 import { MARKETS, MARKET_IDS } from './lib/markets.js';
-import { SITES, siteStart, siteNeeds, siteFields } from './lib/forms.js';
+import { SITES, siteCats, siteStart, siteNeeds, siteFields } from './lib/forms.js';
 import * as cat from './lib/catalog.js';
 import { send, el, button, link, usd } from './lib/ui.js';
 
@@ -8,6 +8,9 @@ const known = new Map(); // what a site asks for in one category, as Nifty lists
 const SEARCHED = ['poshmark', 'mercari', 'depop']; // sites whose category names Nifty can look up
 const STATUS = { listed: 'Listed', sold: 'Sold', delisted: 'Removed', none: 'Not listed' };
 const parts = (v) => v.split(/\s*,\s*/).filter(Boolean);
+
+/** The site's own categories, for a box to suggest while typing. */
+export const catList = (mp) => el('datalist', { id: `cats-${mp}` }, siteCats(mp).map((o) => el('option', { value: o })));
 
 /** draft() gives the item as typed so far. actions(mp, status) gives the buttons for one site. */
 export function siteForms({ state, draft, item, ebay, ebayOn, ticked, actions }) {
@@ -44,7 +47,7 @@ export function siteForms({ state, draft, item, ebay, ebayOn, ticked, actions })
 
   function category(mp, f, v, name) {
     const found = el('div', { class: 'chips' });
-    const box = el('input', { class: 'grow', 'aria-label': name, value: v, placeholder: 'Men > Shirts > Casual', oninput: () => { Object.assign(site(mp), { cat: '', need: [] }); site(mp).f.Category = box.value; tell(mp); } });
+    const box = el('input', { class: 'grow', 'aria-label': name, value: v, placeholder: 'Men > Shirts > Casual', list: `cats-${mp}`, oninput: () => { Object.assign(site(mp), { cat: '', need: [] }); site(mp).f.Category = box.value; tell(mp); } });
     const find = async () => {
       const q = box.value.trim() || SEARCHED.map((m) => sites[m]?.f?.Category).find(Boolean) || draft().d.category || draft().title;
       if (!q) return box.focus();
@@ -54,7 +57,7 @@ export function siteForms({ state, draft, item, ebay, ebayOn, ticked, actions })
         found.replaceChildren(...(list.length ? list.slice(0, 12).map((c) => button(c.path, () => { Object.assign(site(mp), { cat: c.id, need: [] }); site(mp).f.Category = c.path; draw(mp); tell(mp); learn(mp); }, 'chip')) : [el('span', { class: 'muted' }, `Nothing found for “${q}”. Try a path like Men > Shirts.`)]));
       } catch (e) { found.replaceChildren(el('span', { class: 'error' }, e.message)); }
     };
-    return el('div', {}, el('div', { class: 'row' }, box, state().nifty.on && SEARCHED.includes(mp) && button('Find', find)), found);
+    return el('div', {}, el('div', { class: 'row' }, box, state().nifty.on && SEARCHED.includes(mp) && button('Find', find)), catList(mp), found);
   }
 
   // Once the category is known, its own sizes and required boxes replace the general ones.
@@ -110,6 +113,7 @@ export function siteForms({ state, draft, item, ebay, ebayOn, ticked, actions })
   const refresh = () => { for (const mp of MARKET_IDS) { if (open.has(mp) && mp !== 'ebay' && !boxes[mp].body.contains(document.activeElement)) draw(mp); tell(mp); } };
   return {
     node, refresh, value: () => sites,
+    suggest: (from = {}) => { for (const [mp, x] of Object.entries(from)) if (!site(mp).f.Category) site(mp).f.Category = x.f.Category; refresh(); },
     picked: () => MARKET_IDS.filter((mp) => boxes[mp].tick.checked && !boxes[mp].tick.disabled),
     show: (mp) => { toggle(mp, true); boxes[mp].body.parentElement.scrollIntoView({ block: 'start', behavior: 'smooth' }); },
   };

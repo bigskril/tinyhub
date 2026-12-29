@@ -1573,7 +1573,7 @@ async function setLook(change) {
   if (await act('saveSettings', { settings: { look: change } })) return true;
   state.settings.look = before; applyLook(before); return false;
 }
-const lookText = () => `${easy() ? 'Easy mode, ' : ''}${MODES[shownMode(state.settings.look)]}, ${SCHEMES[state.settings.look.scheme][0].toLowerCase()}`;
+const lookText = () => { const mode = shownMode(state.settings.look); return `${easy() ? 'Easy mode, ' : ''}${MODES[mode]}${mode === 'flow' ? '' : `, ${SCHEMES[state.settings.look.scheme][0].toLowerCase()}`}`; };
 function appearance() {
   const { scheme } = state.settings.look, mode = shownMode(state.settings.look), modes = Object.entries(MODES).filter(([k]) => shownMode({ mode: k, easy: easy() }) === k);
   const pick = (key) => async (e) => { await setLook({ [key]: e.target.value }); const s = $('look-now'); if (s) s.textContent = lookText(); };
@@ -1902,7 +1902,7 @@ function renderNav() {
 function render() {
   const first = newHere(); document.documentElement.classList.toggle('signup', first);
   if (first) return void $('view').replaceChildren(...viewSignUp());
-  if (tab === 'sales' && !document.hidden) sawSales(); renderNav(); $('view').replaceChildren(...VIEWS[tab][1]().flat().filter(Boolean)); if (tab === 'home') subs.popup();
+  if (tab === 'sales' && !document.hidden) sawSales(); renderNav(); $('view').dataset.page = VIEWS[tab][0]; $('view').replaceChildren(...VIEWS[tab][1]().flat().filter(Boolean)); if (tab === 'home') subs.popup();
 }
 function go(id) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } if (id === 'developer' && !canDevelop(keys)) id = 'settings'; tab = id; history.replaceState(null, '', `#${id}`); render(); scrollTo(0, 0); }
 

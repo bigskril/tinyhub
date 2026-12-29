@@ -89,10 +89,10 @@ export function subsPage({ act, toast, modal, closeModal, getState, go, statemen
     const s = getState(), day = today(), list = renewing(s, day, shift(day, 29)), t = subTotals(s), found = findRecurring(s).length;
     const on = s.subs.filter((x) => x.on).map((x) => ({ x, left: daysTo(day, nextRenewal(x, day)) })).sort((a, b) => a.left - b.left || a.x.name.localeCompare(b.x.name)), show = on.length > 4 ? on.slice(0, 3) : on;
     const extra = (title, text, d, onclick) => el('button', { type: 'button', class: 'scard', onclick }, el('span', { class: 'slogo' }, icon(d)), el('span', { class: 'sabout' }, el('b', {}, title), el('span', { class: 'muted' }, text)), icon('m9 6 6 6-6 6'));
-    return el('section', { class: 'panel subsad', 'aria-label': 'Subscriptions' },
+    return el('section', { class: 'panel subsad', 'aria-label': 'Subscriptions', onclick: (e) => { if (!e.target.closest('button, a, input')) go('subs'); } },
       el('div', { class: 'shead' }, art(), el('div', { class: 'sname' }, el('h2', {}, 'Subscriptions'), el('span', { class: 'spaced' }, 'Upcoming renewals & billing')),
         el('div', { class: 'stotal' }, el('div', {}, el('b', {}, usd(t.all)), ' / month'), el('span', { class: 'spaced' }, 'Total subscriptions'), t.business > 0 && t.personal > 0 && el('small', {}, `${usd(t.business)} business, ${usd(t.personal)} personal`)),
-        el('button', { type: 'button', class: 'ico scal', onclick: () => go('subs') }, icon(CAL), 'Open calendar')),
+        el('button', { type: 'button', class: 'ico scal', onclick: () => go('subs') }, icon(CAL), 'Open subscriptions')),
       el('div', { class: 'scards' }, show.map(({ x, left }, n) => el('button', { type: 'button', class: `scard${n ? '' : ' next'}`, title: `Edit ${x.name}`, onclick: () => form(x) }, logo(x), el('span', { class: 'sabout' }, el('b', {}, x.name), el('span', {}, usd(x.amount)), pill(left)))),
         on.length > 4 ? extra(`+${on.length - 3} more`, 'View all subscriptions', STACK, () => go('subs')) : on.length < 4 && extra(on.length ? 'Add another' : 'Add a subscription', 'Get reminded 10 and 5 days before', 'M12 5v14M5 12h14', () => form()),
         !on.length && extra('Find in bank statements', 'You say which are for the business', 'M6 3h9l4 4v14H6ZM9 12h7M9 16h7', find)),

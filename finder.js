@@ -29,9 +29,11 @@ export function finderPage({ act, toast, modal, closeModal, slow, getState, setG
     if (!now.key) { toast(noAi(now), true); return openSetting('ai'); }
     running = new AbortController(); began = Date.now(); progress('Starting the search…'); redraw();
     try {
-      const find = await f.findBrands({ ai: now, options: form, step: progress, signal: running.signal });
+      let market = [];
+      if (!globalThis.WEB && f.marketPages(form).length) { progress('Reading what Depop, Poshmark and TikTok show now…'); market = await send('readMarket', { options: form }).catch((e) => { toast(e.message, true); return []; }); running.signal.throwIfAborted(); }
+      const find = await f.findBrands({ ai: now, options: form, market, step: progress, signal: running.signal }), missed = [...new Set(market.filter((p) => !p.cards?.length && !market.some((x) => x.place === p.place && x.cards?.length)).map((p) => f.PLACES[p.place][0]))];
       const id = await act('addFind', { find });
-      if (id) { await fill(id, running.signal); open = id; page = 0; toast(`${plural(find.rows.length, 'brand')} found.`); }
+      if (id) { await fill(id, running.signal); open = id; page = 0; toast(`${plural(find.rows.length, 'brand')} found.${missed.length ? ` Nothing could be read on ${missed.join(' or ')}.` : ''}`); }
     } catch (e) { toast(e.name === 'AbortError' ? 'Search stopped. What it had used so far is still billed.' : e.message, e.name !== 'AbortError'); } finally { running = null; said = ''; redraw(); }
   }
   // Pictures and tags for every brand of a search. Stopping keeps what is there already.

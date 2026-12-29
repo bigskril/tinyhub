@@ -39,7 +39,6 @@
     #tabs { flex-flow: row wrap; gap: 4px; overflow: visible; } #tabs button.last { margin-top: 0; } #tabs svg.icon:not(.fold svg) { display: none; }
     #tabs button { gap: 7px; padding: 6px 10px; border-radius: 99px; color: var(--ink); font-weight: 700; } #tabs button:hover { background: var(--hover); }
     #tabs button[aria-current=page] { background: var(--ink); color: #fff; }
-    #tabs .nest { display: flex; } #tabs .nest > .parent { width: auto; padding-right: 2px; } #tabs .nest > .parent[aria-current=page] { padding-right: 10px; } #tabs .nest > .fold { position: static; width: 26px; height: 34px; } #tabs .parent[aria-current=page] + .fold { color: var(--ink); } #tabs button.sub { padding-left: 10px; font-weight: 500; }
     main { max-width: 1320px; padding: 40px 32px 90px; } .zone { top: 100px; }
   }
 }
@@ -73,7 +72,6 @@
     #tabs { gap: 0; scrollbar-width: none; } #tabs button { flex-direction: column; gap: 4px; width: 100%; padding: 8px 2px; border-radius: 0; font-size: 11px; line-height: 1.2; text-align: center; white-space: normal; position: relative; } #tabs svg.icon { width: 21px; height: 21px; }
     #tabs button:hover { background: none; color: var(--ink); } #tabs button[aria-current=page] { background: none; color: var(--accent-text); } #tabs button[aria-current=page] .count { background: var(--accent-deep); color: #fff; }
     #tabs .count, #tabs .ping { position: absolute; top: 5px; right: 18px; }
-    #tabs .nest > .parent { padding-right: 2px; } #tabs button.sub { padding: 6px 0; font-size: 10.5px; letter-spacing: -.02em; } #tabs .nest > .fold { top: 6px; right: 0; width: 24px; height: 24px; } #tabs .fold svg { width: 12px; height: 12px; } #tabs .parent[aria-current=page] + .fold { color: var(--accent-text); } #tabs .parent[aria-current=page] + .fold:hover { background: none; }
     main { max-width: none; padding: 40px 48px 80px; } .goals { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); } .top { margin-bottom: 28px; }
   }
 }

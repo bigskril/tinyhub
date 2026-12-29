@@ -26,10 +26,11 @@ import * as social from './lib/social.js';
 import * as finder from './lib/finder.js';
 import * as value from './lib/value.js';
 import * as ship from './lib/shipping.js';
+import * as offers from './lib/offers.js';
 import * as places from './lib/places.js';
 import * as store from './lib/store.js';
 import { readListings } from './lib/store-page.js';
-import { readCards, readPhotos } from './lib/finder-page.js';
+import { readCards, readPhotos, readDepop, readTikTok } from './lib/finder-page.js';
 import { postLink, readPostPage, grabVideo, grabPhotos, videoPiece, OWN_PAGE, ownPosts } from './lib/post-stats.js';
 import { getVideo, putVideo, dropVideo, deleteVideo, allVideoKeys, base64 } from './lib/video.js';
 import { preparePhoto } from './lib/slides.js';
@@ -535,7 +536,7 @@ const inBatches = async (list, fn, size = 5) => { const out = []; for (let i = 0
 // Looks at sender, subject and preview. Only likely sales and shipping news are opened in full.
 const readMails = (ids, items) => inBatches(ids, async (id) => {
   const top = mail.parseMail(await gmail.peek(id));
-  return mail.worthReading(top, items) || ship.worthReading(top) ? mail.parseMail(await gmail.read(id)) : top;
+  return mail.worthReading(top, items) || ship.worthReading(top) || offers.worthReading(top) ? mail.parseMail(await gmail.read(id)) : top;
 });
 
 let mailing = false;
@@ -559,6 +560,7 @@ async function watchMail() {
         const made = mail.applyMails(s, mails);
         ship.applyMails(s, mails);
         places.applyPlaces(s, mails);
+        offers.applyMails(s, mails);
         Object.assign(s.mail, { status: 'ok', detail: '', okAt: now });
         cat.queueDelists(s, made);
         return made;
@@ -802,7 +804,7 @@ async function runRules() {
       if (left) try { await fn(left); } catch (e) { await note(mp, `${name}: ${e.message}`, true); }
       if (left) await runJobs(Date.now() + 3 * 60000, 'delist'); // a sale found meanwhile comes first
     };
-    await attempt('accept', (left) => acceptOffers(left));
+    await attempt('accept', (left) => (mp === 'ebay' ? acceptOffers(left) : acceptMailed(mp, left)));
     await attempt('relist', (left) => change((s) => {
       const due = cat.relistDue(s, mp).filter((i) => !s.jobs.some((j) => j.type === 'relist' && j.mp === mp && j.itemId === i.id && j.status !== 'done')).slice(0, left);
       for (const i of due) cat.addJob(s, 'relist', mp, i.id);
@@ -841,16 +843,53 @@ async function acceptOffers(left) {
     const s = await load(), item = s.items.find((i) => i.links.ebay?.id === o.itemId), key = `accept.${o.id}`;
     const rule = s.settings.rules.ebay.accept; if (s.settings.paused || !rule.on) return;
     if (s.offered?.[key]) continue; // eBay already refused this one
-    if (item && (item.status !== 'active' || s.sales.some((x) => x.state === 'review' && x.candidates?.includes(item.id)))) continue; // sold, or maybe sold, somewhere else
+    if (item && (item.status !== 'active' || s.sales.some((x) => x.state === 'review' && x.candidates?.includes(item.id)) || offers.promised(s, item.id))) continue; // sold, or maybe sold, somewhere else
     if (!cat.takesOffer(rule, { offer: o.offer, price: o.price ?? (item ? cat.priceFor(s, item, 'ebay') : null), cost: item?.d.cost ?? null })) continue;
     const title = item?.title || o.title || `listing ${o.itemId}`;
     let failed = null;
     try { await ebay.acceptOffer(o); taken.add(o.itemId); } catch (e) { if (e.retry) throw e; failed = e.message; }
     await change((now) => {
-      if (failed) { now.offered ||= {}; now.offered[key] = Date.now(); } else cat.spend(now, 'ebay', 'accept', 1);
+      if (failed) { now.offered ||= {}; now.offered[key] = Date.now(); } else { cat.spend(now, 'ebay', 'accept', 1); if (item) now.accepted[item.id] = Date.now(); }
       cat.log(now, 'ebay', failed ? `Offer of ${usd(o.offer)} not accepted for ${title}: ${failed}` : `Accepted ${usd(o.offer)} for ${title}`, !!failed);
     });
     if (!failed) await chrome.notifications.create(`accept-${o.id}`, { type: 'basic', iconUrl: 'icons/128.png', title: `eBay offer accepted: ${usd(o.offer)}`, message: title }).catch(() => {});
+  }
+}
+
+// Poshmark and Depop: offers come from their emails, and one page is opened only for an offer that may fit your rule.
+async function acceptMailed(mp, left) {
+  const shop = MARKETS[mp].name, tell = (title, message) => chrome.notifications.create(`accept-${Date.now()}`, { type: 'basic', iconUrl: 'icons/128.png', title, message }).catch(() => {});
+  for (const { id } of offers.waiting(await load(), mp)) {
+    if (left <= 0) return;
+    const s = await load(), o = s.offers.find((x) => x.id === id), rule = s.settings.rules[mp].accept;
+    if (s.settings.paused || !rule.on || !s.settings.browserOk) return;
+    const what = `${shop} offer of $${o.offer.toFixed(2)} from @${o.buyer}`;
+    // Depop's email doesn't name the item, so only an exact amount can be judged before looking.
+    let said = mp === 'depop' && rule.by !== 'amount' ? { title: 'an item', why: '' } : offers.judge(s, o), r = said.why && { no: said.why }, pressed = false;
+    if (!r) try {
+      r = await withTab(o.url, async (tab) => {
+        let at = await inPage(tab, offers.offerPage, o);
+        for (let n = 0; at.next && n < 4; n++) { await waitForLoad(tab); at = await inPage(tab, offers.offerPage, o); }
+        if (!at.ok) return { why: 'the offer page didn’t open', ...at };
+        const now = await load(); said = offers.judge(now, o, at); // a sale may have come in meanwhile
+        if (said.why || now.settings.paused || !now.settings.rules[mp].accept.on) return { no: said.why || 'you switched this off' };
+        await change((x) => { x.offers.find((y) => y.id === id).done = true; }); // never pressed twice, whatever happens next
+        pressed = true;
+        return inPage(tab, offers.offerPage, { ...o, press: true });
+      });
+    } catch (e) { r = pressed ? { unsure: true } : { why: e.message }; }
+    const took = r.ok || r.unsure, giveUp = !took && !r.no && !r.gone && o.tries >= 1;
+    if (took) left--;
+    await change((x) => {
+      const mine = x.offers.find((y) => y.id === id); mine.tries++; mine.done ||= took || !!r.no || !!r.gone || giveUp;
+      if (took) { cat.spend(x, mp, 'accept', 1); if (said.item && mp !== 'depop') x.accepted[said.item.id] = Date.now(); }
+      if (r.blocked) x.checks[mp] = { ...x.checks[mp], at: Date.now(), status: 'blocked', detail: 'The site asked for a human check. TinyHub is staying away until you open the site yourself.' };
+      cat.log(x, mp, r.ok ? `Accepted $${o.offer.toFixed(2)} from @${o.buyer} for ${said.title}` : r.unsure ? `Pressed Accept on the ${what} for ${said.title}, but couldn’t see if it worked. Please check.` : `${what} not accepted: ${r.no || r.why}`, !!(r.unsure || (!r.ok && !r.no && !r.gone)));
+    });
+    if (r.ok) await tell(`${shop} offer accepted: $${o.offer.toFixed(2)}`, mp === 'depop' ? `${said.title}. The buyer still has to pay.` : said.title);
+    else if (r.unsure) await tell(`Check your ${shop} offers`, `TinyHub pressed Accept on @${o.buyer}’s offer, but couldn’t see if it worked.`);
+    else if (giveUp) await tell(`Answer an offer on ${shop}`, `@${o.buyer} offered $${o.offer.toFixed(2)}. TinyHub couldn’t accept it: ${r.why}.`);
+    if (r.blocked) return;
   }
 }
 
@@ -1030,6 +1069,20 @@ async function brandPhotos(brand, item) {
     if (!found.length && item) found = await next(true);
     if (!found.length) found = (await next(false)).map((c) => ({ ...c, live: true }));
     return { found: found.slice(0, 8), photos: found.length ? (await inPage(tab, readPhotos, found.slice(0, 4).map((c) => c.url))).photos : [] };
+  }));
+}
+// What Depop, Poshmark and TikTok show right now for a Finder search. One that can't be read says why, and the others still count.
+async function readMarket(options) {
+  await tick();
+  const list = finder.marketPages(options), got = [];
+  if (!list.length) return got;
+  return turn(() => withTab(list[0].url, async (tab) => {
+    for (const [n, p] of list.entries()) try {
+      if (n) { await chrome.tabs.update(tab, { url: p.url }); await waitForLoad(tab); }
+      const r = await inPage(tab, { depop: readDepop, poshmark: readCards, tiktok: readTikTok }[p.place]);
+      got.push({ ...p, ...r });
+    } catch (e) { got.push({ ...p, problem: e.message }); }
+    return got;
   }));
 }
 // Sold listings like one item, for its price. The wider search is only opened when the first finds too few.
@@ -1428,6 +1481,7 @@ const TASKS = {
   quietTest,
   quietSet,
   brandPhotos: (m) => brandPhotos(m.brand, m.item),
+  readMarket: (m) => readMarket(m.options),
   soldLike: (m) => soldLike(m),
   saveLook: (m) => listEdit((s) => value.saveLook(s, m.look)),
   noteLook: (m) => listEdit((s) => value.noteLook(s, m.look)),

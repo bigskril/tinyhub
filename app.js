@@ -856,7 +856,9 @@ function viewTodo() {
     group('Waiting', by('waiting', 'running'), (j) => [el('span', { class: 'muted' }, j.status === 'running' ? 'Working on it' : j.runAt > Date.now() ? new Date(j.runAt).toLocaleString() : 'Next up'), j.status === 'waiting' && drop(j)]),
     group('Done', by('done').reverse().slice(0, 50), (j) => el('span', { class: 'muted' }, ago(j.endedAt || j.runAt))),
   ].filter(Boolean);
-  return [el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Listings'), el('p', { class: 'muted' }, 'Where your items are listed, and what’s queued')), button('Run now', () => act('runNow', {}, 'Working through the queue.')), button('Bulk Listing', () => go('bulk')), button('List items', () => go('inventory'), 'primary')), coverage(), drafts > 0 && el('div', { class: 'row', style: 'margin-top:12px' }, el('span', { class: 'muted' }, `${plural(drafts, 'item')} ${drafts === 1 ? 'isn’t' : 'aren’t'} listed anywhere yet.`), button('Show them', showDrafts)), !parts.length && el('h2', {}, 'Queue'), ...(parts.length ? parts.flat() : [el('div', { class: 'panel empty' }, 'Nothing queued. Select items in Inventory to list or remove them.')])];
+  return [el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Listings'), el('p', { class: 'muted' }, 'Where your items are listed, and what’s queued')), button('Run now', () => act('runNow', {}, 'Working through the queue.')), button('List items', () => go('inventory'), 'primary')),
+    el('button', { type: 'button', class: 'bigway', onclick: () => go('bulk') }, icon(ICONS.todo), el('span', { class: 'grow' }, el('b', {}, 'Bulk Listing'), el('span', { class: 'muted' }, 'Add photos of many items and let AI write all the listings')), icon('m9 6 6 6-6 6')),
+    coverage(), drafts > 0 && el('div', { class: 'row', style: 'margin-top:12px' }, el('span', { class: 'muted' }, `${plural(drafts, 'item')} ${drafts === 1 ? 'isn’t' : 'aren’t'} listed anywhere yet.`), button('Show them', showDrafts)), !parts.length && el('h2', {}, 'Queue'), ...(parts.length ? parts.flat() : [el('div', { class: 'panel empty' }, 'Nothing queued. Select items in Inventory to list or remove them.')])];
 }
 
 // ---------- Automations ----------
@@ -875,7 +877,7 @@ function acceptRow(mp, v) {
   };
   by.setAttribute('aria-label', 'Accept offers'); by.onchange = show; on.onchange = show; show();
   return el('div', { style: 'margin-top:10px' }, el('div', { class: 'row' }, el('span', { class: 'grow' }, on), by, percent, profit, amount, box('cap', '', 'a day at most', { min: 1 })), note,
-    el('p', { class: 'muted' }, 'Accepting is a sale you have to honor. TinyHub looks every 5 minutes, and never accepts less than you paid. Works on eBay only, through its official connection.', !keys.ebayRefresh && ' That isn’t connected yet.'));
+    el('p', { class: 'muted' }, mp === 'depop' ? 'The buyer still has to pay after you accept.' : 'Accepting is a sale you have to honor.', ' TinyHub looks every 5 minutes, and never accepts less than you paid. ', mp === 'ebay' ? ['It works through eBay’s official connection.', !keys.ebayRefresh && ' That isn’t connected yet.'] : [`It learns of offers from ${name(mp)}’s emails, so keep those switched on in ${name(mp)}.`, !state.mail.on && ' Gmail isn’t connected yet.']));
 }
 function viewAuto() {
   const s = state.settings;
@@ -1802,8 +1804,7 @@ function watchText() {
 }
 const needs = () => ({ sales: openCount(state), social: postsNeedingYou(state), todo: state.jobs.filter((j) => ['needs you', 'failed'].includes(j.status)).length });
 // Pages tucked under another one in the side menu. One drop-down is open at a time, and it follows the page you are on.
-const UNDER = { bulk: 'todo', subs: 'money' };
-let unfolded = '';
+const UNDER = { bulk: 'todo', subs: 'money' }; // opened from inside these pages, not from the menu
 // The red dot: a sale came in since you last opened Sales. Kept by id, because a sale can be found long after it happened.
 const sawSales = () => localStorage.setItem('seenSales', JSON.stringify(state.sales.map((x) => x.id)));
 function newSale() { if (!localStorage.getItem('seenSales')) sawSales(); const seen = new Set(JSON.parse(localStorage.getItem('seenSales'))); return state.sales.some((x) => !seen.has(x.id)); }
@@ -1813,19 +1814,13 @@ function saleBanner(ping) {
 }
 function renderNav() {
   const counts = needs(), ping = newSale();
-  const tabButton = (id, cls) => el('button', { type: 'button', class: cls, 'aria-current': tab === id ? 'page' : null, onclick: () => go(id) }, ICONS[id] ? icon(ICONS[id]) : easy() && icon(ICONS[UNDER[id]]), VIEWS[id][0], id === 'sales' && ping && el('span', { class: 'ping' }, el('span', { class: 'hush' }, 'New sale')), counts[id] > 0 && el('span', { class: 'count' }, String(counts[id])));
+  const tabButton = (id, cls) => el('button', { type: 'button', class: cls, 'aria-current': (UNDER[tab] || tab) === id ? 'page' : null, onclick: () => go(id) }, ICONS[id] && icon(ICONS[id]), VIEWS[id][0], id === 'sales' && ping && el('span', { class: 'ping' }, el('span', { class: 'hush' }, 'New sale')), counts[id] > 0 && el('span', { class: 'count' }, String(counts[id])));
   if (PHONE) phone.nav(tab, counts, ping); else if (easy()) {
-    const rest = pages().filter((id) => ![...EASY_TABS, 'settings'].includes(id)), open = moreOpen ?? rest.includes(tab);
+    const rest = pages().filter((id) => ![...EASY_TABS, 'settings'].includes(id) && !UNDER[id]), open = moreOpen ?? rest.includes(UNDER[tab] || tab);
     $('tabs').replaceChildren(...EASY_TABS.filter((id) => VIEWS[id]).map((id) => tabButton(id, '')),
       el('button', { type: 'button', class: 'more', 'aria-expanded': String(open), onclick: () => { moreOpen = !open; renderNav(); $('tabs').querySelector('.more').focus(); } }, icon('M5 12h.01M12 12h.01M19 12h.01'), 'More'),
       ...(open ? rest.map((id) => tabButton(id, '')) : []), tabButton('settings', 'last'));
-  } else $('tabs').replaceChildren(...pages().filter((id) => !UNDER[id]).map((id) => {
-    const inside = Object.keys(UNDER).filter((x) => UNDER[x] === id), open = unfolded === id;
-    if (!inside.length) return tabButton(id, id === 'account' ? 'last' : '');
-    const fold = el('button', { type: 'button', class: 'fold', 'aria-expanded': String(open), 'aria-label': `More under ${VIEWS[id][0]}`, onclick: () => { unfolded = open ? '' : id; renderNav(); $('tabs').querySelector(`[data-fold=${id}]`).focus(); } }, icon('m9 6 6 6-6 6'));
-    fold.dataset.fold = id;
-    return el('div', { class: `nest${inside.includes(tab) ? ' within' : ''}` }, tabButton(id, 'parent'), fold, open && inside.map((x) => tabButton(x, 'sub')));
-  }));
+  } else $('tabs').replaceChildren(...pages().filter((id) => !UNDER[id]).map((id) => tabButton(id, id === 'account' ? 'last' : '')));
   saleBanner(ping);
   $('pulse').textContent = niftyBusy ? 'Syncing Nifty…' : busy ? 'Working…' : watchText();
   document.title = counts.sales + counts.todo + counts.social ? `(${counts.sales + counts.todo + counts.social}) TinyHub` : 'TinyHub';
@@ -1835,7 +1830,7 @@ function render() {
   if (first) return void $('view').replaceChildren(...viewSignUp());
   if (tab === 'sales' && !document.hidden) sawSales(); renderNav(); $('view').replaceChildren(...VIEWS[tab][1]().flat().filter(Boolean)); if (tab === 'home') subs.popup();
 }
-function go(id) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } if (id === 'developer' && !canDevelop(keys)) id = 'settings'; tab = id; unfolded = UNDER[id] || (Object.values(UNDER).includes(id) ? id : ''); history.replaceState(null, '', `#${id}`); render(); scrollTo(0, 0); }
+function go(id) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } if (id === 'developer' && !canDevelop(keys)) id = 'settings'; tab = id; history.replaceState(null, '', `#${id}`); render(); scrollTo(0, 0); }
 
 async function refresh() {
   state = upgradePosts(cat.upgrade((await chrome.storage.local.get('state')).state));

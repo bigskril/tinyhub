@@ -111,15 +111,16 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
     return node;
   }
 
+  const toReview = () => el('button', { type: 'button', class: 'primary', disabled: !used().length || [...busy.values()].some((n) => n > 0), onclick: () => step(2) }, 'Next: Review & Edit');
   function photosStep() {
-    const list = used(), waiting = [...busy.values()].some((n) => n > 0);
+    const list = used();
     return [el('div', { class: 'panel', ondragover: (e) => e.preventDefault(), ondrop: (e) => { e.preventDefault(); if (e.dataTransfer.files.length) add(row(b.at), [...e.dataTransfer.files]); } },
       el('div', { class: 'row' }, el('div', { class: 'grow' }, el('h3', {}, 'Upload Item Photos'), el('p', { class: 'muted' }, `Add up to ${MOST} photos per item (front, back, tag, details). They fill the highlighted row, then press Next item for the row below. Each row becomes its own listing.`)),
         glyph(PLUS, 'Add Row', 'ico', () => { b.rows.push(blank()); keep(); draw(); }), glyph(UP, 'Upload Photos', 'ico primary', () => { const r = row(b.at); if (r.photos.length >= MOST) return toast(`Item ${numberOf(r)} is full. Press Next item first.`, true); pick(r); })),
       el('div', { class: 'brows' }, b.rows.map(photoRow)),
       glyph(PLUS, 'Add Another Row', 'ico another', () => { b.rows.push(blank()); keep(); draw(); }),
       el('div', { class: 'row', style: 'margin-top:12px' }, el('span', { class: 'muted' }, 'Other ways to add:'), button('Sort many photos by file name', () => folder.click(), 'plain'), button('Paste from a spreadsheet', spreadsheet, 'plain'), list.length > 0 && button('Start over', () => { if (confirm('Clear every row on this page?')) { b = start(); chrome.storage.local.set({ bulk: b }); draw(); } }, 'plain'))),
-    el('div', { class: 'foot' }, el('span', { class: 'muted grow' }, list.length ? `${plural(list.length, 'item')}, ${plural(list.reduce((n, r) => n + r.photos.length, 0), 'photo')}` : 'Add photos to at least one row.'), el('button', { type: 'button', class: 'primary', disabled: !list.length || waiting, onclick: () => step(2) }, 'Next: Review & Edit'))];
+    el('div', { class: 'foot' }, el('span', { class: 'muted grow' }, list.length ? `${plural(list.length, 'item')}, ${plural(list.reduce((n, r) => n + r.photos.length, 0), 'photo')}` : 'Add photos to at least one row.'), toReview())];
   }
 
   // ---------- 2. Details AI can't see ----------
@@ -271,7 +272,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
   function body() {
     if (b.step > 1 && !used().length) b.step = 1;
     return [picker, folder,
-      el('div', { class: 'row', style: 'margin-bottom:18px' }, glyph(BACK, 'Back to listings', 'ico plain', () => go('todo')), el('span', { class: 'grow' }), glyph(SPARK, 'AI Settings', 'ico spark', aiSettings), glyph(GEAR, 'Listing Settings', 'ico', listingSettings), b.step === 2 && toListings()),
+      el('div', { class: 'row', style: 'margin-bottom:18px' }, glyph(BACK, 'Back to listings', 'ico plain', () => go('todo')), el('span', { class: 'grow' }), glyph(SPARK, 'AI Settings', 'ico spark', aiSettings), glyph(GEAR, 'Listing Settings', 'ico', listingSettings), b.step === 1 ? toReview() : b.step === 2 && toListings()),
       el('div', { class: 'heading' }, el('h1', { class: 'btitle' }, icon(SPARK), 'Bulk Generate Listings with AI'), el('p', { class: 'muted' }, 'Upload photos for multiple items and let AI create optimized listings for each one.')),
       el('ol', { class: 'steps' }, STEPS.map((l, n) => el('li', {}, el('button', { type: 'button', 'aria-current': b.step === n + 1 ? 'step' : null, disabled: running || (n > 0 && !used().length), onclick: () => step(n + 1) }, el('span', {}, String(n + 1)), l)))),
       ...[photosStep, reviewStep, generateStep][b.step - 1]().flat(2).filter(Boolean)];

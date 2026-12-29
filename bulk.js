@@ -3,7 +3,7 @@ import { MARKETS, MARKET_IDS } from './lib/markets.js';
 import * as cat from './lib/catalog.js';
 import { addFile, toBase64 } from './lib/photos.js';
 import { AIS, chosenAi, noAi, writeListing } from './lib/ai.js';
-import { siteForms } from './sites.js';
+import { catList, sharedForm, siteForms } from './sites.js';
 import { valueOf } from './lib/value.js';
 import { pricer } from './value.js';
 import { secrets } from './lib/ebay.js';
@@ -187,7 +187,9 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
     forms = siteForms({ state: getState, draft, item: () => ({ status: 'active', markets: [], links: {}, d: { sites: o.sites, prices: o.prices } }), ebay, ebayOn, ticked: r.to || prefs().listing.sites, actions: () => null });
     const keepIt = () => { o.sites = forms.value(); o.prices = Object.fromEntries([...forms.node.querySelectorAll('input[name^="p-"]')].filter((x) => x.value !== '').map((x) => [x.name.slice(2), Number(x.value)])); r.to = forms.picked(); keep(); foot(); };
     forms.node.oninput = forms.node.onchange = forms.node.onclick = keepIt;
-    return { node: el('div', {}, el('h3', { style: 'margin-top:16px' }, 'Marketplaces'), el('p', { class: 'muted' }, 'Tick where this item goes. Red shows what a marketplace still needs.'), forms.node), refresh: forms.refresh };
+    const shared = sharedForm({ all: o.all ||= {}, draft, changed: () => { forms.refresh(); keep(); } });
+    shared.draw();
+    return { node: el('div', {}, el('h3', { style: 'margin-top:16px' }, 'For every marketplace'), el('p', { class: 'muted' }, 'Fill these in once and every marketplace that asks for them gets them. The names under each box show which ones do. Anything you change inside one marketplace stays just for that one.'), shared.node, el('h3', { style: 'margin-top:16px' }, 'Marketplaces'), el('p', { class: 'muted' }, 'Tick where this item goes. Red shows what a marketplace still needs.'), forms.node), refresh: () => { forms.refresh(); shared.refresh(); } };
   }
   const goes = (r) => r.to || prefs().listing.sites;
   function listing(r) {
@@ -202,7 +204,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
     strip(r), r.error && el('p', { class: 'error' }, r.error),
     o && [toCheck(o.unsure),
       el('div', { class: 'grid' }, el('div', { class: 'wide' }, field('Title', title), count), el('div', { class: 'wide' }, field('Description', el('textarea', { value: o.description, oninput: (e) => { o.description = e.target.value; keep(); } }))),
-        field('Price', cost), field('Brand', input(o, 'brand')), field('Size', input(o, 'size')), field('Color', input(o, 'color')), field('Material', input(o.aspects ||= {}, 'Material')), field('Category', input(o, 'category')), field('Condition', conditions(o))), prices.node, sites.node]);
+        field('Price', cost), field('Brand', input(o, 'brand')), field('Size', input(o, 'size')), field('Color', input(o, 'color')), field('Material', input(o.aspects ||= {}, 'Material')), el('div', { class: 'wide' }, field('Category', input(o, 'category', { list: 'cats-depop', placeholder: 'Men > Tops > Hoodies' }), 'Pick one from the list and Depop and Poshmark both get theirs.')), field('Condition', conditions(o))), prices.node, sites.node]);
   }
   const redo = (r) => { const old = cards.get(r.id); if (!old?.isConnected) return; const now = listing(r); cards.set(r.id, now); old.replaceWith(now); };
 
@@ -229,7 +231,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
     cards.clear(); for (const r of list) cards.set(r.id, listing(r));
     return [(todo > 0 || running) && el('div', { class: 'panel row' }, el('div', { class: 'grow' }, el('h3', {}, running ? 'Writing your listings' : `${plural(todo, 'item')} to write`), el('p', { class: 'muted' }, running ? 'You can open other tabs in TinyHub while this runs. Keep this page open.' : `Up to ${plural(w.photos, 'photo')} for each item ${w.photos === 1 ? 'is' : 'are'} sent to the AI you chose, billed to your own key.`)),
       running ? button('Stop', (e) => { stop = true; e.target.disabled = true; }) : glyph(SPARK, `Generate ${plural(todo, 'listing')}`, 'ico primary', () => writeAll().catch((e) => { running = false; draw(); toast(e.message, true); }))),
-    [...cards.values()], el('p', { class: 'muted' }, 'Saved items go to Not listed yet. Nothing goes on a marketplace until you choose to list it.'), footer()];
+    [...cards.values()], catList('depop'), el('p', { class: 'muted' }, 'Saved items go to Not listed yet. Nothing goes on a marketplace until you choose to list it.'), footer()];
   }
 
   // ---------- Settings ----------

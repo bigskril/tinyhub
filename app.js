@@ -27,7 +27,7 @@ import { listPhotos, estimate, COUNTS } from './lib/finder.js';
 import { cleanUrl, keysFor, makeCode, newKey, readCode } from './lib/cloud.js';
 import { STATES, TELLS, byPlace } from './lib/places.js';
 import { USES, monthOf, readLog, startLog } from './lib/usage.js';
-import { siteForms } from './sites.js';
+import { catList, sharedForm, siteForms } from './sites.js';
 import { MODES, SCHEMES, LAYOUTS, applyLook, shownMode, watchPc } from './lib/look.js';
 import { lineChart, columnChart, splitBar, bars } from './lib/chart.js';
 import { send, el, button, link, field, select, check, usd, ago, photo, download, icon, segments, toCheck, catchUp } from './lib/ui.js';
@@ -230,6 +230,22 @@ function saleRow(s) {
     saleBody(s, item));
 }
 
+/** Search your items and choose one. The list is part of the page: the browser's own suggestions do not open everywhere. */
+function pickItem(items, sold) {
+  let id = '';
+  const label = (i) => `${i.title}${i.sku ? ` (${i.sku})` : ''}${i.status === 'sold' ? ' already marked sold' : ''}`;
+  const list = el('div', { class: 'picks', role: 'group', 'aria-label': 'Matching items' });
+  const input = el('input', { type: 'search', class: 'grow', autocomplete: 'off', placeholder: 'Type a title or SKU', 'aria-label': 'Which item sold?', oninput: () => { id = ''; draw(); } });
+  const draw = () => {
+    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean), hits = items.filter((i) => words.every((w) => label(i).toLowerCase().includes(w)));
+    list.replaceChildren(...hits.slice(0, 30).map((i) => el('button', { type: 'button', onclick: () => { id = i.id; input.value = label(i); list.replaceChildren(); input.focus(); } },
+      el('span', { class: 'thumb' }, i.d.photos[0] ? photo(i.d.photos[0]) : icon(ICONS.inventory)), el('span', {}, label(i)))),
+    ...(hits.length ? [] : [el('p', { class: 'muted' }, 'No unsold item matches. Try fewer words.')]), ...(hits.length > 30 ? [el('p', { class: 'muted' }, `${hits.length - 30} more. Keep typing to narrow it down.`)] : []));
+  };
+  draw();
+  return el('div', {}, el('div', { class: 'row' }, input, button('This one sold', () => (id ? sold(id) : toast('Pick an item from the list.', true)), 'primary')), list);
+}
+
 function saleBody(s, item) {
   const box = el('div', { class: 'body' });
   const foot = el('div', { class: 'foot' });
@@ -238,10 +254,7 @@ function saleBody(s, item) {
     box.append(el('p', { class: 'muted' }, `Not certain: ${s.why}. ${s.pageText ? `The ${s.mail ? 'email' : 'page'} says: ${s.pageText}` : s.orderNo ? `Receipt number ${s.orderNo}.${state.nifty.on ? ' TinyHub looks this up in Nifty and fills in the item by itself.' : ''}` : 'Open the order to see which item it was.'}`));
     if (!s.candidates.length) {
       const options = state.items.filter((i) => i.status === 'active' || (i.soldOn === s.mp && Date.now() - i.soldAt < 14 * 86400000)).sort((a, b) => b.markets.includes(s.mp) - a.markets.includes(s.mp) || a.title.localeCompare(b.title));
-      const labels = new Map(options.map((i) => [`${i.title}${i.sku ? ` (${i.sku})` : ''}${i.status === 'sold' ? ' already marked sold' : ''}`, i.id]));
-      const input = el('input', { class: 'grow', list: `pick-${s.id}`, placeholder: 'Type a title or SKU', 'aria-label': 'Which item sold?' });
-      box.append(el('div', { class: 'row' }, input, el('datalist', { id: `pick-${s.id}` }, [...labels.keys()].map((v) => el('option', { value: v }))),
-        button('This one sold', () => (labels.has(input.value) ? act('confirmSale', { saleId: s.id, itemId: labels.get(input.value) }) : toast('Pick an item from the list.', true)), 'primary')));
+      box.append(pickItem(options, (id) => act('confirmSale', { saleId: s.id, itemId: id })));
     }
     for (const id of s.candidates) {
       const c = cat.findItem(state, id);
@@ -745,6 +758,7 @@ function editor(item, start, fix) {
   const count = el('small', {});
   const title = input('title', item?.title ?? start?.title, { required: true, maxLength: 140, oninput: () => { count.textContent = `${title.value.length} characters. eBay, Poshmark and Mercari allow 80.`; } });
   const strip = el('div', { class: 'photos' }), specifics = el('div', { class: 'grid' }), cats = el('div', { class: 'chips' }), unsure = el('div', {});
+  const all = { ...d.all };
   let sites = null;
   const edit = async (n, action) => { try { const id = await editPhoto(photos[n], action); added.add(id); photos[n] = id; drawPhotos(); } catch (e) { toast(e.message, true); } };
   const drawPhotos = () => { sites?.refresh(); strip.replaceChildren(...photos.map((id, n) => el('div', { class: 'shot' }, photo(id, `Photo ${n + 1}`), el('div', { class: 'row' },
@@ -753,7 +767,7 @@ function editor(item, start, fix) {
     button('Remove', () => { photos.splice(n, 1); drawPhotos(); }, 'danger'))))); };
   const addPhotos = async (files) => { for (const f of files) try { const id = await addFile(f); added.add(id); photos.push(id); } catch (e) { toast(e.message, true); } drawPhotos(); };
   const drawAspects = (required = []) => {
-    const names = new Set([...required.map((a) => a.name), ...Object.keys(aspects)].filter((a) => !['Brand', 'Size', 'Color'].includes(a)));
+    const names = new Set([...required.map((a) => a.name), ...Object.keys(aspects)].filter((a) => !['Brand', 'Size', 'Color', 'Material'].includes(a)));
     specifics.replaceChildren(...[...names].map((a, n) => {
       const values = required.find((r) => r.name === a)?.values || [];
       return field(required.some((r) => r.name === a) ? `${a} (required)` : a, el('span', {}, el('input', { value: aspects[a] || '', list: `asp${n}`, oninput: (e) => { aspects[a] = e.target.value; } }), el('datalist', { id: `asp${n}` }, values.map((v) => el('option', { value: v })))));
@@ -777,20 +791,23 @@ function editor(item, start, fix) {
   }, 'primary'));
   when.min = localTime(Date.now());
 
+  const material = el('input', { value: aspects.Material || '', oninput: () => { aspects.Material = material.value; } });
+  const shared = sharedForm({ all, draft: () => draft(), changed: () => sites.refresh() });
   const form = el('form', { onsubmit: (e) => { e.preventDefault(); save().then((ok) => ok && closeModal()); } },
     el('h2', {}, 'Photos'), strip, drop,
     el('div', { class: 'row', style: 'margin-top:12px' }, el('input', { name: 'hints', class: 'grow', placeholder: 'Anything the photos don’t show (flaws, measurements)', 'aria-label': 'Hints for AI' }),
       slow('Write with AI', 'Writing…', async () => {
         const r = await writeListing({ ai: chosenAi(await secrets.get()), style: state.settings.writing, images: await Promise.all(photos.slice(0, state.settings.writing.photos).map((p) => toBase64(p))), hints: form.elements.hints.value });
         for (const k of ['title', 'description', 'brand', 'size', 'color', 'category', 'condition']) if (r[k]) form.elements[k].value = r[k];
-        aspects = { ...aspects, ...r.aspects }; drawAspects(); title.oninput(); sites.suggest(r.sites); prices.show(r.worth);
+        aspects = { ...aspects, ...r.aspects }; material.value = aspects.Material || ''; drawAspects(); title.oninput(); sites.suggest(r.sites); shared.refresh(); prices.show(r.worth);
         unsure.replaceChildren(toCheck(r.unsure) || el('p', { class: 'muted' }, 'Read it through before you list.'));
       })), unsure,
     el('h2', {}, 'Details'),
     el('div', { class: 'grid' }, el('div', { class: 'wide' }, field('Title', title), count), el('div', { class: 'wide' }, field('Description', el('textarea', { name: 'description', value: d.description || '' }))),
       field('Brand', input('brand', d.brand)), field('Size', input('size', d.size)), field('Color', input('color', d.color)), field('Condition', select('condition', cat.CONDITIONS.map((c) => [c, c]), d.condition)),
-      field('Category', input('category', d.category)), field('Weight (oz)', price('weightOz', d.weightOz)), field('SKU', input('sku', item?.sku)), field('Quantity', input('qty', item?.qty || 1, { type: 'number', min: 1, disabled: item?.status === 'sold' })),
+      field('Material', material), el('div', { class: 'wide' }, field('Category', input('category', d.category, { list: 'cats-depop', placeholder: 'Men > Tops > Hoodies' }), 'Pick one from the list and Depop and Poshmark both get theirs.')), catList('depop'), field('Weight (oz)', price('weightOz', d.weightOz)), field('SKU', input('sku', item?.sku)), field('Quantity', input('qty', item?.qty || 1, { type: 'number', min: 1, disabled: item?.status === 'sold' })),
       field('Labels', input('labels', (d.labels || []).join(', ')), 'Separate with commas'), el('div', { class: 'wide' }, field('Private notes', input('notes', d.notes)))),
+    el('h2', {}, 'For every marketplace'), el('p', { class: 'muted' }, 'Fill these in once and every marketplace that asks for them gets them. The names under each box show which ones do. Anything you change inside one marketplace stays just for that one.'), shared.node,
     el('h2', {}, 'Price'), el('div', { class: 'grid' }, field('Price', price('price', d.price)), field('What you paid', price('cost', d.cost))), item?.status !== 'sold' && prices.node,
     el('h2', {}, 'Marketplaces'), el('p', { class: 'muted' }, 'Tick where this should go. Each one opens with everything that site asks for, already filled from the details above.'), slot, item?.status !== 'sold' && !WEB && !fix && pressCheck(), later,
     el('div', { class: 'foot' }, fix && [slow(`List on ${fixing}`, 'Saving…', finish, 'primary'), fix.next && button('Skip', fix.next)], item?.status !== 'sold' && !WEB && !fix && [slow('Post now', 'Saving…', () => post(Date.now()), 'primary'), button('Schedule', () => { later.hidden = !later.hidden; if (!later.hidden) when.focus(); })], el('button', { class: item?.status === 'sold' || WEB ? 'primary' : '' }, 'Save'), button('Cancel', closeModal), item && button('Copy item', async () => { const id = await act('duplicateItem', { id: item.id }, 'Copied.'); await refresh(); editor(cat.findItem(state, id)); }),
@@ -799,7 +816,7 @@ function editor(item, start, fix) {
   // The item as typed so far, for showing what is still missing.
   function draft() {
     const v = Object.fromEntries(new FormData(form)), n = (x) => (x === '' || x == null ? null : Number(x));
-    return { title: title.value, d: { ...v, photos, aspects, price: n(v.price), prices: Object.fromEntries(MARKET_IDS.map((mp) => [mp, n(v[`p-${mp}`])]).filter(([, x]) => x != null)), sites: sites?.value() || {} } };
+    return { title: title.value, d: { ...v, photos, aspects, all, price: n(v.price), prices: Object.fromEntries(MARKET_IDS.map((mp) => [mp, n(v[`p-${mp}`])]).filter(([, x]) => x != null)), sites: sites?.value() || {} } };
   }
   async function post(runAt) {
     const to = sites.picked(), press = form.elements.press.checked;
@@ -823,11 +840,12 @@ function editor(item, start, fix) {
       !WEB && st === 'listed' && mp !== 'ebay' && button('Relist', async () => { if (await save()) act('openFilled', { id: item.id, mp, relist: true }); })] });
   slot.replaceWith(sites.node);
   if (start?.worth) prices.show(start.worth, start.value);
-  form.addEventListener('input', () => sites.refresh()); form.addEventListener('change', () => sites.refresh());
+  shared.draw();
+  for (const on of ['input', 'change']) form.addEventListener(on, () => { sites.refresh(); shared.refresh(); });
   async function save() {
     if (!form.reportValidity()) return false;
     const v = Object.fromEntries(new FormData(form));
-    const id = await act('saveItem', { item: { id: item?.id, title: v.title, sku: v.sku, qty: v.qty ?? item?.qty, d: { ...v, ...(photos.join() !== savedPhotos && { photos }), aspects, sites: sites.value(), labels: v.labels.split(','), prices: Object.fromEntries(MARKET_IDS.map((mp) => [mp, v[`p-${mp}`]])) } } }, 'Item saved.');
+    const id = await act('saveItem', { item: { id: item?.id, title: v.title, sku: v.sku, qty: v.qty ?? item?.qty, d: { ...v, ...(photos.join() !== savedPhotos && { photos }), aspects, all, sites: sites.value(), labels: v.labels.split(','), prices: Object.fromEntries(MARKET_IDS.map((mp) => [mp, v[`p-${mp}`]])) } } }, 'Item saved.');
     if (id) { added.clear(); savedPhotos = photos.join(); await refresh(); if (!item) { item = cat.findItem(state, id); if (tab === 'inventory') showDrafts(); await start?.saved?.(); } }
     return !!id;
   }

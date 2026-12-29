@@ -95,7 +95,7 @@
   &:not(.phone) nav { border-right-color: var(--edge); } &:not(.phone) #tabs button { border: 1px solid transparent; } &:not(.phone) #tabs button[aria-current=page] { background: var(--hover); border-color: var(--accent); box-shadow: var(--glow); }
 }
 
-/* ---------- Flow State: black and white, sharp corners, thin lines, and big capitals. It has no accent color, so the color scheme does not change it. ---------- */
+/* ---------- Flow State V1: black and white, sharp corners, thin lines, and big capitals. It has no accent color, so the color scheme does not change it. ---------- */
 :root[data-mode=flow] {
   --bg: #050505; --side: #050505; --panel: #0b0b0b; --raised: #1a1a1a; --hover: #262626; --line: #2b2b2b; --edge: #4a4a4a; --dash: #6a6a6a; --faint: #8f8f8f; --soft: #adadad; --ink: #f5f5f5; --gray: #7a7a7a; --rim: #3a3a3a;
   --accent: #d4d4d4; --accent-deep: #5a5a5a; --accent-dark: #404040; --accent-light: #ededed; --accent-text: #ededed; --tint: #ffffff17; --fill: #f2f2f2; --glow: none;
@@ -126,6 +126,83 @@
   &.phone #tabs button:not(.add) { color: var(--soft); } &.phone #tabs button[aria-current=page]:not(.add) { color: var(--ink); } &.phone #tabs button.add { background: var(--fill); color: #0a0a0a; border-radius: 4px; }
   .subsad { background: var(--panel); } .subsad :is(div, button, span, i):not(.rail *) { border-radius: 3px; box-shadow: none; }
   fieldset:has([name=scheme]) { display: none; }
+}
+
+/* ---------- Flow State: one ruled grid from edge to edge, with no boxes, gaps or round corners. Huge capitals, typewriter labels, a numbered menu, and solid white for what is chosen. Drawn in Figma first ("Flow State V2"). It has no accent color, so the color scheme does not change it. ---------- */
+:root[data-mode=flow2] {
+  --bg: #000; --side: #000; --panel: #000; --raised: #141414; --hover: #1f1f1f; --line: #454545; --edge: #6b6b6b; --dash: #8a8a8a; --faint: #949494; --soft: #b0b0b0; --ink: #fff; --gray: #8a8a8a; --rim: #454545;
+  --accent: #fff; --accent-deep: #5a5a5a; --accent-dark: #404040; --accent-light: #fff; --accent-text: #fff; --tint: #ffffff1f; --fill: #fff; --glow: none;
+  --good: #fff; --warn: #ffd166; --bad: #ff7b70; --warn-line: #454545; --warn-bg: #0d0b04; --red: #1a0606; --red-line: #454545; --red-chip: #2b0a0a; --red-edge: #7a2a2a; --unposted: #0b0b0b; --unposted-line: #454545; --unposted-text: #d6d6d6;
+  --heavy: "Archivo Black", "Arial Black", Roboto, "Segoe UI", sans-serif; --mono: "JetBrains Mono", "Cascadia Mono", Consolas, "Roboto Mono", ui-monospace, monospace; --pad: 28px; --menu: 240px;
+}
+:root[data-mode=flow2].phone { --pad: 16px; --menu: 0px; }
+:root:where([data-mode=flow2]:not(.signup)) {
+  body { background: #000; }
+  *, *::before, *::after { border-radius: 0 !important; } .state.state::before, .ping.ping, input[type=radio], .key.key i { border-radius: 50% !important; }
+  /* Typewriter labels */
+  button, .btn, .menu summary, th, h2, h3, legend, .field > span, .chip, .state, .count, #pulse, .stats .muted, .stats .change, .stats div > span, .goal .muted, .goal .good, .top::before, .sync, .key, .tagline { font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+  .title, .thumb { font-family: inherit; font-size: 16px; letter-spacing: 0; text-transform: none; } button.plain { text-decoration: underline; text-underline-offset: 4px; }
+  /* Everything on a page is a full-width row between two lines */
+  main { padding: 0 0 90px; max-width: none; }
+  #view > * { margin: 0; padding: 20px var(--pad); border: 0; border-bottom: 1px solid var(--line); }
+  #view > :is(.stats, .goals, .tablewrap, .sales, .charts, .segments, form, .composer, .split-row, .find, #items, #value, #finder, #social-tabs, #social-body, .top, .setting) { padding: 0; }
+  #view > h2, #view > .row:has(> h2) { padding: 40px var(--pad) 14px; } #view > .row > * { margin-block: 0; }
+  .panel, .sales, .tablewrap, .goal, .stats div, .card, .costs, .choice, .platform, .fbanner { margin: 0; background: none; border: 0 solid var(--line); box-shadow: none; }
+  .panel { padding: 24px var(--pad); border-bottom-width: 1px; } .panel .panel, .choice, .platform, .costs, .card, dialog .panel { border-width: 1px; } dialog .panel { margin-bottom: 12px; } .fbanner { padding: 24px var(--pad); border-bottom-width: 1px; }
+  h2, h3 { font-weight: 700; } .muted, small { color: var(--soft); }
+  /* Title */
+  .top { gap: 0; margin: 0; align-items: stretch; } .top::before { content: "// " var(--page); box-sizing: border-box; flex: 1; align-self: center; padding: 18px var(--pad); color: var(--soft); } main[data-page=Dashboard] .top::before { content: "// Command center"; }
+  .top > .heading, .top > h1 { order: 9; flex: 0 0 100%; margin: 0; padding: 26px var(--pad) 22px; border-top: 1px solid var(--line); }
+  h1, main[data-page=Dashboard] .heading::before { font-family: var(--heavy); font-weight: 900; font-size: min(168px, calc((100vw - var(--menu) - 2 * var(--pad) - 16px) / (var(--chars, 10) * .8))); line-height: .95; letter-spacing: -.05em; text-transform: uppercase; }
+  main[data-page=Dashboard] .heading::before { content: var(--page); display: block; margin-left: -.03em; } main[data-page=Dashboard] h1 { margin-top: 18px; font: 600 14px/1.4 var(--mono); letter-spacing: .05em; }
+  main[data-page="Inventory Finder"] h1 { font-size: clamp(34px, 5.4vw, 84px); } .heading p { margin: 14px 0 0; } main[data-page=Dashboard] .heading p { margin-top: 2px; }
+  .top > :is(button, .btn, select, details) { flex: none; min-height: 56px; margin: 0; border: 0; border-left: 1px solid var(--line); } .top > :is(button, .btn, select) { padding-inline: 26px; } .top .menu summary { display: flex; align-items: center; height: 100%; padding-inline: 26px; border: 0; }
+  /* Numbers */
+  .stats, .goals, .charts, .cards { gap: 0; margin: 0; } .stats div { container-type: inline-size; } .stats div, .goal { padding: 20px var(--pad); border-width: 0 1px 1px 0; margin-bottom: -1px; }
+  .stats b { margin: 22px 0 14px; font: 900 min(72px, 17.5cqi)/1 var(--heavy); letter-spacing: -.05em; } .goal b { font: 900 34px/1.2 var(--heavy); letter-spacing: -.04em; } .stats div > * { overflow-wrap: anywhere; }
+  main:is([data-page=Dashboard], [data-page=Sales], [data-page=Finances], [data-page=Analytics]) .stats div:first-child { background: #fff; color: #000; } .stats div:first-child :is(.muted, .change) { color: inherit; } main:is([data-page=Listings], [data-page="My Account"]) .stats div:first-child .muted { color: var(--soft); }
+  .meter { height: 16px; background: var(--line); } .meter i, .goal.done .meter i, .bar i { background: #fff; } .bar i { height: 16px; } progress { height: 16px; } progress::-webkit-progress-bar { background: var(--line); border-radius: 0; } progress::-webkit-progress-value { background: #fff; border-radius: 0; }
+  .chart .line { stroke-width: 4; stroke-linejoin: miter; } .tip { background: #fff; border: 0; color: #000; } .tip span { color: #333; }
+  .charts > * { border-right-width: 1px; }
+  /* Buttons */
+  button, .btn, .menu summary { background: #000; border: 1px solid var(--edge); color: #fff; padding: 10px 16px; } button.plain, button.tight, .title, .thumb { border-color: transparent; background: none; } button.tight, .title { padding: 0; }
+  button:not(.title, .plain, .tight, .thumb, .primary, .bigway, .scard, .feat):hover:enabled, .menu summary:hover { background: #fff; border-color: #fff; color: #000; }
+  button.primary, .btn.primary { background: #fff; border-color: #fff; color: #000; box-shadow: none; } button.primary:hover:enabled { background: #000; border-color: #fff; color: #fff; }
+  input:not([type=checkbox], [type=radio]), select, textarea, .amount, .spans { background: #000; border: 1px solid var(--edge); } select { font-family: var(--mono); font-size: 12px; font-weight: 600; text-transform: uppercase; }
+  input.switch { background: var(--line); } input.switch:checked { background: #fff; } input.switch:checked::after { background: #000; }
+  /* Tabs and search: cells of the grid */
+  .segments { display: flex; gap: 0; margin: 0; padding: 0; background: none; border: 0; } .segments button { flex: 1 0 auto; padding: 18px var(--pad); border: 0; border-right: 1px solid var(--line); color: #fff; text-align: left; } .segments button span { color: inherit; }
+  .segments button[aria-pressed=true], #stages .segments button[aria-pressed=true] { background: #fff; border-color: #fff; color: #000; } #stages .segments button[aria-pressed=true] span, .segments button[aria-pressed=true] span { color: #000; } dialog .segments { border: 1px solid var(--line); margin-bottom: 16px; }
+  .split-row { display: flex; flex-wrap: wrap; gap: 0; } .split-row > *, .split-row .segments { align-items: stretch; height: 100%; } #stages { flex: 1; } #stages .segments button { padding: 18px var(--pad); font-size: 12px; } .find { gap: 0; } #view > .find > * { min-height: 60px; border: 0; border-right: 1px solid var(--line); padding-inline: var(--pad); } .find > input.grow { font-size: 16px; }
+  /* Lists */
+  th { color: var(--soft); } th, td { padding: 16px var(--pad); } td + td, th + th { padding-left: 8px; } tr:hover td { background: var(--raised); } .thumb { border: 0; background: var(--raised); }
+  td.num, .sale .num { font: 900 20px/1.2 var(--heavy); letter-spacing: -.04em; } .sale summary, .need, .post { padding: 18px var(--pad); } .sale summary { grid-template-columns: 42px minmax(0, 1fr) 96px 120px 150px; } .sale .name b { font-size: 16px; } .sale summary:hover, .sale[open] summary { background: var(--raised); }
+  .chips { gap: 2px 8px; } .chip, .chip.listed, .chip.sold { padding: 0; background: none; border: 0; color: var(--ink); } .chip + .chip::before { content: "/ "; color: var(--faint); } .chip.unlisted { padding: 2px 8px; background: #fff; color: #000; }
+  .state.good::before { background: #fff; } .more { padding: 18px; }
+  .setting > summary { padding: 22px var(--pad); } .setting > summary h3 { font: 900 22px/1.2 var(--heavy); letter-spacing: -.03em; } .setting > summary:hover, .setting[open] > summary { background: #fff; color: #000; } .setting > summary:hover *, .setting[open] > summary * { color: #000; } .setting > div { padding: 24px var(--pad) 28px; }
+  .bigway, .scard, .feat { background: none; border-color: var(--line); } .bigway, .bigway *, .scard *, .feat * { text-align: left; } .bigway:hover:enabled, .scard:hover:enabled, .feat:hover:enabled { background: var(--raised); }
+  .subsad { background: none; } .subsad :is(div, button, span) { box-shadow: none; } .composer, .vgrid { gap: 0; align-items: stretch; } .vright > .panel { border-bottom: 0; } .composer > * + *, .vgrid > * + * { border-left: 1px solid var(--line); } .vgrid > * { padding: var(--pad); } .drop { border: 2px dashed var(--edge); } .zone { padding: var(--pad); } .avatar { background: #fff; color: #000; } .account::before { background: var(--raised); }
+  #view form > .foot { margin: 0; padding: 20px var(--pad); }
+  /* Pop-ups */
+  dialog { background: #000; border: 2px solid #fff; } .modalhead { background: #fff; color: #000; } .modalhead h1, dialog h1 { font-size: 22px; letter-spacing: -.03em; } .modalhead button { background: #000; color: #fff; } dialog::backdrop { background: #000c; } #toast { border: 2px solid #000; outline: 2px solid #fff; }
+  fieldset:has([name=scheme]) { display: none; } .swatch { font-family: var(--mono); font-size: 12px; font-weight: 600; text-transform: uppercase; } .swatch:has(:checked) { background: #fff; color: #000; }
+  .count, #tabs button[aria-current=page] .count { background: #fff; color: #000; }
+}
+@media (min-width: 761px) {
+  :root:where([data-mode=flow2]:not(.phone, .signup)) {
+    #shell { grid-template-columns: var(--menu) minmax(0, 1fr); } nav { gap: 0; padding: 0; } .brand { display: grid; place-items: center; padding: 26px; border-bottom: 1px solid var(--line); }
+    #tabs { gap: 0; counter-reset: n; } #tabs svg.icon { display: none; } #tabs button { counter-increment: n; gap: 14px; min-height: 46px; padding: 0 20px; border: 0; border-bottom: 1px solid var(--line); color: #fff; font-size: 13px; } #tabs button::before { content: counter(n, decimal-leading-zero); color: var(--soft); }
+    #tabs button.last { border-top: 1px solid var(--line); } #tabs button[aria-current=page] { background: #fff; color: #000; } #tabs button[aria-current=page]::before { color: #000; } #tabs button[aria-current=page] .count { background: #000; color: #fff; }
+    #pulse { margin: 0; padding: 14px 20px; font-size: 11px; }
+  }
+}
+:root.phone:where([data-mode=flow2]:not(.signup)) {
+  body { background: #000; } nav { min-height: 60px; justify-content: flex-start; padding-left: var(--pad); background: #000; border-bottom: 1px solid var(--line); } .burger { border-color: transparent; color: #fff; }
+  main { padding: 0 0 calc(110px + env(safe-area-inset-bottom)); } #view > .lead, #view > .feats { padding: 20px var(--pad); } .feats { gap: 0; } #view .lead h1 { font-size: 34px; } .back { margin: 0; }
+  .stats { gap: 0; } .stats div, .stats.three div { padding: 16px var(--pad); } .stats b { font-size: min(44px, 21cqi); } .stats:not(.three) div:nth-child(2n), .stats.three div:nth-child(3n) { border-right: 0; }
+  .segments button { padding: 14px var(--pad); } #view > .find > * { flex: 1 1 40%; } #view > .find > input.grow { flex: 1 0 100%; border-bottom: 1px solid var(--line); } .sale summary { grid-template-columns: 42px minmax(0, 1fr) auto; }
+  #tabs { align-items: stretch; padding: 0 0 env(safe-area-inset-bottom); background: #000; border-top: 1px solid var(--line); } #tabs button:not(.fold) { min-height: 64px; margin: 0; background: #000; border: 0; border-right: 1px solid var(--line); color: var(--soft); font-size: 11px; } #tabs button[aria-current=page]:not(.add) { color: #fff; box-shadow: inset 0 4px #fff; } #tabs button[aria-current=page] svg { filter: none; }
+  #tabs button.add:not(.fold) { width: 100%; height: auto; margin: 0; background: #fff; color: #000; box-shadow: none; } .top > :is(button, .btn, select, details) { flex: 1; } .top::before { flex: 1 0 100%; padding-block: 14px; border-bottom: 1px solid var(--line); } .top > :is(button, .btn, select, details):nth-child(2) { border-left: 0; }
 }
 
 /* ---------- Easy mode (Settings > Appearance): everything a quarter bigger, stronger contrast, and nothing that moves. ---------- */

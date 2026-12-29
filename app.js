@@ -600,7 +600,7 @@ function soldDialog(i) {
   const f = el('form', { onsubmit: async (e) => {
     e.preventDefault();
     const { mp, ...money } = Object.fromEntries(new FormData(f));
-    if (await act('markSold', { id: i.id, mp, money }, tokensOn() ? 'Marked as sold. +1 Tiny Token' : 'Marked as sold.')) { closeModal(); go('sales'); }
+    if (await act('markSold', { id: i.id, mp, money }, 'Marked as sold.')) { closeModal(); go('sales'); }
   } }, el('div', { class: 'grid' },
     field('Where', select('mp', [...[...i.markets, ...MARKET_IDS.filter((m) => !i.markets.includes(m))].map((m) => [m, name(m)]), ['', 'In person or elsewhere']])),
     field('Sold for', el('input', { name: 'price', type: 'number', min: 0, step: 0.01, value: i.d.price ?? '' })),
@@ -1308,16 +1308,17 @@ function credits() {
 // Being tried out: only on the test site and in the owner's own TinyHub, even if this version goes live.
 const tokensOn = () => TEST_SITE || canDevelop(keys);
 function tokenPanel() {
-  const sales = state.sales.filter((x) => cat.isBooked(x) && x.foundAt > Date.now() - 90 * 86400000).slice(0, 1000).map((x) => x.id), body = el('div', {}, el('p', { class: 'muted' }, 'Counting…'));
+  // Not the ones you marked sold yourself: anyone could press that for free tokens.
+  const sales = state.sales.filter((x) => cat.isBooked(x) && !x.key?.startsWith('manual|') && x.foundAt > Date.now() - 90 * 86400000).slice(0, 5000).map((x) => x.id), body = el('div', {}, el('p', { class: 'muted' }, 'Counting…'));
   const show = (n, price, extra) => body.replaceChildren(
     el('p', { class: 'left' }, el('b', {}, n.toLocaleString('en-US')), ` ${n === 1 ? 'token' : 'tokens'}, worth ${usd(n / 100)}`),
     el('p', { class: 'muted' }, n >= price ? `Enough for ${plural(Math.floor(n / price), 'AI credit')}.` : `${plural(price - n, 'more sale')} to your next AI credit.`), extra);
   const trade = (price) => slow(`Trade ${price} tokens for 1 AI credit`, 'Trading…', async () => { await tinyTokens(keys, { spend: true }); render(); toast('You have 1 more AI credit this month.'); });
   const waiting = (text) => show(sales.length, 2, el('p', { class: 'muted' }, text));
-  if (!keys.aiCode) waiting('Counted from your sales of the last 90 days. Sign in to trade them.');
-  else tinyTokens(keys, { sales }).then((r) => (r ? show(r.tokens, r.price, r.tokens >= r.price && el('div', { class: 'foot' }, trade(r.price))) : waiting('Test version: counted from your sales of the last 90 days. Trading starts once this is live.')),
+  if (!keys.aiCode) waiting('Counted from the sales TinyHub found in the last 90 days. Sign in to trade them.');
+  else tinyTokens(keys, { sales }).then((r) => (r ? show(r.tokens, r.price, r.tokens >= r.price && el('div', { class: 'foot' }, trade(r.price))) : waiting('Test version: counted from the sales TinyHub found in the last 90 days. Trading starts once this is live.')),
     (err) => { body.replaceChildren(el('p', { class: 'muted' }, err instanceof TypeError ? 'Your tokens can’t be checked right now.' : err.message)); });
-  return el('section', { class: 'panel' }, el('h2', {}, 'Tiny Tokens ', el('span', { class: 'chip' }, 'Test')), el('p', { class: 'muted' }, 'Every sale earns 1 Tiny Token, worth 1 cent. Trade them for AI credits, which last until the end of the month. When TinyHub has paid plans, tokens will pay toward those too. They can’t be cashed out.'), body);
+  return el('section', { class: 'panel' }, el('h2', {}, 'Tiny Tokens ', el('span', { class: 'chip' }, 'Test')), el('p', { class: 'muted' }, 'Every sale TinyHub finds by itself earns 1 Tiny Token, worth 1 cent. Items you mark sold yourself don’t. Trade them for AI credits, which last until the end of the month. When TinyHub has paid plans, tokens will pay toward those too. They can’t be cashed out.'), body);
 }
 // Shown until you have items, and afterwards only if you started this way.
 function firstStore() {

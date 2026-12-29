@@ -60,7 +60,7 @@ const setUp = (db) => (ready ||= db.batch([
 ].map((q) => db.prepare(q))).catch((e) => { ready = null; throw e; }));
 // The one account you marked as admin: no credit limit, and it can't be stopped or removed. What it uses doesn't count toward everyone's limit.
 const ADMIN = "COALESCE((SELECT value FROM kept WHERE id = 'admin'), '')";
-const CREDIT_PRICE = 2, SALES_A_DAY = 100; // a Tiny Token is worth 1 cent, so a credit costs 2 cents
+const CREDIT_PRICE = 2; // a Tiny Token is worth 1 cent, so a credit costs 2 cents
 const BOUGHT = `(SELECT COALESCE(-SUM(n), 0) / ${CREDIT_PRICE} FROM tokens WHERE account = accounts.id AND n < 0 AND at >= ?2)`; // credits traded for this month (?2)
 // Each of these checks and saves in one step, so requests at the same moment can't slip past a limit.
 // One request to an AI is one credit.
@@ -216,15 +216,14 @@ async function owner(request, env, path, month, day) {
 
 // ---------- Tiny Tokens ----------
 
-// Sales arrive encrypted, so the server can't check that one is real. The daily limit, and everyone's shared credit limit, cap what made-up sales could get.
-const EARN = `INSERT OR IGNORE INTO tokens (account, id, n, at) SELECT ?1, value, 1, ?3 FROM json_each(?2) WHERE value NOT IN (SELECT id FROM tokens WHERE account = ?1)
-  LIMIT MAX(0, ${SALES_A_DAY} - (SELECT COUNT(*) FROM tokens WHERE account = ?1 AND n > 0 AND at = ?3))`;
+// shortcut: sales arrive encrypted, so the server takes the app's word that one is real, with no limit on tokens. Only everyone's shared credit limit holds AI use back. Check sales here before tokens pay for a plan.
+const EARN = `INSERT OR IGNORE INTO tokens (account, id, n, at) SELECT ?1, value, 1, ?3 FROM json_each(?2) WHERE true`;
 const SPEND = `INSERT INTO tokens (account, id, n, at) SELECT ?1, ?2, -${CREDIT_PRICE}, ?3 WHERE (SELECT COALESCE(SUM(n), 0) FROM tokens WHERE account = ?1) >= ${CREDIT_PRICE}
   AND (SELECT COALESCE(SUM(used), 0) FROM accounts WHERE month = ?4 AND id <> ${ADMIN}) < (SELECT total FROM limits) RETURNING n`;
 /** Notes sales it hasn't seen, trades tokens for one AI credit if asked, and says how many tokens are left. */
 async function tokens(request, env, id) {
   const { sales = [], spend } = await request.json().catch(() => null) || {}, day = new Date().toISOString().slice(0, 10);
-  if (!Array.isArray(sales) || sales.length > 1000 || !sales.every((x) => typeof x === 'string' && x && x.length <= 80)) return no('Those sales could not be read.', 400);
+  if (!Array.isArray(sales) || sales.length > 5000 || !sales.every((x) => typeof x === 'string' && x && x.length <= 80)) return no('Those sales could not be read.', 400);
   if (sales.length) await env.DB.prepare(EARN).bind(id, JSON.stringify(sales.map((x) => `sale|${x}`)), day).run();
   if (spend && !await env.DB.prepare(SPEND).bind(id, `credit|${newCode()}`, day, day.slice(0, 7)).first()) return no(`A credit costs ${CREDIT_PRICE} Tiny Tokens, and there must be shared AI credits left this month. No tokens were used.`, 409);
   const { n } = await env.DB.prepare('SELECT COALESCE(SUM(n), 0) AS n FROM tokens WHERE account = ?1').bind(id).first();

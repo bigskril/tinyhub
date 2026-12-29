@@ -74,7 +74,7 @@
     #tabs button:hover { background: none; color: var(--ink); } #tabs button[aria-current=page] { background: none; color: var(--accent-text); } #tabs button[aria-current=page] .count { background: var(--accent-deep); color: #fff; }
     #tabs .count, #tabs .ping { position: absolute; top: 5px; right: 18px; }
     #tabs .nest > .parent { padding-right: 2px; } #tabs button.sub { padding: 6px 0; font-size: 10.5px; letter-spacing: -.02em; } #tabs .nest > .fold { top: 6px; right: 0; width: 24px; height: 24px; } #tabs .fold svg { width: 12px; height: 12px; } #tabs .parent[aria-current=page] + .fold { color: var(--accent-text); } #tabs .parent[aria-current=page] + .fold:hover { background: none; }
-    main { max-width: 1280px; padding: 56px 64px 100px; } .top { margin-bottom: 40px; }
+    main { max-width: none; padding: 40px 48px 80px; } .goals { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); } .top { margin-bottom: 28px; }
   }
 }
 

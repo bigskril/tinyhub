@@ -881,17 +881,31 @@ function clearQueue(jobs) {
     live && `${plural(live, 'listing')} still to be removed may still be up, so a sold item could sell twice. Check those first.`,
     pressed && `${plural(pressed, 'listing')} may already be up. Check before you list again.`].filter(Boolean).join('\n\n'))) act('cancelJobs', { ids: jobs.map((j) => j.id) }, 'Cleared.');
 }
+const openRows = new Set(); // items whose marketplaces you opened under Needs you
 function viewTodo() {
   const drafts = state.items.filter((i) => stage(i) === 'draft').length;
   // One block for each item, with a line for each marketplace.
   const group = (title, jobs, extra, own, start) => { const sets = [...Map.groupBy(jobs, (j) => j.itemId)]; return jobs.length > 0 && [el('h2', {}, `${title} (${sets.length})`), start, el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, sets.slice(0, 200).map(([id, list]) => {
     const i = cat.findItem(state, id);
-    return el('tr', {}, el('td', {}, el('div', { class: 'row' }, el('b', { class: 'grow' }, i?.title || 'Deleted item'), i && own?.(i)),
-      list.map((j) => el('div', { class: 'row qline' }, el('div', { class: 'grow' }, `${DOING[j.type]} ${name(j.mp)}`, j.error && el('div', { class: j.status === 'done' ? 'muted' : 'error' }, j.error)), i && extra(j, i)))));
+    const lines = list.map((j) => el('div', { class: 'row qline' }, el('div', { class: 'grow' }, `${DOING[j.type]} ${name(j.mp)}`, j.error && el('div', { class: j.status === 'done' ? 'muted' : 'error' }, j.error)), i && extra(j, i)));
+    return el('tr', {}, el('td', {}, own ? own(list, i, lines) : [el('b', {}, i?.title || 'Deleted item'), lines]));
   }))))]; };
   const by = (...st) => state.jobs.filter((j) => st.includes(j.status));
   const drop = (j) => button('Dismiss', () => act('cancelJob', { id: j.id }));
   const waiting = [...new Set(by('needs you', 'failed').map((j) => j.itemId))].filter((id) => canFinish(id).length);
+  // Everything one item needs, in one row. Its marketplaces can still be opened one by one.
+  const names = (list) => list.map((j) => name(j.mp)).join(' and ');
+  const needs = (list, i, lines) => {
+    const fix = canFinish(i?.id), odd = list.some((j) => !fix.includes(j)), risky = list.some((j) => j.type === 'delist' || j.pressed), ids = list.map((j) => j.id);
+    if (odd && list.length === 1) return [el('b', {}, i?.title || 'Deleted item'), lines, !i && button('Dismiss', () => act('cancelJobs', { ids }))];
+    return [el('div', { class: 'row' }, el('div', { class: 'grow' }, el('b', {}, i?.title || 'Deleted item'),
+      el('div', {}, [...Map.groupBy(list, (j) => j.type)].map(([type, l]) => `${DOING[type]} ${names(l)}`).join('. ')),
+      [...Map.groupBy(list.filter((j) => j.error), (j) => j.error)].map(([why, l]) => el('div', { class: 'error' }, list.length > 1 ? `${names(l)}: ${why}` : why))),
+    fix.length > 0 && button(fix.length > 1 ? `Fix and list ${fix.length === 2 ? 'both' : `all ${fix.length}`}` : 'Fix and list', () => finishFrom([i.id]), 'primary'),
+    fix.length > 0 && button('Try again', async () => { for (const j of fix) await act('retryJob', { id: j.id }); act('runNow'); }),
+    button('Dismiss', () => (risky ? clearQueue(list) : act('cancelJobs', { ids })))),
+    i && list.length > 1 && el('details', { open: openRows.has(i.id) || odd, ontoggle: (e) => openRows[e.target.open ? 'add' : 'delete'](i.id) }, el('summary', { class: 'muted' }, 'One marketplace at a time'), lines)];
+  };
   const parts = [
     group('Needs you', by('needs you', 'failed'), (j, i) => [
       j.type !== 'delist' && j.mp !== 'ebay' && !j.pressed && [button(`Finish on ${name(j.mp)}`, () => editor(i, null, { jobs: [j] })), button(`Open ${name(j.mp)}`, () => act('finishJob', { id: j.id }), 'plain')],
@@ -899,7 +913,7 @@ function viewTodo() {
       j.type !== 'delist' && button('I listed it', () => act('markListed', { id: i.id, mp: j.mp })),
       j.type === 'delist' && link('Open listing', i.links[j.mp]?.url || state.settings.markets[j.mp].listUrl),
       j.type === 'delist' && button('I removed it', async () => { await act('markDelisted', { id: i.id, mp: j.mp }); act('cancelJob', { id: j.id }); }),
-      button(j.pressed ? 'Look for it again' : 'Try again', async () => { await act('retryJob', { id: j.id }); act('runNow'); }), drop(j)], (i) => [canFinish(i.id).length > 0 && button('Finish', () => finishFrom([i.id]), 'primary'), button('Edit item', () => editor(i))],
+      button(j.pressed ? 'Look for it again' : 'Try again', async () => { await act('retryJob', { id: j.id }); act('runNow'); }), drop(j)], needs,
       el('div', { class: 'row', style: 'margin-bottom:10px' }, waiting.length > 0 && button(waiting.length > 1 ? `Go through all ${waiting.length}` : 'Start', () => finishFrom(waiting), 'primary'), el('span', { class: 'muted grow' }, waiting.length > 0 && 'One item at a time, with all of its marketplaces together.'), button('Clear all', () => clearQueue(by('needs you', 'failed'))))),
     group('Waiting', by('waiting', 'running'), (j) => [el('span', { class: 'muted' }, j.status === 'running' ? 'Working on it' : j.runAt > Date.now() ? new Date(j.runAt).toLocaleString() : 'Next up'), j.status === 'waiting' && drop(j)]),
     group('Done', by('done').reverse().slice(0, 50), (j) => el('span', { class: 'muted' }, ago(j.endedAt || j.runAt))),

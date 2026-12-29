@@ -125,8 +125,8 @@ async function closeHelper() {
 
 // ---------- Tabs ----------
 async function waitForLoad(tabId) {
-  for (let i = 0; i < 40; i++) {
-    await sleep(1000);
+  for (let i = 0; i < 130; i++) {
+    await sleep(i ? 300 : 1000);
     if ((await chrome.tabs.get(tabId)).status === 'complete') return;
   }
 }
@@ -649,6 +649,7 @@ async function delist(state, item, job) {
 }
 
 async function doJob(job) {
+  const began = Date.now();
   const state = await load();
   const item = cat.findItem(state, job.itemId);
   if (!item) return;
@@ -688,13 +689,13 @@ async function doJob(job) {
     const oldId = job.type === 'relist' && cat.findItem(s, item.id)?.links[mp]?.id;
     cat.markListed(s, item.id, mp, id && { id, url: listingUrl(mp, id) });
     if (oldId && oldId !== id) cat.addJob(s, 'delist', mp, item.id, Date.now(), { linkId: oldId });
-    cat.log(s, mp, `${job.type === 'relist' ? 'Relisted' : 'Listed'} ${item.title}.${id ? '' : ' Its link wasn’t shown, so open your listings page there once to add it.'}${note ? ` Not filled in: ${note}.` : ''}`);
+    cat.log(s, mp, `${job.type === 'relist' ? 'Relisted' : 'Listed'} ${item.title} in ${Math.round((Date.now() - began) / 1000)} seconds.${id ? '' : ' Its link wasn’t shown, so open your listings page there once to add it.'}${note ? ` Not filled in: ${note}.` : ''}`);
   });
 }
 
 const formFor = async (state, item, mp, press) => {
   const d = item.d, photos = [], lead = normalize(d.description).startsWith(normalize(item.title));
-  for (const p of d.photos.slice(0, SITES[mp].photos)) photos.push(await toBase64(p, 1600));
+  for (const p of d.photos.slice(0, SITES[mp].photos)) photos.push(await toBase64(p, 1600, SITES[mp].shape));
   // Depop has no title box, so the title leads the description, unless it is there already.
   const description = MARKETS[mp].titleMax || lead ? d.description : [item.title, d.description].filter(Boolean).join('\n\n');
   return { title: MARKETS[mp].titleMax ? item.title : '', description, price: cat.priceFor(state, item, mp), photos, press, picks: sitePicks(d, mp), choose: [siteGaps(d, mp).includes('a category') && 'Category first: other boxes, such as size, can stay closed until then', d.weightOz && `Weight: ${d.weightOz} oz`].filter(Boolean) };
@@ -735,14 +736,14 @@ async function listOn(state, item, job) {
     const p = await inPage(tab.id, pressList, LIST[mp]).catch(() => ({ ok: true })); // the page moving on means it was pressed
     if (!p.ok) { await setJob(job.id, { pressed: false }); await yours(p.why); }
     let said = false, bad = '';
-    for (let i = 0; i < 25; i++) {
-      await sleep(2000);
+    for (let i = 0; i < 50; i++) {
+      await sleep(1000);
       const url = (await chrome.tabs.get(tab.id)).url, id = listingId(mp, url);
       if (id && id !== oldId && !/\/edit|\/create|\/new\b/.test(new URL(url).pathname)) return { id, note: r.skipped.join(', ') };
       const now = await inPage(tab.id, listedYet).catch(() => ({}));
       said ||= !!now.yes; bad = now.bad || '';
       if (said || !isPage(url, MARKETS[mp].newUrl)) break;
-      if (bad && i > 4) break;
+      if (bad && i > 9) break;
     }
     const id = await findListed(state, item, mp, oldId).catch(() => null);
     if (id || said) return { id, note: r.skipped.join(', ') };
@@ -750,11 +751,16 @@ async function listOn(state, item, job) {
   } finally { if (!keep) await chrome.tabs.remove(tab.id).catch(() => {}); }
 }
 
+// New listings go to two marketplaces at a time, never two on the same one. Everything else, such as removals, stays one at a time.
 async function runJobs(until, type) {
+  const busy = new Set();
+  await Promise.all([runLane(until, type, busy), !type && runLane(until, 'list', busy)]);
+}
+async function runLane(until, type, busy) {
   for (;;) {
     const state = await load();
     if (state.settings.paused || Date.now() > until) return;
-    const job = await change((s) => { const j = cat.nextJob(s, Date.now(), type); if (j) j.status = 'running'; return j && { ...j }; });
+    const job = await change((s) => { const j = cat.nextJob(s, Date.now(), type, busy); if (j) { j.status = 'running'; busy.add(j.mp); } return j && { ...j }; });
     if (!job) return;
     try { await doJob(job); await change((s) => cat.endJob(s, job.id)); }
     catch (e) {
@@ -765,7 +771,7 @@ async function runJobs(until, type) {
         cat.endJob(s, job.id, e.message, { retry: !!e.retry, needsYou });
         cat.log(s, job.mp, `${job.type}: ${e.message}`, !needsYou);
       });
-    }
+    } finally { busy.delete(job.mp); }
   }
 }
 
@@ -1198,7 +1204,7 @@ async function tick({ sales = false, rules = true } = {}) {
     await chrome.storage.session.set({ busy: now, ...(rulesDue && { rulesAt: now }) });
     if (checkDue) await checkSales();
     await runJobs(Date.now() + 3 * 60000);
-    if (rulesDue) await runRules();
+    if (rulesDue) { await runRules(); await runJobs(Date.now() + 3 * 60000); } // what was queued meanwhile doesn't wait for the next round
   } finally {
     working = false;
     await chrome.storage.session.remove('busy');
@@ -1558,6 +1564,7 @@ const TASKS = {
 };
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (sender.id === chrome.runtime.id && sender.tab && msg?.type === 'nap') { setTimeout(reply, Math.min(+msg.ms || 0, 5000)); return true; }
   if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(APP)) return;
   const run = Object.hasOwn(TASKS, msg.type) ? TASKS[msg.type](msg)
     : Object.hasOwn(EDITS, msg.type) ? change((s) => EDITS[msg.type](s, msg)) : Promise.reject(new Error('Unknown request.'));

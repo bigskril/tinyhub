@@ -48,7 +48,7 @@ let tab = 'home';
 const name = (mp) => MARKETS[mp]?.name || 'In person';
 const social = socialPage({ act, toast, modal, closeModal: () => closeModal(), leaveModal: () => leaveModal(), setGuard: (f) => { guard = f; }, slow: (...a) => slow(...a), getState: () => state, go: (id) => go(id) });
 const bulk = bulkPage({ act, toast, modal, closeModal: () => closeModal(), slow: (...a) => slow(...a), getState: () => state, go: (id) => go(id), refresh: () => refresh(), openSetting: (id) => openSetting(id), spreadsheet: () => manyDialog(),
-  saved: (ids, sites) => { showDrafts(); if (sites) listDialog(ids, sites); } });
+  ebayOn: () => !!keys.ebayRefresh, saved: (ids, to) => { showDrafts(); if (to) listDialog(ids, [...new Set([...to.values()].flat())], to); } });
 
 const subs = subsPage({ act, toast, modal, closeModal: () => closeModal(), getState: () => state, statement: (mode) => statementDialog(mode), go: (id, stay) => { const y = scrollY; go(id); if (stay) scrollTo(0, y); } });
 
@@ -625,21 +625,23 @@ async function queueListing(jobs, runAt, press) {
 }
 const localTime = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
-function listDialog(ids, sites) {
+// to: where each item goes, when that was chosen for each one. A marketplace ticked only here takes them all.
+function listDialog(ids, sites, to) {
   const items = ids.map((id) => cat.findItem(state, id)).filter((i) => i?.status === 'active');
+  const goes = (i, mp) => !i.markets.includes(mp) && (!to || !sites.includes(mp) || to.get(i.id).includes(mp));
   const gaps = el('div', {});
   const f = el('form', { onsubmit: async (e) => {
     e.preventDefault();
     const markets = checked(f);
     if (!markets.length) return toast('Pick at least one marketplace.', true);
     const when = f.elements.when.value ? new Date(f.elements.when.value).getTime() : Date.now();
-    if (!await queueListing(markets.map((mp) => ({ mp, ids: items.filter((i) => !i.markets.includes(mp)).map((i) => i.id) })), when, f.elements.press.checked)) return;
+    if (!await queueListing(markets.map((mp) => ({ mp, ids: items.filter((i) => goes(i, mp)).map((i) => i.id) })), when, f.elements.press.checked)) return;
     closeModal(); picked.clear(); go('todo');
   } }, marketChecks((mp) => (!sites || sites.includes(mp)) && items.some((i) => !i.markets.includes(mp))),
   field('When', el('input', { name: 'when', type: 'datetime-local' }), 'Leave empty to start now.'), el('div', { style: 'margin-top:14px' }, pressCheck()), gaps,
   el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Add to queue'), button('Cancel', closeModal)));
   const show = () => gaps.replaceChildren(...items.flatMap((i) => {
-    const need = [...new Set(checked(f).filter((mp) => !i.markets.includes(mp)).flatMap((mp) => (f.elements.press.checked ? cat.gaps : cat.missing)(state, i, mp).map((g) => (g === 'a category' ? `${g} for ${name(mp)}` : g))))];
+    const need = [...new Set(checked(f).filter((mp) => goes(i, mp)).flatMap((mp) => (f.elements.press.checked ? cat.gaps : cat.missing)(state, i, mp).map((g) => (g === 'a category' ? `${g} for ${name(mp)}` : g))))];
     return need.length ? [el('p', { class: 'error' }, `${i.title}: needs ${need.join(', ')}`)] : [];
   }).slice(0, 12));
   f.onchange = show;

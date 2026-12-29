@@ -3,8 +3,7 @@ import { MARKETS, MARKET_IDS } from './lib/markets.js';
 import * as cat from './lib/catalog.js';
 import { addFile, toBase64 } from './lib/photos.js';
 import { AIS, chosenAi, noAi, writeListing } from './lib/ai.js';
-import { SITES, siteStart } from './lib/forms.js';
-import { catList } from './sites.js';
+import { siteForms } from './sites.js';
 import { valueOf } from './lib/value.js';
 import { pricer } from './value.js';
 import { secrets } from './lib/ebay.js';
@@ -20,7 +19,7 @@ const start = () => { const rows = Array.from({ length: 10 }, blank); return { s
 // Every photo that unfinished rows are holding on to, here and in Quick Listing on the phone.
 export async function bulkPhotos() { const { bulk, quick } = await chrome.storage.local.get(['bulk', 'quick']); return [...(bulk?.rows || []), ...(quick ? [quick.now, ...quick.rows] : [])].flatMap((r) => r.photos); }
 
-export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, refresh, openSetting, spreadsheet, saved }) {
+export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, refresh, openSetting, spreadsheet, saved, ebayOn }) {
   let b = start(), drag = null, timer, running = false, stop = false;
   const busy = new Map(); // photos still being read, by row
   const cards = new Map(); // the listing cards on screen, by row
@@ -176,21 +175,33 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
   }
   const byHand = (r) => { r.out = { title: '', description: withFooter(''), brand: '', size: '', color: '', category: '', condition: r.condition || 'Good', aspects: {}, unsure: [] }; r.error = ''; keep(); redo(r); foot(); };
 
-  const shopCat = (o, mp) => { const f = ((o.sites ||= {})[mp] ||= { f: {} }).f; return field(`${MARKETS[mp].name} category`, el('input', { value: f.Category || '', list: `cats-${mp}`, placeholder: 'Start typing', oninput: (e) => { f.Category = e.target.value; keep(); } })); };
-  const PARCEL = SITES.depop.fields.find((f) => f.k === 'Parcel size');
-  const parcel = (r) => { const f = (((r.out.sites ||= {}).depop ||= { f: {} }).f), s = select('parcel', [['', 'Choose'], ...PARCEL.options.map((x) => [x, x])], f['Parcel size'] || siteStart({ weightOz: Number(r.weightOz) }, PARCEL)); s.onchange = () => { f['Parcel size'] = s.value; keep(); }; return field('Depop parcel size', s); };
+  // The same boxes for each marketplace as when you edit one item. What you tick here is where this item goes.
+  function shops(r) {
+    const o = r.out, n = (v) => (v === '' || v == null ? null : Number(v)); let forms = null;
+    const draft = () => ({ title: o.title, d: { ...o, photos: r.photos, price: n(r.price), weightOz: n(r.weightOz), prices: o.prices || {}, sites: forms?.value() || o.sites || {} } });
+    const cats = el('div', { class: 'chips' }), number = input(o, 'ebayCategory');
+    const ebay = el('div', {}, el('div', { class: 'row', style: 'margin-top:12px' }, field('Category number', number), slow('Suggest from title', 'Looking…', async () => {
+      cats.replaceChildren(...(await send('ebayCategories', { q: o.title })).map((c) => button(c.name, () => { number.value = o.ebayCategory = c.id; cats.replaceChildren(el('span', { class: 'muted' }, c.name)); forms.refresh(); }, 'chip')));
+    })), cats);
+    forms = siteForms({ state: getState, draft, item: () => ({ status: 'active', markets: [], links: {}, d: { sites: o.sites, prices: o.prices } }), ebay, ebayOn, ticked: r.to || prefs().listing.sites, actions: () => null });
+    const keepIt = () => { o.sites = forms.value(); o.prices = Object.fromEntries([...forms.node.querySelectorAll('input[name^="p-"]')].filter((x) => x.value !== '').map((x) => [x.name.slice(2), Number(x.value)])); r.to = forms.picked(); keep(); foot(); };
+    forms.node.oninput = forms.node.onchange = forms.node.onclick = keepIt;
+    return { node: el('div', {}, el('h3', { style: 'margin-top:16px' }, 'Marketplaces'), el('p', { class: 'muted' }, 'Tick where this item goes. Red shows what a marketplace still needs.'), forms.node), refresh: forms.refresh };
+  }
+  const goes = (r) => r.to || prefs().listing.sites;
   function listing(r) {
     const o = r.out, count = el('small', {}), tally = () => { count.textContent = `${o.title.length} of 80 characters`; };
-    const cost = input(r, 'price', money), prices = o && pricer({ toast, keep, now: r.est ||= {}, about: () => o, use: (n) => { r.price = cost.value = String(n); keep(); } });
+    const cost = input(r, 'price', money), prices = o && pricer({ toast, keep, now: r.est ||= {}, about: () => o, use: (n) => { r.price = cost.value = String(n); keep(); sites.refresh(); } });
+    const sites = o && shops(r);
     let title;
     if (o) { title = el('input', { value: o.title, maxLength: 140, oninput: () => { o.title = title.value; tally(); keep(); } }); tally(); }
-    return el('div', { class: 'panel blist' }, el('div', { class: 'row' }, el('h3', { class: 'grow' }, `Item ${numberOf(r)}`),
+    return el('div', { class: 'panel blist', oninput: () => sites?.refresh(), onchange: () => sites?.refresh() }, el('div', { class: 'row' }, el('h3', { class: 'grow' }, `Item ${numberOf(r)}`),
       r.writing ? el('span', { class: 'state wait', role: 'status' }, 'Writing') : r.error ? el('span', { class: 'state bad' }, 'Not written') : o ? el('span', { class: 'state good' }, 'Ready') : el('span', { class: 'state off' }, 'Waiting'),
       !r.writing && !running && (o || r.error) && button(o ? 'Write again' : 'Try again', async () => { await readAi(); if (!ai.key) return toast(noAi(ai), true); await write(r); foot(); }, 'plain'), !o && !r.writing && button('Write it myself', () => byHand(r), 'plain')),
     strip(r), r.error && el('p', { class: 'error' }, r.error),
     o && [toCheck(o.unsure),
       el('div', { class: 'grid' }, el('div', { class: 'wide' }, field('Title', title), count), el('div', { class: 'wide' }, field('Description', el('textarea', { value: o.description, oninput: (e) => { o.description = e.target.value; keep(); } }))),
-        field('Price', cost), field('Brand', input(o, 'brand')), field('Size', input(o, 'size')), field('Color', input(o, 'color')), field('Material', input(o.aspects ||= {}, 'Material')), field('Category', input(o, 'category')), field('Condition', conditions(o)), shopCat(o, 'poshmark'), shopCat(o, 'depop'), parcel(r)), prices.node]);
+        field('Price', cost), field('Brand', input(o, 'brand')), field('Size', input(o, 'size')), field('Color', input(o, 'color')), field('Material', input(o.aspects ||= {}, 'Material')), field('Category', input(o, 'category')), field('Condition', conditions(o))), prices.node, sites.node]);
   }
   const redo = (r) => { const old = cards.get(r.id); if (!old?.isConnected) return; const now = listing(r); cards.set(r.id, now); old.replaceWith(now); };
 
@@ -203,11 +214,11 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
     const left = used().length;
     if (!left) b = start(); else b.at = b.rows[0].id;
     clearTimeout(timer); await chrome.storage.local.set({ bulk: b });
-    await refresh(); saved(ids, list ? prefs().listing.sites : null);
+    await refresh(); saved(ids, list ? new Map(ids.map((id, n) => [id, goes(ok[n])])) : null);
     toast(`${plural(ids.length, 'item')} saved.${left ? ` ${plural(left, 'item')} still on the Bulk Listing page.` : ''}`);
   }
   function footer() {
-    const n = ready().length, { sites } = prefs().listing;
+    const n = ready().length, sites = MARKET_IDS.filter((mp) => ready().some((r) => goes(r).includes(mp)));
     return el('div', { class: 'foot', id: 'bulkfoot' }, el('button', { type: 'button', disabled: running, onclick: () => step(2) }, 'Back'), !running && n > 0 && [slow(`Save ${plural(n, 'item')}`, 'Saving…', () => save(false), 'primary'), sites.length > 0 && slow(`Save, then list on ${sites.map((m) => MARKETS[m].name).join(', ')}…`, 'Saving…', () => save(true))]);
   }
   const foot = () => document.getElementById('bulkfoot')?.replaceWith(footer());
@@ -217,7 +228,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
     cards.clear(); for (const r of list) cards.set(r.id, listing(r));
     return [(todo > 0 || running) && el('div', { class: 'panel row' }, el('div', { class: 'grow' }, el('h3', {}, running ? 'Writing your listings' : `${plural(todo, 'item')} to write`), el('p', { class: 'muted' }, running ? 'You can open other tabs in TinyHub while this runs. Keep this page open.' : `Up to ${plural(w.photos, 'photo')} for each item ${w.photos === 1 ? 'is' : 'are'} sent to the AI you chose, billed to your own key.`)),
       running ? button('Stop', (e) => { stop = true; e.target.disabled = true; }) : glyph(SPARK, `Generate ${plural(todo, 'listing')}`, 'ico primary', () => writeAll().catch((e) => { running = false; draw(); toast(e.message, true); }))),
-    [...cards.values()], catList('poshmark'), catList('depop'), el('p', { class: 'muted' }, 'Saved items go to Not listed yet. Nothing goes on a marketplace until you choose to list it.'), footer()];
+    [...cards.values()], el('p', { class: 'muted' }, 'Saved items go to Not listed yet. Nothing goes on a marketplace until you choose to list it.'), footer()];
   }
 
   // ---------- Settings ----------

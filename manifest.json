@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TinyHub",
-  "version": "0.64.6",
+  "version": "0.64.7",
   "description": "The reseller command center. Run your reselling business in one place.",
   "minimum_chrome_version": "120",
   "permissions": ["storage", "unlimitedStorage", "alarms", "notifications", "scripting", "tabs", "identity"],

@@ -21,6 +21,7 @@ import { socialPage } from './social.js';
 import { bulkPage, bulkPhotos } from './bulk.js';
 import { subsPage } from './subs.js';
 import { finderPage } from './finder.js';
+import { toSvg, workroom, spark } from './lib/scene.js';
 import { valuePage, pricer } from './value.js';
 import { STEPS, CARRIERS, toShip, onTheWay, trackUrl, untracked, undelivered, orderPage, askQr, noLabel } from './lib/shipping.js';
 import { listPhotos, estimate, COUNTS } from './lib/finder.js';
@@ -116,10 +117,11 @@ let period = '30';
 const periodDates = ['', ''];
 const whole = (n) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: n % 1 ? 2 : 0 });
 const checkSales = () => !WEB && el('button', { type: 'button', class: 'primary', disabled: busy, onclick: () => act('checkNow', {}, 'Checking your marketplaces. This can take a minute.') }, busy ? 'Checking…' : 'Check sales');
-const tiles = (list) => el('div', { class: `stats${list.length === 3 ? ' three' : ''}` }, list.map(([label, value, now, before]) => {
+const tiles = (list) => el('div', { class: `stats${list.length === 3 ? ' three' : ''}` }, list.map(([label, value, now, before, mark, trend]) => {
   const change = before > 0 && now != null ? Math.round(((now - before) / before) * 100) : null;
-  return el('div', {}, el('span', { class: 'muted' }, label), el('b', {}, String(value)), change != null && el('span', { class: `change ${change < 0 ? 'down' : change ? 'up' : ''}`, title: 'Compared with the same length of time before' }, `${change < 0 ? '↓' : change ? '↑' : ''} ${Math.abs(change)}%`));
+  return el('div', {}, mark && el('span', { class: 'mark' }, icon(mark)), el('span', { class: 'muted' }, label), el('b', {}, String(value)), change != null && el('span', { class: `change ${change < 0 ? 'down' : change ? 'up' : ''}`, title: 'Compared with the same length of time before' }, `${change < 0 ? '↓' : change ? '↑' : ''} ${Math.abs(change)}%`), trend && spark(trend));
 }));
+const titled = (d, text) => el('h2', { class: 'grow' }, icon(d), text); // the picture shows only on the PC Dashboard
 function revenueChart() {
   const edges = cat.periodEdges(period, Date.now(), periodDates), size = cat.periodSize(period, edges);
   const label = (t) => new Date(t).toLocaleDateString('en-US', size ? { month: 'short', day: 'numeric' } : { month: 'short', year: edges.length > 13 ? '2-digit' : undefined });
@@ -154,7 +156,7 @@ function goalsSection() {
       el('span', { class: done ? 'good' : 'muted' }, done ? 'Goal reached' : `${togo} to go, ${days} left. ${(p.days > 1 && pace) || ''}`),
       p.unpriced > 0 && el('div', { class: 'muted' }, `${plural(p.unpriced, 'sale')} with no price ${p.unpriced === 1 ? 'isn’t' : 'aren’t'} counted.`));
   };
-  return [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Goals'), state.goals.length > 0 && button('Add a goal', () => goalDialog(), 'plain')),
+  return [el('div', { class: 'row' }, titled('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 12h.01', 'Goals'), state.goals.length > 0 && button('Add a goal', () => goalDialog(), 'plain')),
     state.goals.length ? el('div', { class: 'goals' }, state.goals.map(card)) : el('div', { class: 'panel row' }, el('span', { class: 'muted grow' }, 'Pick a number to aim for, like $1,500 profit a month.'), button('Add a goal', () => goalDialog(), 'primary'))];
 }
 function goalDialog(g) {
@@ -180,7 +182,7 @@ function goalDialog(g) {
 /** Orders to send come first on the Dashboard. */
 function shipFirst() {
   const todo = toShip(state), all = () => go('ship');
-  return todo.length ? [el('div', { class: 'row shipfirst' }, el('h2', { class: 'grow' }, `Orders to ship (${todo.length})`), button(todo.length > 3 ? `See all ${todo.length}` : 'Open To ship', all, 'plain')), el('div', { class: 'sales parcels' }, todo.slice(0, 3).map((s) => parcel(s)))] : [];
+  return todo.length ? [el('div', { class: 'row shipfirst' }, titled(ICONS.inventory, `Orders to ship (${todo.length})`), button(todo.length > 3 ? `See all ${todo.length}` : 'Open To ship', all, 'plain')), el('div', { class: 'sales parcels' }, todo.slice(0, 3).map((s) => parcel(s)))] : [];
 }
 
 function viewHome() {
@@ -190,24 +192,28 @@ function viewHome() {
   const range = periodPicker(Object.entries(cat.PERIODS).map(([k, [l]]) => [k, l]), period, periodDates, (v) => { period = v; });
   const recent = state.sales.filter((x) => ['open', 'review', 'done'].includes(x.state)).sort((a, b) => b.foundAt - a.foundAt).slice(0, 5);
   const today = (PHONE || easy()) && cat.report(state, new Date().setHours(0, 0, 0, 0), Date.now() + 1);
-  const needsYou = [el('h2', {}, 'Needs you'),
+  const plain = PHONE || easy(), each = plain ? [] : edges.slice(1).map((e, i) => cat.report(state, edges[i], e));
+  const needsYou = [titled('M6 17V11a6 6 0 0 1 12 0v6l2 2H4ZM10 22h4', 'Needs you'),
     todo.length ? el('div', { class: 'sales' }, todo.map(([text, label, to, part]) => el('div', { class: 'need' }, el('span', { class: 'grow' }, text), button(label, () => { if (to === 'social') social.show('waiting'); if (part) openSetting(part); else go(to); })))) : el('div', { class: 'panel' }, el('span', { class: 'state good' }, 'Nothing needs you right now.'))];
-  return [
-    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, `${hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}${who && `, ${who}`}!`), el('p', { class: 'muted' }, `Here’s how ${me.shop || 'your business'} is doing.`)), !PHONE && !easy() && range, checkSales()),
+  const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening', about = el('p', { class: 'muted' }, `Here’s how ${me.shop || 'your business'} is doing.`);
+  const page = [
+    plain ? el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, `${hello}${who && `, ${who}`}!`), about), checkSales())
+      : el('div', { class: 'top workbanner' }, el('div', { class: 'heading' }, el('h1', {}, hello, who && [', ', el('em', {}, who)], '!'), about, el('div', { class: 'row' }, range, checkSales())), workroom({ bars: cat.revenueByEdge(state, cat.periodEdges('30')).slice(-14), orders: toShip(state).length, hour })),
     moving(),
     ...shipFirst(),
     subs.due(),
     ...(PHONE || easy() ? [tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['To ship', toShip(state).length]]), ...needsYou, !easy() && el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'How you’re doing'), range)] : []),
     canJoin(keys) && el('div', { class: 'panel' }, el('h3', {}, 'Create your account'), el('p', { class: 'muted' }, 'It turns on AI and keeps your phone and PC the same.'), el('div', { class: 'foot' }, button('Create account', () => go('account'), 'primary'))),
     !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), WEB ? !PHONE ? [el('p', { class: 'muted' }, 'To connect your stores, add the TinyHub extension to this browser, then sign in there too. Here you can add items yourself, value finds and see your numbers.'), el('div', { class: 'foot' }, button('Get the extension', getExtension, 'primary'))] : syncOn() ? el('p', { class: 'muted' }, 'Items you add here or on your PC show up on both.') : [el('p', { class: 'muted' }, 'Turn on Phone and PC sync to bring them over from your PC.'), button('Open sync', () => openSetting('sync'), 'primary')] : [el('p', { class: 'muted' }, 'Connect a store and TinyHub reads what you have for sale. You can also connect Nifty, or import a CSV.'), el('div', { class: 'foot' }, button('Connect a store', () => go('account'), 'primary'), button('Connect Nifty', () => openSetting('nifty')), button('Go to Inventory', () => go('inventory')))]),
-    ...tucked('homemore', 'More numbers', easy() && range, tiles([['Total sales', usd(r.revenue), r.revenue, was?.revenue], ['Items sold', r.sales, r.sales, was?.sales], ['Profit', usd(r.profit), r.profit, was?.profit], ['Active items', state.items.filter((i) => i.status === 'active' && i.markets.length).length]]),
+    ...tucked('homemore', 'More numbers', easy() && range, tiles([['Total sales', usd(r.revenue), r.revenue, was?.revenue, ICONS.money, each.map((x) => x.revenue)], ['Items sold', r.sales, r.sales, was?.sales, ICONS.sales, each.map((x) => x.sales)], ['Profit', usd(r.profit), r.profit, was?.profit, 'm3 17 6-6 4 4 8-8M15 7h6v6', each.map((x) => x.profit)], ['Active items', state.items.filter((i) => i.status === 'active' && i.markets.length).length, null, null, ICONS.todo]]),
     gapsRow(r),
     ...goalsSection(),
     edges.length > 2 && el('div', { class: 'panel', style: 'margin-top:12px' }, el('h3', {}, 'Revenue'), r.revenue > 0 ? revenueChart() : el('p', { class: 'empty' }, 'No priced sales in this period.'))),
     ...(PHONE || easy() ? [] : needsYou),
-    el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), recent.length > 0 && button('See all sales', () => go('sales'), 'plain')),
+    el('div', { class: 'row' }, titled(ICONS.sales, 'Recently sold'), recent.length > 0 && button('See all sales', () => go('sales'), 'plain')),
     recent.length ? el('div', { class: 'sales' }, recent.map(saleRow)) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
   ];
+  return plain ? page : [el('div', { class: 'dash' }, page)];
 }
 
 // ---------- Sales ----------
@@ -1307,7 +1313,7 @@ let answer = null;
 const BOT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 78"><path class="b1" d="M32 14V7"/><circle class="b2" cx="32" cy="5" r="4"/><g class="arm"><rect class="b3" x="9" y="45" width="7" height="16" rx="3.500"/></g><g class="leg"><rect class="b3" x="21" y="60" width="8" height="16" rx="3"/></g><g class="leg other"><rect class="b3" x="35" y="60" width="8" height="16" rx="3"/></g><rect class="b4" x="17" y="42" width="30" height="22" rx="8"/><circle class="b2" cx="32" cy="53" r="3.500"/><rect class="b4" x="10" y="13" width="44" height="28" rx="11"/><rect class="b5" x="16" y="19" width="34" height="16" rx="8"/><g class="eyes"><circle class="b2" cx="28" cy="27" r="3"/><circle class="b2" cx="41" cy="27" r="3"/></g><g class="arm other"><rect class="b3" x="48" y="45" width="7" height="16" rx="3.500"/></g></svg>';
 // The little robot that lives at the bottom of the page. It walks in, looks around, says something and goes away for a while. It stops when you leave the page.
 function robotHome(lines) {
-  const says = el('span', { class: 'botsays', hidden: true }), bot = el('div', { class: 'bot' }, says, document.importNode(new DOMParser().parseFromString(BOT, 'image/svg+xml').documentElement, true)), floor = el('div', { class: 'botfloor', 'aria-hidden': 'true' }, bot);
+  const says = el('span', { class: 'botsays', hidden: true }), bot = el('div', { class: 'bot' }, says, toSvg(BOT)), floor = el('div', { class: 'botfloor', 'aria-hidden': 'true' }, bot);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms)), some = (a, b) => a + Math.random() * (b - a);
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches, onStage = () => at > 5 && at < 90 && !bot.classList.contains('gone');
   let at = -12, line = 0, busy = false, trip = null, turn = 0; // busy: it is thinking or showing an answer, so it doesn't wander

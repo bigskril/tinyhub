@@ -284,9 +284,16 @@ async function alone(fn) {
 // ---------- Tracking numbers ----------
 
 // Some marketplaces show the number only on the order's own page. Those are opened only when you press Look now.
+/** Reads one carrier page that is open, and moves its parcel along. null: the page never showed that parcel. */
+async function readCarrier(tabId, no) {
+  let text = '', st = '';
+  for (let i = 0; i < 12 && !st; i++) { await sleep(1500); text = await inPage(tabId, () => document.body?.innerText || ' '); st = ship.carrierSays(text, no); }
+  if (st) return change((s) => ship.applyCarrier(s, no, st));
+  return text.toUpperCase().replace(/[\s-]/g, '').includes(no) ? 0 : null;
+}
 const findTracking = () => alone(async () => {
   const lost = (s) => ship.untracked(s).filter((x) => !ship.orderPage(x)), stop = new Map();
-  let s = await load(), found = 0;
+  let s = await load(), found = 0, moved = 0;
   if (s.nifty.on && lost(s).some((x) => x.mp === 'depop')) try { const orders = await nifty.latestOrders(); await change((now) => sync.linkOrders(now, orders)); s = await load(); } catch { /* The sold page can still tell. */ }
   for (const mp of new Set(lost(s).map((x) => x.mp))) if (s.settings.markets[mp].on && s.checks[mp]?.status !== 'blocked') await checkMarket(mp);
   for (const x of ship.untracked(await load()).filter((x) => ship.orderPage(x)).slice(0, 15)) {
@@ -296,10 +303,15 @@ const findTracking = () => alone(async () => {
       const page = await withTab(url, (id) => inPage(id, extractPage, 12000)), [status, why] = core.classify(page, url);
       if (['signin', 'blocked'].includes(status)) { stop.set(x.mp, `${MARKETS[x.mp].name}: ${why}`); await change((now) => { now.checks[x.mp] = { ...now.checks[x.mp], at: Date.now(), status, detail: why }; }); continue; }
       const track = status === 'ok' && ship.trackingOn(page);
-      if (track) found += await change((now) => ship.addTracking(now, x.id, track));
+      if (track) found += await change((now) => ship.addTracking(now, x.id, track, Date.now(), ship.stepOn(page) || 'label'));
     } catch { /* The next order may still open. */ }
   }
-  return { found, left: ship.untracked(await load()).length, why: [...stop.values()].join(' ') };
+  for (const x of ship.undelivered(await load()).slice(0, 15)) {
+    const { carrier, no } = x.ship;
+    if (stop.has(carrier)) continue;
+    try { const n = await withTab(ship.trackUrl(x.ship), (id) => readCarrier(id, no)); if (n == null) stop.set(carrier, `${ship.CARRIERS[carrier][0]} didn’t show the parcel here. Choose Track on the order instead, and TinyHub reads that page.`); else moved += n; } catch { /* The next one may still open. */ }
+  }
+  return { found, moved, left: ship.untracked(await load()).length, why: [...stop.values()].join(' ') };
 });
 
 // ---------- Signing in to marketplaces ----------
@@ -1259,6 +1271,12 @@ chrome.notifications.onClicked.addListener((id) => { chrome.notifications.clear(
 // Learns from pages you open yourself: sold pages, your listings, and a listing you just published.
 const reading = new Set();
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  const parcel = info.status === 'complete' && !reading.has(tabId) && tab.url && ship.trackPage(tab.url);
+  if (parcel && ship.undelivered(await load()).some((x) => x.ship.no === parcel.no) && tabId !== (await chrome.storage.session.get('workTab')).workTab) {
+    reading.add(tabId);
+    try { await readCarrier(tabId, parcel.no); } catch { /* You closed it. */ } finally { reading.delete(tabId); }
+    return;
+  }
   const mp = tab.url && marketFromUrl(tab.url);
   if (!mp) return;
   const { fills = {}, workTab, helpWin } = await chrome.storage.session.get(['fills', 'workTab', 'helpWin']);

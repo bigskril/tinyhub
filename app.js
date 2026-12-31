@@ -22,7 +22,7 @@ import { bulkPage, bulkPhotos } from './bulk.js';
 import { subsPage } from './subs.js';
 import { finderPage } from './finder.js';
 import { valuePage, pricer } from './value.js';
-import { STEPS, CARRIERS, toShip, onTheWay, trackUrl, untracked, orderPage, askQr, noLabel } from './lib/shipping.js';
+import { STEPS, CARRIERS, toShip, onTheWay, trackUrl, untracked, undelivered, orderPage, askQr, noLabel } from './lib/shipping.js';
 import { listPhotos, estimate, COUNTS } from './lib/finder.js';
 import { cleanUrl, keysFor, makeCode, newKey, readCode } from './lib/cloud.js';
 import { STATES, TELLS, byPlace } from './lib/places.js';
@@ -129,7 +129,6 @@ function attention() {
   const c = needs(), s = state.settings;
   return [
     c.sales > 0 && [`${plural(c.sales, 'sale')} to finish or confirm`, 'Open sales', 'sales'],
-    toShip(state).length > 0 && [`${plural(toShip(state).length, 'order')} to ship`, 'Open To ship', 'ship'],
     c.todo > 0 && [`${plural(c.todo, 'listing job')} ${c.todo === 1 ? 'needs' : 'need'} you`, 'Open listings', 'todo'],
     c.social > 0 && [`${plural(c.social, 'social post')} ${c.social === 1 ? 'needs' : 'need'} you`, 'Open social', 'social'],
     ...[['Nifty', state.nifty, 'nifty'], ['Gmail', state.mail, 'gmail']].map(([n, x, id]) => x.on && x.status !== 'ok' && x.detail && [`${n}: ${x.detail}`, 'Open settings', 'settings', id]),
@@ -176,6 +175,12 @@ function goalDialog(g) {
   show(); target.focus();
 }
 
+/** Orders to send come first on the Dashboard. */
+function shipFirst() {
+  const todo = toShip(state), all = () => go('ship');
+  return todo.length ? [el('div', { class: 'row shipfirst' }, el('h2', { class: 'grow' }, `Orders to ship (${todo.length})`), button(todo.length > 3 ? `See all ${todo.length}` : 'Open To ship', all, 'plain')), el('div', { class: 'sales parcels' }, todo.slice(0, 3).map((s) => parcel(s)))] : [];
+}
+
 function viewHome() {
   const edges = cat.periodEdges(period, Date.now(), periodDates), from = edges[0], to = edges.at(-1);
   const r = cat.report(state, from, to), was = cat.reportBefore(state, from, to);
@@ -188,6 +193,7 @@ function viewHome() {
   return [
     el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, `${hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}${who && `, ${who}`}!`), el('p', { class: 'muted' }, `Here’s how ${me.shop || 'your business'} is doing.`)), !PHONE && !easy() && range, checkSales()),
     moving(),
+    ...shipFirst(),
     subs.due(),
     ...(PHONE || easy() ? [tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['To ship', toShip(state).length]]), ...needsYou, !easy() && el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'How you’re doing'), range)] : []),
     canJoin(keys) && el('div', { class: 'panel' }, el('h3', {}, 'Create your account'), el('p', { class: 'muted' }, 'It turns on AI and keeps your phone and PC the same.'), el('div', { class: 'foot' }, button('Create account', () => go('account'), 'primary'))),
@@ -422,9 +428,9 @@ function viewShip() {
     way.length > 0 && [el('h2', {}, `Shipped (${way.length})`), el('div', { class: 'sales parcels' }, way.map((s) => parcel(s, true)))],
     (WEB || state.mail.on) && noLabel(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(noLabel(state).length, 'order')} without a label yet. eBay, Poshmark and Depop send them by email, and new ones come in by themselves.`),
       slow('Find labels', 'Reading emails…', () => withGmail('Shipping labels come from your shops’ emails, so this device needs to read them.', 'ship', async () => { const n = await send('findLabels'); await refresh(); render(); toast(n ? `Found ${plural(n, 'label')}.` : 'No labels in your emails for these orders.'); }))),
-    !WEB && untracked(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(untracked(state).length, 'order')} without a tracking number. Look now reads the order pages in a minimized window.`),
-      slow('Look now', 'Reading order pages…', async () => { const { found, left, why } = await send('findTracking'); await refresh(); render(); toast(`${found ? `Found ${plural(found, 'tracking number')}.` : 'No new tracking numbers.'}${why ? ` ${why}` : left ? ` ${plural(left, 'order')} ${left === 1 ? 'doesn’t' : 'don’t'} show one yet.` : ''}`, !!why && !found); })),
-    el('p', { class: 'muted' }, 'Updated with every sales check, and from marketplace emails when Gmail is connected. If a site doesn’t say an order was shipped, choose Already shipped. Add the tracking number for a direct link to the carrier. Sales in person don’t show here.'),
+    !WEB && (untracked(state).length > 0 || undelivered(state).length > 0) && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, 'See where every parcel is now. Check tracking reads the order and carrier pages in a minimized window, and moves parcels that are on their way to Shipped.'),
+      slow('Check tracking', 'Checking parcels…', async () => { const { found, moved, left, why } = await send('findTracking'); await refresh(); render(); toast(`${moved ? `${plural(moved, 'parcel')} moved along. ` : ''}${found ? `Found ${plural(found, 'tracking number')}.` : moved ? '' : 'Nothing new.'}${why ? ` ${why}` : left ? ` ${plural(left, 'order')} ${left === 1 ? 'doesn’t' : 'don’t'} show one yet.` : ''}`, !!why && !found && !moved); })),
+    el('p', { class: 'muted' }, 'Updated with every sales check, and from marketplace emails when Gmail is connected. Opening Track updates that parcel too. If a site doesn’t say an order was shipped, choose Already shipped. Sales in person don’t show here.'),
   ].flat();
 }
 
@@ -1892,7 +1898,15 @@ function render() {
   if (first) return void $('view').replaceChildren(...viewSignUp());
   if (tab === 'sales' && !document.hidden) sawSales(); renderNav(); $('view').replaceChildren(...VIEWS[tab][1]().flat().filter(Boolean)); if (tab === 'home') subs.popup();
 }
-function go(id) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } if (id === 'developer' && !canDevelop(keys)) id = 'settings'; tab = id; history.replaceState(null, '', `#${id}`); render(); scrollTo(0, 0); }
+// Each page you open is a step in the browser's history, so the mouse and browser Back and Forward buttons work.
+let started = false;
+function go(id, step = true) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } if (id === 'developer' && !canDevelop(keys)) id = 'settings'; const same = tab === id && started; tab = id; if (step) history[same || !started ? 'replaceState' : 'pushState'](null, '', `#${id}`); started = true; render(); scrollTo(0, 0); }
+addEventListener('popstate', () => {
+  const id = location.hash.slice(1);
+  if (!Object.hasOwn(VIEWS, id) || !started) return;
+  if ($('dialog').open) { history.pushState(null, '', `#${tab}`); leaveModal(); return; } // Back closes a pop-up first
+  if (id !== tab) go(id, false);
+});
 
 async function refresh() {
   state = upgradePosts(cat.upgrade((await chrome.storage.local.get('state')).state));

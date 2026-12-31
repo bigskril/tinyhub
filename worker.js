@@ -288,8 +288,8 @@ async function alone(fn) {
 async function readCarrier(tabId, no) {
   let text = '', st = '';
   for (let i = 0; i < 12 && !st; i++) { await sleep(1500); text = await inPage(tabId, () => document.body?.innerText || ' '); st = ship.carrierSays(text, no); }
-  if (st) return change((s) => ship.applyCarrier(s, no, st));
-  return text.toUpperCase().replace(/[\s-]/g, '').includes(no) ? 0 : null;
+  if (!st && !text.toUpperCase().replace(/[\s-]/g, '').includes(no)) return null;
+  return change((s) => ship.applyCarrier(s, no, st));
 }
 const findTracking = () => alone(async () => {
   const lost = (s) => ship.untracked(s).filter((x) => !ship.orderPage(x)), stop = new Map();
@@ -303,10 +303,10 @@ const findTracking = () => alone(async () => {
       const page = await withTab(url, (id) => inPage(id, extractPage, 12000)), [status, why] = core.classify(page, url);
       if (['signin', 'blocked'].includes(status)) { stop.set(x.mp, `${MARKETS[x.mp].name}: ${why}`); await change((now) => { now.checks[x.mp] = { ...now.checks[x.mp], at: Date.now(), status, detail: why }; }); continue; }
       const track = status === 'ok' && ship.trackingOn(page);
-      if (track) found += await change((now) => ship.addTracking(now, x.id, track, Date.now(), ship.stepOn(page) || 'label'));
+      if (track) found += await change((now) => ship.addTracking(now, x.id, track));
     } catch { /* The next order may still open. */ }
   }
-  for (const x of ship.undelivered(await load()).slice(0, 15)) {
+  for (const x of ship.undelivered(await load()).slice(0, 25)) {
     const { carrier, no } = x.ship;
     if (stop.has(carrier)) continue;
     try { const n = await withTab(ship.trackUrl(x.ship), (id) => readCarrier(id, no)); if (n == null) stop.set(carrier, `${ship.CARRIERS[carrier][0]} didn’t show the parcel here. Choose Track on the order instead, and TinyHub reads that page.`); else moved += n; } catch { /* The next one may still open. */ }

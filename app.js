@@ -65,7 +65,9 @@ const phone = PHONE && (await import('./phone.js')).phonePages({ canDev: () => c
 const quick = PHONE && (await import('./quick.js')).quickPage({ toast, getState: () => state, showDrafts: () => showDrafts(), redraw: () => { if (tab === 'quick') { const y = scrollY; render(); scrollTo(0, y); } },
   openItem: async (id) => { await refresh(); editor(cat.findItem(state, id)); } });
 const finderPart = () => (finderTab === 'value' ? value.view() : finderTab === 'lists' ? finder.lists() : finder.view());
-const viewFinder = () => (PHONE ? (finderTab === 'start' ? phone.start() : [phone.back(), ...finderPart()]) : [segments('Inventory Finder', [['value', 'Identify & Value'], ['brands', 'Trending Brands'], ['lists', 'Sourcing Lists']], finderTab, (k) => { finderTab = k; render(); }), ...finderPart()]);
+const viewFinder = () => (PHONE ? (finderTab === 'start' ? phone.start() : [phone.back(), ...finderPart()]) : finderTab === 'value' ? value.view(finderTabs()) : [finderTabs(), ...finderPart()]);
+const FINDER = [['value', 'Identify & Value', 'M4 8h3l2-3h6l2 3h3v11H4ZM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7Z'], ['brands', 'Trending Brands', 'm3 17 6-6 4 4 8-8M15 7h6v6'], ['lists', 'Sourcing Lists', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01']];
+const finderTabs = () => el('div', { id: 'finder-tabs' }, segments('Inventory Finder', FINDER.map(([k, l, d]) => [k, [icon(d), l]]), finderTab, (k) => { finderTab = k; render(); document.querySelector('#finder-tabs [aria-pressed=true]')?.focus(); }));
 
 // ---------- Easy mode (Settings > Appearance) ----------
 
@@ -428,7 +430,7 @@ function viewShip() {
     way.length > 0 && [el('h2', {}, `Shipped (${way.length})`), el('div', { class: 'sales parcels' }, way.map((s) => parcel(s, true)))],
     (WEB || state.mail.on) && noLabel(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(noLabel(state).length, 'order')} without a label yet. eBay, Poshmark and Depop send them by email, and new ones come in by themselves.`),
       slow('Find labels', 'Reading emails…', () => withGmail('Shipping labels come from your shops’ emails, so this device needs to read them.', 'ship', async () => { const n = await send('findLabels'); await refresh(); render(); toast(n ? `Found ${plural(n, 'label')}.` : 'No labels in your emails for these orders.'); }))),
-    !WEB && (untracked(state).length > 0 || undelivered(state).length > 0) && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, 'See where every parcel is now. Check tracking reads the order and carrier pages in a minimized window, and moves parcels that are on their way to Shipped.'),
+    !WEB && (untracked(state).length > 0 || undelivered(state).length > 0) && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, 'See where every parcel is now. Check tracking reads the order and carrier pages in a minimized window, and moves each parcel to where the carrier says it is.'),
       slow('Check tracking', 'Checking parcels…', async () => { const { found, moved, left, why } = await send('findTracking'); await refresh(); render(); toast(`${moved ? `${plural(moved, 'parcel')} moved along. ` : ''}${found ? `Found ${plural(found, 'tracking number')}.` : moved ? '' : 'Nothing new.'}${why ? ` ${why}` : left ? ` ${plural(left, 'order')} ${left === 1 ? 'doesn’t' : 'don’t'} show one yet.` : ''}`, !!why && !found && !moved); })),
     el('p', { class: 'muted' }, 'Updated with every sales check, and from marketplace emails when Gmail is connected. Opening Track updates that parcel too. If a site doesn’t say an order was shipped, choose Already shipped. Sales in person don’t show here.'),
   ].flat();

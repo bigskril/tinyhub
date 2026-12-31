@@ -1367,6 +1367,18 @@ function viewAssistant() {
       }, 'primary')]));
   };
   draw();
+  // The last 10 questions with their answers. They stay on this device.
+  const past = el('div', { class: 'panel asked', hidden: true }), readAsked = async () => (await chrome.storage.local.get('asked')).asked || [];
+  const drawPast = (list) => {
+    past.hidden = !list.length;
+    past.replaceChildren(el('div', { class: 'cardhead' }, icon('M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z'), el('h3', { class: 'grow' }, 'Recent questions'), button('Clear', async () => { await chrome.storage.local.remove('asked'); drawPast([]); }, 'plain')),
+      ...list.map((x) => el('details', {}, el('summary', {}, el('span', { class: 'grow' }, x.q), el('small', { class: 'muted' }, ago(x.at))), el('p', { class: 'said' }, x.reply), x.changes.length > 0 && el('ul', { class: 'muted' }, x.changes.map((c) => el('li', {}, `Suggested: ${c}`))))));
+  };
+  const remember = async () => {
+    const changes = answer.changes.map((c) => `${cat.findItem(state, c.id)?.title || 'An item'}, ${c.field}: ${c.value}`), list = [{ at: Date.now(), q: answer.q, reply: answer.reply, changes }, ...await readAsked()].slice(0, 10);
+    await chrome.storage.local.set({ asked: list }); drawPast(list);
+  };
+  readAsked().then(drawPast);
   const ideas = ['Which items have been listed longest without a price drop?', 'What sold best in the last 90 days?', 'Which items are missing a cost or a size?', 'Lower the price of my oldest items by 10%'];
   return [el('div', { id: 'assistant', class: PHONE ? '' : 'glowpage' }, el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, VIEWS.assistant[0]), el('p', { class: 'muted' }, `${hi} ${iAm} Ask about your inventory, or ask for changes and approve them here.`))),
     el('div', { class: 'panel' }, el('div', { class: 'cardhead' }, icon('M4 5h16v11H9l-5 4Z'), el('h3', {}, helper ? `Ask ${helper}` : 'Ask a question')), q,
@@ -1378,8 +1390,8 @@ function viewAssistant() {
       try {
         answer = { q: q.value, ...await assist({ ai: chosenAi(await secrets.get()), name: state.settings.me.helper, question: q.value, items: state.items, summary }) };
       } catch (e) { draw(); robot.tell('Sorry, that didn’t work.', false); throw e; }
-      draw(); robot.tell(answer.changes.length ? 'Here’s what I’d change!' : 'Here’s what I found!', true); out.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    }, 'primary'))), out, robot)];
+      draw(); await remember(); robot.tell(answer.changes.length ? 'Here’s what I’d change!' : 'Here’s what I found!', true); out.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }, 'primary'))), out, robot, past)];
 }
 
 // ---------- My account ----------
@@ -1534,7 +1546,7 @@ async function skipSignIn() {
 }
 async function endTest() {
   if (!confirm('End the test? Everything you added on this device while testing is deleted, and the sign-in page comes back.')) return;
-  await chrome.storage.local.remove(['state', 'secrets', 'aiLog']); delete localStorage.tester; location.reload();
+  await chrome.storage.local.remove(['state', 'secrets', 'aiLog', 'asked']); delete localStorage.tester; location.reload();
 }
 /** Opened from a reset link made in Developer > People. */
 async function resetForm(code) {

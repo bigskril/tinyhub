@@ -929,7 +929,7 @@ function viewTodo() {
       j.type === 'delist' && button('I removed it', async () => { await act('markDelisted', { id: i.id, mp: j.mp }); act('cancelJob', { id: j.id }); }),
       button(j.pressed ? 'Look for it again' : 'Try again', async () => { await act('retryJob', { id: j.id }); act('runNow'); }), drop(j)], needs,
       el('div', { class: 'row', style: 'margin-bottom:10px' }, waiting.length > 0 && button(waiting.length > 1 ? `Go through all ${waiting.length}` : 'Start', () => finishFrom(waiting), 'primary'), el('span', { class: 'muted grow' }, waiting.length > 0 && 'One item at a time, with all of its marketplaces together.'), button('Clear all', () => clearQueue(by('needs you', 'failed'))))),
-    group('Waiting', by('waiting', 'running'), (j) => [el('span', { class: 'muted' }, j.status === 'running' ? 'Working on it' : j.runAt > Date.now() ? new Date(j.runAt).toLocaleString() : 'Next up'), j.status === 'waiting' && drop(j)]),
+    group('Waiting', by('waiting', 'running'), (j) => [el('span', { class: 'muted' }, j.status === 'running' ? (doing?.id === j.id ? doing.step : 'Working on it') : j.runAt > Date.now() ? new Date(j.runAt).toLocaleString() : 'Next up'), j.status === 'waiting' && drop(j)]),
     group('Done', by('done').reverse().slice(0, 50), (j) => el('span', { class: 'muted' }, ago(j.endedAt || j.runAt))),
   ].filter(Boolean);
   return [el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Listings'), el('p', { class: 'muted' }, 'Where your items are listed, and what’s queued')), button('Run now', () => act('runNow', {}, 'Working through the queue.')), button('List items', () => go('inventory'), 'primary')),
@@ -1956,6 +1956,14 @@ function watchText() {
   if (s.paused) return 'Automations paused';
   return fast ? 'Watching sales every 30 seconds' : slowWatch() ? `Checking sales every ${s.interval} min` : 'Automatic checks off';
 }
+// What TinyHub is listing or removing right now, on every page.
+let doing = null;
+const NOW = { list: 'Listing on', relist: 'Relisting on', delist: 'Removing from' };
+async function showDoing() {
+  doing = WEB ? null : (await chrome.storage.session.get('doing')).doing || null;
+  const box = $('doing'); box.hidden = !doing;
+  if (doing) box.replaceChildren(el('b', {}, `${NOW[doing.type]} ${name(doing.mp)}`), el('span', { class: 'what' }, doing.title), el('span', { role: 'status' }, `${doing.step}${doing.of > 1 ? `, ${doing.n} of ${doing.of}` : ''}`), el('progress', { max: doing.of, value: doing.n - 0.5, 'aria-label': 'Progress' }));
+}
 const needs = () => ({ sales: openCount(state), social: postsNeedingYou(state), todo: cat.itemsWaiting(state) });
 // Pages tucked under another one in the side menu. One drop-down is open at a time, and it follows the page you are on.
 const UNDER = { bulk: 'todo', subs: 'money' }; // opened from inside these pages, not from the menu
@@ -2017,15 +2025,17 @@ async function changed() {
   if (tab === 'inventory' && typing) { renderNav(); refreshTable(); } else if (typing || (tab === 'finder' && document.querySelector('#finder select:focus')) || ['auto', 'settings', 'account', 'assistant', 'bulk'].includes(tab)) renderNav(); else render();
 }
 let soon = 0; // changes that come together are drawn together
-chrome.storage.onChanged.addListener((c) => { if (c.state || c.busy || c.niftyBusy || c.quiet) soon ||= setTimeout(() => { soon = 0; changed(); }, 150);
+chrome.storage.onChanged.addListener((c) => { if (c.doing) showDoing().then(() => tab === 'todo' && changed());
+  if (c.state || c.busy || c.niftyBusy || c.quiet) soon ||= setTimeout(() => { soon = 0; changed(); }, 150);
   if (c.updateReady && !WEB) $('update').hidden = false;
   if (c.syncInfo) { synced = c.syncInfo.newValue || {}; showSync(); }
   if (c.aiLog) { aiLog = c.aiLog.newValue || null; $('dev')?.replaceChildren(...developer()); } });
 
 if (!WEB) await catchUp().catch(() => {});
 watchPc();
+$('doing').onclick = () => go('todo');
 if (!WEB) $('update').onclick = () => { if (confirm('Update TinyHub now? This page closes and opens again, so save what you are typing first.')) act('updateNow'); };
-await refresh();
+await refresh(); await showDoing();
 await startLog(state.finds); aiLog = await readLog();
 keys = await secrets.get();
 await bulk.load();

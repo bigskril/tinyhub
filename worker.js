@@ -90,15 +90,33 @@ async function helper() {
     return id;
   })().finally(() => { making = null; });
 }
-// Listing and removing use a background tab in the window you already have open, so no window ever comes up. It closes when it is done.
-const beside = new Set(); // these are TinyHub's own, so nothing is learned from them
-async function openBeside(url) {
+// Listing and removing share one small pinned tab in the window you already have open. It goes from shop to shop, and closes when the queue is done.
+async function front() {
   const { helpWin } = await chrome.storage.session.get('helpWin'), all = (await chrome.windows.getAll({ windowTypes: ['normal'] })).filter((w) => w.id !== helpWin && !w.incognito);
   if (!all.length) throw new Error('Open a browser window so TinyHub can work.');
-  const tab = await chrome.tabs.create({ url: 'about:blank', active: false, windowId: (all.find((w) => w.focused) || all[0]).id });
-  beside.add(tab.id);
+  return (all.find((w) => w.focused) || all[0]).id;
+}
+async function openPinned(url) {
+  const { pinTab } = await chrome.storage.session.get('pinTab');
+  let tab = pinTab && await chrome.tabs.get(pinTab).catch(() => null);
+  if (tab) {
+    // Emptied first, so a form can never be mistaken for the one before it. A page that won't leave is closed instead.
+    await chrome.tabs.update(tab.id, { url: 'about:blank' }).catch(() => {});
+    let clear = false;
+    for (let i = 0; i < 15 && !clear; i++) { if (i) await sleep(200); clear = (await chrome.tabs.get(tab.id).catch(() => null))?.url === 'about:blank'; }
+    if (!clear) { await closePinned(); tab = null; }
+  }
+  if (!tab) {
+    tab = await chrome.tabs.create({ url: 'about:blank', active: false, pinned: true, windowId: await front() });
+    await chrome.storage.session.set({ pinTab: tab.id });
+  }
   await chrome.tabs.update(tab.id, { url, muted: true });
   return tab;
+}
+async function closePinned() {
+  const { pinTab } = await chrome.storage.session.get('pinTab');
+  if (pinTab) await chrome.tabs.remove(pinTab).catch(() => {});
+  await chrome.storage.session.remove('pinTab');
 }
 // Always a background tab: making it the active one in a minimized window takes its size away.
 async function openQuiet(url) {
@@ -151,16 +169,20 @@ async function inPage(tabId, func, ...args) {
   } finally { clearInterval(awake); }
 }
 
+async function withPinned(url, work) {
+  const tab = await openPinned(url);
+  await waitForLoad(tab.id);
+  return work(tab.id);
+}
 // Opens a page out of sight, runs the work, and always closes it.
-async function withTab(url, work, open = openQuiet) {
-  const tab = await open(url);
+async function withTab(url, work) {
+  const tab = await openQuiet(url);
   await chrome.storage.session.set({ workTab: tab.id });
   try {
     await waitForLoad(tab.id);
     return await work(tab.id);
   } finally {
     await chrome.tabs.remove(tab.id).catch(() => {});
-    beside.delete(tab.id);
     await chrome.storage.session.remove('workTab');
   }
 }
@@ -168,7 +190,8 @@ async function withTab(url, work, open = openQuiet) {
 async function closeLeftoverTab() {
   const { workTab } = await chrome.storage.session.get('workTab');
   if (workTab) await chrome.tabs.remove(workTab).catch(() => {});
-  await chrome.storage.session.remove(['workTab', 'busy']);
+  await closePinned();
+  await chrome.storage.session.remove(['workTab', 'busy', 'doing']);
 }
 
 // ---------- Sales ----------
@@ -661,13 +684,13 @@ async function delist(state, item, job) {
   const id = job.linkId || item.links[mp]?.id;
   if (!id) throw new NeedsYou('No listing link is saved, so it has to be removed by hand.');
   // The address contains the listing's own id, so the steps can only touch that listing.
-  const r = await withTab(editPage(mp, id), async (tab) => {
+  const r = await withPinned(editPage(mp, id), async (tab) => {
     if (listingId(mp, (await chrome.tabs.get(tab)).url) !== id) return { ok: false, why: 'The site did not open that listing.' };
     return inPage(tab, followSteps, DELIST[mp]);
-  }, openBeside);
+  });
   if (!r.ok) throw new NeedsYou(r.why);
   // Pressing the button isn't proof. Look at the listing again before calling it removed.
-  const now = await withTab(listingUrl(mp, id), async (tab) => inPage(tab, pageGone, listingId(mp, (await chrome.tabs.get(tab)).url) !== id), openBeside);
+  const now = await withPinned(listingUrl(mp, id), async (tab) => inPage(tab, pageGone, listingId(mp, (await chrome.tabs.get(tab)).url) !== id));
   if (now !== 'gone') throw new NeedsYou(now === 'stuck' ? `${MARKETS[mp].name} asked for a sign-in or a human check, so TinyHub couldn’t see whether the listing is gone. Please check it.` : 'The listing may still be up. Please check it.');
 }
 
@@ -732,7 +755,7 @@ async function watchForm(tabId, itemId, mp, oldId) {
 
 // Looks for the item on your own listings page there. Returns its listing number when there is exactly one new match.
 async function findListed(state, item, mp, oldId) {
-  const page = await withTab(state.settings.markets[mp].listUrl, (tab) => inPage(tab, extractPage), openBeside);
+  const page = await withPinned(state.settings.markets[mp].listUrl, (tab) => inPage(tab, extractPage));
   const known = new Set([oldId, ...state.items.map((i) => i.links[mp]?.id)]), title = normalize(item.title);
   const ids = new Set(page.rows.filter((r) => r.texts.some((x) => normalize(x).startsWith(title))).flatMap((r) => r.hrefs.map((h) => listingId(mp, h))).filter((id) => id && !known.has(id)));
   return ids.size === 1 ? [...ids][0] : null;
@@ -746,23 +769,24 @@ async function listOn(state, item, job) {
     if (id) return { id };
     throw new NeedsYou(`List was already pressed on ${name}, and TinyHub can’t find the listing. Check ${name} before listing it again.`);
   }
-  const tab = await openBeside(MARKETS[mp].newUrl);
   const yours = (why) => { throw new NeedsYou(why); };
-  try {
-    await waitForLoad(tab.id);
-    const r = await inPage(tab.id, fillForm, await formFor(state, item, mp, true));
+  return withPinned(MARKETS[mp].newUrl, async (tab) => {
+    await tell('Filling in the form');
+    const r = await inPage(tab, fillForm, await formFor(state, item, mp, true));
     if (r.problem) yours(r.problem);
     if (r.todo.length) yours(`Filled in, except: ${r.todo.join(', ')}. What TinyHub saw: ${r.seen.join('; ').replace(/\.$/, '')}.${r.todo.includes('brand') ? ` To fix the brand, press Finish on ${name} and change Brand under ${name}.` : ''}`);
     // Saved before pressing, so a crash can never lead to two listings of the same item.
     await setJob(job.id, { pressed: true });
-    const p = await inPage(tab.id, pressList, LIST[mp]).catch(() => ({ ok: true })); // the page moving on means it was pressed
+    await tell('Pressing List');
+    const p = await inPage(tab, pressList, LIST[mp]).catch(() => ({ ok: true })); // the page moving on means it was pressed
     if (!p.ok) { await setJob(job.id, { pressed: false }); yours(p.why); }
+    await tell('Checking that it’s up');
     let said = false, bad = '';
     for (let i = 0; i < 50; i++) {
       await sleep(1000);
-      const url = (await chrome.tabs.get(tab.id)).url, id = listingId(mp, url);
+      const url = (await chrome.tabs.get(tab)).url, id = listingId(mp, url);
       if (id && id !== oldId && !/\/edit|\/create|\/new\b/.test(new URL(url).pathname)) return { id, note: r.skipped.join(', ') };
-      const now = await inPage(tab.id, listedYet).catch(() => ({}));
+      const now = await inPage(tab, listedYet).catch(() => ({}));
       said ||= !!now.yes; bad = now.bad || '';
       if (said || !isPage(url, MARKETS[mp].newUrl)) break;
       if (bad && i > 9) break;
@@ -771,20 +795,26 @@ async function listOn(state, item, job) {
     for (let n = 0; n < 2 && !id && !said; n++) { await sleep(10000); id = await findListed(state, item, mp, oldId).catch(() => null); } // a new listing can take a moment to show up
     if (id || said) return { id, note: r.skipped.join(', ') };
     yours(`List was pressed, but ${name} didn’t confirm it.${bad ? ` The page says: ${bad}` : ''} Check ${name} before trying again.`);
-  } finally { await chrome.tabs.remove(tab.id).catch(() => {}); beside.delete(tab.id); }
+  });
 }
 
-// New listings go to two marketplaces at a time, never two on the same one. Everything else, such as removals, stays one at a time.
+// What the pinned tab is busy with, shown in TinyHub while it works.
+let doing = null, did = 0;
+const tell = (step) => chrome.storage.session.set({ doing: { ...doing, step } });
+
+// One job at a time, because they share the pinned tab.
 async function runJobs(until, type) {
-  const busy = new Set();
-  await Promise.all([runLane(until, type, busy), !type && runLane(until, 'list', busy)]);
+  try { await workThrough(until, type); } finally { doing = null; await closePinned(); await chrome.storage.session.remove('doing'); }
 }
-async function runLane(until, type, busy) {
+async function workThrough(until, type) {
   for (;;) {
     const state = await load();
     if (state.settings.paused || Date.now() > until) return;
-    const job = await change((s) => { const j = cat.nextJob(s, Date.now(), type, busy); if (j) { j.status = 'running'; busy.add(j.mp); } return j && { ...j }; });
-    if (!job) return;
+    const job = await change((s) => { const j = cat.nextJob(s, Date.now(), type); if (j) j.status = 'running'; return j && { ...j }; });
+    if (!job) { did = 0; return; }
+    const after = state.jobs.filter((j) => j.id !== job.id && j.status === 'waiting' && j.runAt <= Date.now()).length;
+    doing = { id: job.id, mp: job.mp, type: job.type, title: cat.findItem(state, job.itemId)?.title || 'Item', n: ++did, of: did + after };
+    await tell(job.type === 'delist' ? 'Removing it' : 'Opening the page');
     try { await doJob(job); await change((s) => cat.endJob(s, job.id)); }
     catch (e) {
       const needsYou = e instanceof NeedsYou;
@@ -794,7 +824,7 @@ async function runLane(until, type, busy) {
         cat.endJob(s, job.id, e.message, { retry: !!e.retry, needsYou });
         cat.log(s, job.mp, `${job.type}: ${e.message}`, !needsYou);
       });
-    } finally { busy.delete(job.mp); }
+    }
   }
 }
 
@@ -804,8 +834,7 @@ async function openFilled(id, mp, relist) {
   if (!item) throw new Error('That item no longer exists.');
   if (item.status === 'sold') throw new Error('This item has already sold.');
   if (!SITES[mp]) throw new Error('Connect eBay in Settings first.');
-  const data = await formFor(state, item, mp, false), tab = await openBeside(MARKETS[mp].newUrl);
-  beside.delete(tab.id); // this one is yours: it stays open, and the listing is recognised when you publish it
+  const data = await formFor(state, item, mp, false), tab = await chrome.tabs.create({ url: MARKETS[mp].newUrl, active: false, windowId: await front() }); // yours: it stays open
   await watchForm(tab.id, id, mp, relist ? item.links[mp]?.id : null);
   await bringUp(tab.id);
   await waitForLoad(tab.id);
@@ -1291,8 +1320,8 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   }
   const mp = tab.url && marketFromUrl(tab.url);
   if (!mp) return;
-  const { fills = {}, workTab, helpWin } = await chrome.storage.session.get(['fills', 'workTab', 'helpWin']);
-  if (tabId === workTab || beside.has(tabId)) return;
+  const { fills = {}, workTab, pinTab, helpWin } = await chrome.storage.session.get(['fills', 'workTab', 'pinTab', 'helpWin']);
+  if (tabId === workTab || tabId === pinTab) return;
 
   const fill = fills[tabId];
   const id = fill && fill.mp === mp && listingId(mp, tab.url);

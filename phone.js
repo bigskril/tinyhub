@@ -24,10 +24,12 @@ export function phonePages({ canDev, icons, toast, modal, closeModal, getState, 
   }
 
   const menu = () => sheet('Menu', [
+    [icons.todo, 'Listings', 'What’s going up, and what needs you', () => go('todo')],
     [icons.money, 'Finances', 'Profit, expenses and bank statements', () => go('money')], [I.cal, 'Subscriptions', 'What renews and when', () => go('subs')], [icons.insights, 'Analytics', 'What sells, where and how fast', () => go('insights')],
     [icons.assistant, getState().settings.me.helper || 'Assistant', 'Ask about your business', () => go('assistant')], [icons.account, 'My Account', 'Your name, photo, sign-in and credits', () => go('account')], [icons.settings, 'Settings', 'Prices, alerts, sync, AI and appearance', () => go('settings')], canDev() && [icons.developer, 'Developer', 'AI keys, backups and AI costs', () => go('developer')]].filter(Boolean));
   const add = () => sheet('Add', [
     [I.bolt, 'Quick Listing', 'Photos of one item after another. AI writes them as you go', () => go('quick')],
+    [icons.todo, 'Bulk Listing', 'Photos of many items at once, then list them together', () => go('bulk')],
     [I.cam, 'Identify & Value', 'Find out what it is and what it’s worth', () => openFinder('value')], [I.spark, 'Generate Listing', 'Let AI write it from your photos', () => { if (!busy) g = FRESH(); go('write'); }], [I.pen, 'Add item', 'Type in the details yourself', () => addItem()]]);
 
   // The logo on one line, and the menu button.
@@ -75,7 +77,7 @@ export function phonePages({ canDev, icons, toast, modal, closeModal, getState, 
       field('Anything the photos don’t show (optional)', el('input', { value: g.hint, maxLength: 300, placeholder: 'Flaws or measurements', oninput: (e) => { g.hint = e.target.value; } })),
       n ? el('button', { type: 'button', class: 'primary ico wideb', disabled: busy, onclick: generate }, icon(I.spark), busy ? 'Writing…' : 'Generate Listing') : el('button', { type: 'button', class: 'primary ico wideb', onclick: () => pick.click() }, icon(I.cam), 'Add photos'),
       n > 0 && !busy && el('div', { class: 'row even' }, button('Add more photos', () => pick.click()), button('Fill it in myself', () => open(g))),
-      el('p', { class: 'muted' }, 'It’s saved as an item on your phone and PC. Post it from TinyHub on your PC.')];
+      el('p', { class: 'muted' }, 'Next you check it, and press Post now to send it to your marketplaces.')];
   }
   return { nav, start, back, write, startWrite: (from) => { if (busy) return toast('A listing is still being written.', true); g = { ...FRESH(), title: from.title, d: from.d, worth: from.worth, value: from.value, photos: [...(from.d.photos || [])], saved: from.saved }; go('write'); } };
 }

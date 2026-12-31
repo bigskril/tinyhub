@@ -49,7 +49,7 @@ let tab = 'home';
 const name = (mp) => MARKETS[mp]?.name || 'In person';
 const social = socialPage({ act, toast, modal, closeModal: () => closeModal(), leaveModal: () => leaveModal(), setGuard: (f) => { guard = f; }, slow: (...a) => slow(...a), getState: () => state, go: (id) => go(id) });
 const bulk = bulkPage({ act, toast, modal, closeModal: () => closeModal(), slow: (...a) => slow(...a), getState: () => state, go: (id) => go(id), refresh: () => refresh(), openSetting: (id) => openSetting(id), spreadsheet: () => manyDialog(),
-  ebayOn: () => !!keys.ebayRefresh, saved: (ids, to) => { showDrafts(); if (to) listDialog(ids, [...new Set([...to.values()].flat())], to); } });
+  ebayOn: () => WEB || !!keys.ebayRefresh, saved: (ids, to) => { showDrafts(); if (to) listDialog(ids, [...new Set([...to.values()].flat())], to); } });
 
 const subs = subsPage({ act, toast, modal, closeModal: () => closeModal(), getState: () => state, statement: (mode) => statementDialog(mode), go: (id, stay) => { const y = scrollY; go(id); if (stay) scrollTo(0, y); } });
 
@@ -64,7 +64,7 @@ const value = valuePage({ act, toast, modal, closeModal: () => closeModal(), get
 const phone = PHONE && (await import('./phone.js')).phonePages({ canDev: () => canDevelop(keys), icons: ICONS, toast, modal, closeModal: () => closeModal(), getState: () => state, go: (id) => go(id), openSetting: (id) => openSetting(id), addItem: (start) => editor(null, start),
   openFinder: (id) => { finderTab = id; go('finder'); }, redraw: () => { if (tab === 'write') render(); } });
 const quick = PHONE && (await import('./quick.js')).quickPage({ toast, getState: () => state, showDrafts: () => showDrafts(), redraw: () => { if (tab === 'quick') { const y = scrollY; render(); scrollTo(0, y); } },
-  openItem: async (id) => { await refresh(); editor(cat.findItem(state, id)); } });
+  openItem: async (id) => { await refresh(); editor(cat.findItem(state, id)); }, list: async (ids) => { await refresh(); listDialog(ids, state.settings.listing.sites.length ? state.settings.listing.sites : undefined); } });
 const finderPart = (tabs) => (finderTab === 'value' ? value.view(tabs) : finderTab === 'lists' ? finder.lists(tabs) : finder.view(tabs));
 const viewFinder = () => (PHONE ? (finderTab === 'start' ? phone.start() : [phone.back(), ...finderPart()]) : finderPart(finderTabs()));
 const FINDER = [['value', 'Identify & Value', 'M4 8h3l2-3h6l2 3h3v11H4ZM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7Z'], ['brands', 'Trending Brands', 'm3 17 6-6 4 4 8-8M15 7h6v6'], ['lists', 'Sourcing Lists', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01']];
@@ -526,7 +526,7 @@ function itemTable() {
           el('td', {}, el('div', { class: 'thumb' }, i.d.photos[0] ? photo(i.d.photos[0]) : icon(ICONS.inventory))), el('td', {}, nameOf(i)), el('td', {}, chipsOf(i)), el('td', { class: 'num' }, usd(i.d.price)), el('td', {}, actsOf(i))))))) : el('div', { class: 'panel empty' }, !state.items.length ? 'No items yet. Import a CSV or add your first item.' : filter.status === 'draft' && !filter.q ? 'Everything you own is listed somewhere.' : 'No items match.'),
     list.length > drawn && el('div', { class: 'foot' }, button(`Show ${Math.min(PAGE, list.length - drawn)} more`, () => { drawn += PAGE; refreshTable(); }), button(`Show all ${list.length}`, () => { drawn = Infinity; refreshTable(); }, 'plain')),
     el('p', { class: 'muted' }, `${list.length} of ${state.items.length} items`),
-    picked.size > 0 && el('div', { class: 'panel row pickbar', role: 'group', 'aria-label': 'Selected items' }, el('b', {}, `${picked.size} selected`), !WEB && [button('List on…', () => listDialog([...picked]), 'primary'), button('Remove from…', () => delistDialog([...picked]))], button('Change price', priceDialog), button('Add label', labelDialog), button('Delete', () => deleteDialog([...picked]), 'danger push')),
+    picked.size > 0 && el('div', { class: 'panel row pickbar', role: 'group', 'aria-label': 'Selected items' }, el('b', {}, `${picked.size} selected`), button('List on…', () => listDialog([...picked]), 'primary'), !WEB && button('Remove from…', () => delistDialog([...picked])), button('Change price', priceDialog), button('Add label', labelDialog), button('Delete', () => deleteDialog([...picked]), 'danger push')),
   ].flat().filter(Boolean);
 }
 const BIN = 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3';
@@ -554,7 +554,7 @@ function viewInventory() {
       await act('importItems', { items }, (r) => `${r.added} added, ${r.updated} updated${skipped ? `, ${skipped} without a title skipped` : ''}.`);
     } catch (err) { toast(err.message, true); }
   } });
-  const extras = [dropdown('files', WEB ? 'Files' : niftyBusy ? 'Syncing…' : 'Sync and files', [!WEB && (state.nifty.on ? [niftyBusy ? 'Syncing Nifty…' : 'Sync Nifty now', niftySync, niftyBusy] : ['Connect Nifty', () => openSetting('nifty')]), ['Import CSV', () => csv.click()], ['Export CSV', () => download(`tinyhub-items-${new Date().toLocaleDateString('en-CA')}.csv`, new Blob([itemsToCsv(state.items)], { type: 'text/csv' }))]].filter(Boolean)), !WEB && button('Bulk add', () => go('bulk'))];
+  const extras = [dropdown('files', WEB ? 'Files' : niftyBusy ? 'Syncing…' : 'Sync and files', [!WEB && (state.nifty.on ? [niftyBusy ? 'Syncing Nifty…' : 'Sync Nifty now', niftySync, niftyBusy] : ['Connect Nifty', () => openSetting('nifty')]), ['Import CSV', () => csv.click()], ['Export CSV', () => download(`tinyhub-items-${new Date().toLocaleDateString('en-CA')}.csv`, new Blob([itemsToCsv(state.items)], { type: 'text/csv' }))]].filter(Boolean)), button('Bulk add', () => go('bulk'))];
   const chores = [dupes.length > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${dupes.length} possible duplicate${dupes.length > 1 ? 's' : ''}`), button('Review', () => dupeDialog())),
     noCost > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${plural(noCost, 'item')} ${noCost === 1 ? 'has' : 'have'} no cost yet`), button('Add costs', () => costDialog()))];
   const picks = [pick('mp', [['', 'Any marketplace'], ['!all', 'Not listed'], ...MARKET_IDS.map((m) => [m, `On ${name(m)}`]), ...MARKET_IDS.map((m) => [`!${m}`, `Not on ${name(m)}`])], 'Marketplace'),
@@ -641,8 +641,17 @@ const checked = (f) => MARKET_IDS.filter((mp) => f.elements[mp].checked);
 
 // The final button on sites without an official connection. Remembered, and off until you turn it on.
 const pressCheck = () => el('div', {}, check('press', 'Press List for me', state.settings.press), el('p', { class: 'muted' }, 'Off: TinyHub fills each form and you press List. On: it presses List too, and stops if anything didn’t fill in. Poshmark, Mercari, Depop, Vinted and Facebook have no open seller connection and restrict bots, so an account could be limited. Connected eBay always lists by itself.'));
+// Away from the extension, your computer does the listing, and it always presses List: nobody is there to do it.
+const viaPc = () => el('p', { class: 'muted' }, 'Your computer does the listing: it fills in each form and presses List for you, as soon as its browser is open. Poshmark, Mercari, Depop, Vinted and Facebook restrict bots, so an account could be limited.');
+const pressing = (f) => WEB || f.elements.press.checked;
+const askGaps = (i, mp) => cat.gaps(state, i, mp).filter((g) => !WEB || g !== 'an eBay category'); // your computer looks that one up
 // Lists items now or later. Nothing opens unless a site needs you.
 async function queueListing(jobs, runAt, press) {
+  if (WEB) {
+    for (const { ids, mp } of jobs) if (!await act('askList', { ids, markets: [mp], runAt })) return false;
+    toast(synced.at && !synced.error ? 'Sent to your computer. You can follow it here.' : 'Saved. It goes to your computer as soon as you’re online and signed in here.');
+    return true;
+  }
   if (press !== state.settings.press) await act('saveSettings', { settings: { press } });
   for (const { ids, mp } of jobs) if (!await act('addJobs', { ids, markets: [mp], job: 'list', runAt, press })) return false;
   const now = runAt <= Date.now();
@@ -662,18 +671,19 @@ function listDialog(ids, sites, to) {
     const markets = checked(f);
     if (!markets.length) return toast('Pick at least one marketplace.', true);
     const when = f.elements.when.value ? new Date(f.elements.when.value).getTime() : Date.now();
-    if (!await queueListing(markets.map((mp) => ({ mp, ids: items.filter((i) => goes(i, mp)).map((i) => i.id) })), when, f.elements.press.checked)) return;
+    if (!await queueListing(markets.map((mp) => ({ mp, ids: items.filter((i) => goes(i, mp)).map((i) => i.id) })), when, pressing(f))) return;
     closeModal(); picked.clear(); go('todo');
   } }, marketChecks((mp) => (!sites || sites.includes(mp)) && items.some((i) => !i.markets.includes(mp))),
-  field('When', el('input', { name: 'when', type: 'datetime-local' }), 'Leave empty to start now.'), el('div', { style: 'margin-top:14px' }, pressCheck()), gaps,
+  field('When', el('input', { name: 'when', type: 'datetime-local' }), 'Leave empty to start now.'), el('div', { style: 'margin-top:14px' }, WEB ? viaPc() : pressCheck()), gaps,
   el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Add to queue'), button('Cancel', closeModal)));
   const show = () => gaps.replaceChildren(...items.flatMap((i) => {
-    const need = [...new Set(checked(f).filter((mp) => goes(i, mp)).flatMap((mp) => (f.elements.press.checked ? cat.gaps : cat.missing)(state, i, mp).map((g) => (g === 'a category' ? `${g} for ${name(mp)}` : g))))];
+    const need = [...new Set(checked(f).filter((mp) => goes(i, mp)).flatMap((mp) => (pressing(f) ? askGaps(i, mp) : cat.missing(state, i, mp)).map((g) => (g === 'a category' ? `${g} for ${name(mp)}` : g))))];
     return need.length ? [el('p', { class: 'error' }, `${i.title}: needs ${need.join(', ')}`)] : [];
   }).slice(0, 12));
   f.onchange = show;
   modal(`List ${items.length} item${items.length === 1 ? '' : 's'}`, f);
   show();
+  if (!WEB && items[0]) send('warm', { id: items[0].id, markets: checked(f) }).catch(() => {});
 }
 
 function delistDialog(ids) {
@@ -823,8 +833,8 @@ function editor(item, start, fix) {
       field('Labels', input('labels', (d.labels || []).join(', ')), 'Separate with commas'), el('div', { class: 'wide' }, field('Private notes', input('notes', d.notes)))),
     el('h2', {}, 'For every marketplace'), el('p', { class: 'muted' }, 'Fill these in once and every marketplace that asks for them gets them. The names under each box show which ones do. Anything you change inside one marketplace stays just for that one.'), shared.node,
     el('h2', {}, 'Price'), el('div', { class: 'grid' }, field('Price', price('price', d.price)), field('What you paid', price('cost', d.cost))), item?.status !== 'sold' && prices.node,
-    el('h2', {}, 'Marketplaces'), el('p', { class: 'muted' }, 'Tick where this should go. Each one opens with everything that site asks for, already filled from the details above.'), slot, item?.status !== 'sold' && !WEB && !fix && pressCheck(), later,
-    el('div', { class: 'foot' }, fix && [slow(`List on ${fixing}`, 'Saving…', finish, 'primary'), fix.next && button('Skip', fix.next)], item?.status !== 'sold' && !WEB && !fix && [slow('Post now', 'Saving…', () => post(Date.now()), 'primary'), button('Schedule', () => { later.hidden = !later.hidden; if (!later.hidden) when.focus(); })], el('button', { class: item?.status === 'sold' || WEB ? 'primary' : '' }, 'Save'), button('Cancel', closeModal), item && button('Copy item', async () => { const id = await act('duplicateItem', { id: item.id }, 'Copied.'); await refresh(); editor(cat.findItem(state, id)); }),
+    el('h2', {}, 'Marketplaces'), el('p', { class: 'muted' }, 'Tick where this should go. Each one opens with everything that site asks for, already filled from the details above.'), slot, item?.status !== 'sold' && !fix && (WEB ? viaPc() : pressCheck()), later,
+    el('div', { class: 'foot' }, fix && [slow(`List on ${fixing}`, 'Saving…', finish, 'primary'), fix.next && button('Skip', fix.next)], item?.status !== 'sold' && !fix && [slow('Post now', 'Saving…', () => post(Date.now()), 'primary'), button('Schedule', () => { later.hidden = !later.hidden; if (!later.hidden) when.focus(); })], el('button', { class: item?.status === 'sold' ? 'primary' : '' }, 'Save'), button('Cancel', closeModal), item && button('Copy item', async () => { const id = await act('duplicateItem', { id: item.id }, 'Copied.'); await refresh(); editor(cat.findItem(state, id)); }),
       item && button('Delete', () => deleteDialog([item.id]), 'danger push')));
 
   // The item as typed so far, for showing what is still missing.
@@ -833,9 +843,9 @@ function editor(item, start, fix) {
     return { title: title.value, d: { ...v, photos, aspects, all, price: n(v.price), prices: Object.fromEntries(MARKET_IDS.map((mp) => [mp, n(v[`p-${mp}`])]).filter(([, x]) => x != null)), sites: sites?.value() || {} } };
   }
   async function post(runAt) {
-    const to = sites.picked(), press = form.elements.press.checked;
+    const to = sites.picked(), press = pressing(form);
     if (!to.length) return toast('Tick at least one marketplace first.', true);
-    const short = to.map((mp) => [mp, (press || mp === 'ebay' ? cat.gaps : cat.missing)(state, draft(), mp)]).find(([, g]) => g.length);
+    const short = to.map((mp) => [mp, press || mp === 'ebay' ? askGaps(draft(), mp) : cat.missing(state, draft(), mp)]).find(([, g]) => g.length);
     if (short) { sites.show(short[0]); return toast(`${name(short[0])} needs ${short[1].join(', ')}.`, true); }
     if (!await save() || !await queueListing(to.map((mp) => ({ mp, ids: [item.id] })), runAt, press)) return;
     closeModal(); go('todo');
@@ -849,7 +859,7 @@ function editor(item, start, fix) {
     act('runNow'); closeModal(); go('todo'); fix.next?.();
   }
   const again = async (type, mp) => { if (await act(type, { id: item.id, mp })) { await refresh(); editor(cat.findItem(state, item.id)); } };
-  sites = siteForms({ state: () => state, draft, item: () => item, ebay, ebayOn: () => !!keys.ebayRefresh, ticked: fix ? fix.jobs.map((j) => j.mp) : state.settings.listing.sites,
+  sites = siteForms({ state: () => state, draft, item: () => item, ebay, ebayOn: () => WEB || !!keys.ebayRefresh, ticked: fix ? fix.jobs.map((j) => j.mp) : state.settings.listing.sites,
     actions: (mp, st) => item?.status === 'active' && [st === 'listed' ? button('I removed it', () => again('markDelisted', mp)) : button('I listed it', () => again('markListed', mp)),
       !WEB && st === 'listed' && mp !== 'ebay' && button('Relist', async () => { if (await save()) act('openFilled', { id: item.id, mp, relist: true }); })] });
   slot.replaceWith(sites.node);
@@ -935,6 +945,26 @@ function viewTodo() {
   return [el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Listings'), el('p', { class: 'muted' }, 'Where your items are listed, and what’s queued')), button('Run now', () => act('runNow', {}, 'Working through the queue.')), button('List items', () => go('inventory'), 'primary')),
     el('button', { type: 'button', class: 'bigway', onclick: () => go('bulk') }, icon(ICONS.todo), el('span', { class: 'grow' }, el('b', {}, 'Bulk Listing'), el('span', { class: 'muted' }, 'Add photos of many items and let AI write all the listings')), icon('m9 6 6 6-6 6')),
     coverage(), drafts > 0 && el('div', { class: 'row', style: 'margin-top:12px' }, el('span', { class: 'muted' }, `${plural(drafts, 'item')} ${drafts === 1 ? 'isn’t' : 'aren’t'} listed anywhere yet.`), button('Show them', showDrafts)), !parts.length && el('h2', {}, 'Queue'), ...(parts.length ? parts.flat() : [el('div', { class: 'panel empty' }, 'Nothing queued. Select items in Inventory to list or remove them.')])];
+}
+
+// The same page on a phone or the web app, where your computer does the work.
+const ASKED = { waiting: ['wait', 'In line on your computer'], running: ['wait', 'Listing now'], done: ['good', 'Listed'], 'needs you': ['bad', 'Needs you'], failed: ['bad', 'Didn’t go up'] };
+function viewAsks() {
+  const shown = state.asks.filter((a) => !a.stop && a.status !== 'cancelled' && cat.findItem(state, a.itemId)), drafts = state.items.filter((i) => stage(i) === 'draft').length;
+  const line = (a) => {
+    const i = cat.findItem(state, a.itemId), later = a.status !== 'done' && a.runAt > Date.now(), up = i.markets.includes(a.mp);
+    const [tone, text] = later ? ['off', new Date(a.runAt).toLocaleString()] : up ? ASKED.done : ASKED[a.status] || ['wait', a.pc ? 'Getting photos ready' : 'Waiting for your computer'];
+    return el('div', { class: 'askline' }, el('div', { class: 'row' }, el('b', { class: 'grow' }, name(a.mp)), el('span', { class: `state ${tone}` }, text)), !up && a.error && el('p', { class: 'error' }, a.error),
+      !up && el('div', { class: 'row' }, ['needs you', 'failed'].includes(a.status) && [button('Fix it', () => editor(i), 'primary'), button('Try again', () => queueListing([{ ids: [i.id], mp: a.mp }], Date.now()))], a.status !== 'running' && button(cat.askOpen(a) ? 'Cancel' : 'Dismiss', () => act('askStop', { ids: [a.id] }), 'plain')));
+  };
+  const group = (title, list) => { const sets = [...Map.groupBy(list, (a) => a.itemId)]; return sets.length > 0 && [el('h2', {}, `${title} (${sets.length})`), ...sets.slice(0, 100).map(([id, all]) => { const i = cat.findItem(state, id); return el('div', { class: 'panel ask' }, el('span', { class: 'shot' }, i.d.photos[0] && photo(i.d.photos[0])), el('div', { class: 'grow' }, el('b', {}, i.title), all.map(line))); })]; };
+  const done = (a) => a.status === 'done' || cat.findItem(state, a.itemId).markets.includes(a.mp), bad = (a) => !done(a) && ['needs you', 'failed'].includes(a.status), open = shown.filter((a) => !done(a) && !bad(a));
+  const parts = [group('Needs you', shown.filter(bad)), group('On the way', open), group('Listed', shown.filter(done).reverse())].filter(Boolean).flat();
+  return [el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Listings'), el('p', { class: 'muted' }, 'What you sent to your computer to list')), button('Pick items to list', showDrafts, 'primary')),
+    el('button', { type: 'button', class: 'bigway', onclick: () => go('bulk') }, icon(ICONS.todo), el('span', { class: 'grow' }, el('b', {}, 'Bulk Listing'), el('span', { class: 'muted' }, 'Add photos of many items and let AI write all the listings')), icon('m9 6 6 6-6 6')),
+    open.some((a) => !a.pc) && el('p', { class: 'muted' }, 'Your computer picks these up within about a minute, while the browser with TinyHub is open and signed in to the same account.'),
+    drafts > 0 && el('p', { class: 'muted' }, `${plural(drafts, 'item')} ${drafts === 1 ? 'isn’t' : 'aren’t'} listed anywhere yet.`),
+    ...(parts.length ? parts : [el('div', { class: 'panel empty' }, 'Nothing sent yet. Pick items from your inventory, or open one and press Post now.')])];
 }
 
 // ---------- Automations ----------
@@ -1944,7 +1974,7 @@ function settingParts() {
 
 const VIEWS = { home: ['Dashboard', viewHome], sales: ['Sales', viewSales], todo: ['Listings', viewTodo], bulk: ['Bulk Listing', bulk.view], inventory: ['Inventory', viewInventory], finder: ['Inventory Finder', viewFinder], money: ['Finances', viewMoney], subs: ['Subscriptions', subs.view], social: ['Social Media', social.view], insights: ['Analytics', viewInsights], auto: ['Automations', viewAuto], assistant: ['Assistant', viewAssistant], account: ['My Account', viewAccount], settings: ['Settings', viewSettings], developer: ['Developer', viewDeveloper] };
 
-if (WEB) for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k];
+if (WEB) { for (const k of ['social', 'auto']) delete VIEWS[k]; VIEWS.todo[1] = viewAsks; }
 if (PHONE) { VIEWS.write = ['Generate Listing', phone.write]; VIEWS.quick = ['Quick Listing', quick.view]; }
 
 const fastWatch = () => [state.nifty, state.mail].some((x) => x.on && x.status === 'ok');
@@ -1964,7 +1994,7 @@ async function showDoing() {
   const box = $('doing'); box.hidden = !doing;
   if (doing) box.replaceChildren(el('b', {}, `${NOW[doing.type]} ${name(doing.mp)}`), el('span', { class: 'what' }, doing.title), el('span', { role: 'status' }, `${doing.step}${doing.of > 1 ? `, ${doing.n} of ${doing.of}` : ''}`), el('progress', { max: doing.of, value: doing.n - 0.5, 'aria-label': 'Progress' }));
 }
-const needs = () => ({ sales: openCount(state), social: postsNeedingYou(state), todo: cat.itemsWaiting(state) });
+const needs = () => ({ sales: openCount(state), social: postsNeedingYou(state), todo: WEB ? new Set(state.asks.filter((a) => !a.stop && ['needs you', 'failed'].includes(a.status) && !cat.findItem(state, a.itemId)?.markets.includes(a.mp)).map((a) => a.itemId)).size : cat.itemsWaiting(state) });
 // Pages tucked under another one in the side menu. One drop-down is open at a time, and it follows the page you are on.
 const UNDER = { bulk: 'todo', subs: 'money' }; // opened from inside these pages, not from the menu
 // The red dot: a sale came in since you last opened Sales. Kept by id, because a sale can be found long after it happened.

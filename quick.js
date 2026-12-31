@@ -1,5 +1,5 @@
 // Phone app only. Quick Listing: up to 10 photos in a row, then the next item, while AI writes the one before.
-// Written items are saved under Not listed yet. Nothing goes on a marketplace from here.
+// Written items are saved under Not listed yet, and go up when you press List.
 import * as cat from './lib/catalog.js';
 import * as v from './lib/value.js';
 import { AIS, chosenAi, noAi, writeListing } from './lib/ai.js';
@@ -13,7 +13,7 @@ const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 // shots: photos taken, including those still being saved.
 const fresh = () => ({ id: crypto.randomUUID(), photos: [], shots: 0 });
 
-export function quickPage({ toast, getState, redraw, openItem, showDrafts }) {
+export function quickPage({ toast, getState, redraw, openItem, showDrafts, list }) {
   let q = { auto: true, now: fresh(), rows: [], done: [] };
   let line = Promise.resolve(), writing = '', cam = null, starting = false;
   const keep = () => chrome.storage.local.set({ quick: q });
@@ -131,7 +131,7 @@ export function quickPage({ toast, getState, redraw, openItem, showDrafts }) {
         el('div', { class: 'row even' }, button('Choose photos', () => pick.click()), n > 0 && [button('Undo last', undo), button('Next item', next, 'primary')]),
         check('auto', 'Write each listing as soon as I move on', q.auto, (e) => { q.auto = e.target.checked; keep(); show(); pump(); })),
       q.rows.length > 0 && [el('h2', {}, `In progress (${q.rows.length})`), el('div', { class: 'panel' }, q.rows.map(rowOf), !writing && todo > 0 && el('button', { type: 'button', class: 'primary wideb', onclick: () => pump(true) }, `Write ${plural(todo, 'listing')}`)), el('p', { class: 'muted' }, 'Keep TinyHub open while it writes. If you leave, it carries on when you come back.')],
-      done.length > 0 && [el('h2', {}, 'Ready to check'), el('div', { class: 'panel recents' }, done.map((x) => el('button', { type: 'button', class: 'recent', onclick: () => openItem(x.id) }, el('span', { class: 'shot' }, photo(x.photo)), el('span', { class: 'about' }, el('b', {}, x.title), el('span', { class: 'muted' }, 'Check the details and price'))))), button('See everything not listed yet', showDrafts, 'plain')],
+      done.length > 0 && [el('h2', {}, 'Ready to check'), el('div', { class: 'panel recents' }, done.map((x) => el('button', { type: 'button', class: 'recent', onclick: () => openItem(x.id) }, el('span', { class: 'shot' }, photo(x.photo)), el('span', { class: 'about' }, el('b', {}, x.title), el('span', { class: 'muted' }, 'Check the details and price'))))), el('button', { type: 'button', class: 'primary wideb', onclick: () => list(done.map((x) => x.id)) }, `List ${done.length === 1 ? 'it' : `all ${done.length}`} on…`), button('See everything not listed yet', showDrafts, 'plain')],
       el('p', { class: 'muted' }, 'Finished items are saved with AI’s suggested price, on your phone and PC. Nothing is posted until you choose to.')];
   }
   async function load() {

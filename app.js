@@ -1304,31 +1304,53 @@ function viewMoney() {
 // ---------- Assistant ----------
 
 let answer = null;
-const BOT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 78"><path class="b1" d="M32 14V7"/><circle class="b2" cx="32" cy="5" r="4"/><g class="arm"><rect class="b3" x="9" y="45" width="7" height="16" rx="3.500"/></g><g class="arm other"><rect class="b3" x="48" y="45" width="7" height="16" rx="3.500"/></g><g class="leg"><rect class="b3" x="21" y="60" width="8" height="16" rx="3"/></g><g class="leg other"><rect class="b3" x="35" y="60" width="8" height="16" rx="3"/></g><rect class="b4" x="17" y="42" width="30" height="22" rx="8"/><circle class="b2" cx="32" cy="53" r="3.500"/><rect class="b4" x="10" y="13" width="44" height="28" rx="11"/><rect class="b5" x="16" y="19" width="34" height="16" rx="8"/><g class="eyes"><circle class="b2" cx="28" cy="27" r="3"/><circle class="b2" cx="41" cy="27" r="3"/></g></svg>';
+const BOT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 78"><path class="b1" d="M32 14V7"/><circle class="b2" cx="32" cy="5" r="4"/><g class="arm"><rect class="b3" x="9" y="45" width="7" height="16" rx="3.500"/></g><g class="leg"><rect class="b3" x="21" y="60" width="8" height="16" rx="3"/></g><g class="leg other"><rect class="b3" x="35" y="60" width="8" height="16" rx="3"/></g><rect class="b4" x="17" y="42" width="30" height="22" rx="8"/><circle class="b2" cx="32" cy="53" r="3.500"/><rect class="b4" x="10" y="13" width="44" height="28" rx="11"/><rect class="b5" x="16" y="19" width="34" height="16" rx="8"/><g class="eyes"><circle class="b2" cx="28" cy="27" r="3"/><circle class="b2" cx="41" cy="27" r="3"/></g><g class="arm other"><rect class="b3" x="48" y="45" width="7" height="16" rx="3.500"/></g></svg>';
 // The little robot that lives at the bottom of the page. It walks in, looks around, says something and goes away for a while. It stops when you leave the page.
 function robotHome(lines) {
   const says = el('span', { class: 'botsays', hidden: true }), bot = el('div', { class: 'bot' }, says, document.importNode(new DOMParser().parseFromString(BOT, 'image/svg+xml').documentElement, true)), floor = el('div', { class: 'botfloor', 'aria-hidden': 'true' }, bot);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms)), some = (a, b) => a + Math.random() * (b - a);
-  let at = -12, line = 0;
-  const walk = async (to) => { bot.classList.toggle('back', to < at); bot.classList.add('walk'); await bot.animate([{ left: `${at}%` }, { left: `${to}%` }], { duration: Math.abs(to - at) * 150, fill: 'forwards' }).finished; at = to; bot.classList.remove('walk'); };
-  const talk = async () => { says.textContent = lines[line++ % lines.length]; says.hidden = false; await wait(3500); says.hidden = true; };
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches, onStage = () => at > 5 && at < 90 && !bot.classList.contains('gone');
+  let at = -12, line = 0, busy = false, trip = null, turn = 0; // busy: it is thinking or showing an answer, so it doesn't wander
+  const place = (x) => { at = x; bot.style.left = `${x}%`; };
+  const walk = async (to, called) => {
+    if (busy && !called) return;
+    const from = at; bot.classList.toggle('back', to < from); bot.classList.add('walk');
+    trip = bot.animate([{ left: `${from}%` }, { left: `${to}%` }], { duration: Math.abs(to - from) * (called ? 60 : 150), fill: 'forwards' });
+    if (await trip.finished.then(() => true, () => false)) { place(to); trip.cancel(); bot.classList.remove('walk'); }
+  };
+  const talk = async () => { if (busy) return; says.textContent = lines[line++ % lines.length]; says.hidden = false; await wait(3500); if (!busy) says.hidden = true; };
   (async () => {
     await wait(300);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { bot.style.left = '12%'; says.textContent = lines[0]; says.hidden = false; return; }
+    if (still) { place(12); if (!busy) { says.textContent = lines[0]; says.hidden = false; } return; }
     while (floor.isConnected) {
-      at = Math.random() < 0.5 ? -12 : 106; bot.classList.remove('gone');
+      if (busy) { await wait(300); continue; }
+      if (!onStage()) { place(Math.random() < 0.5 ? -12 : 106); bot.classList.remove('gone'); }
       await walk(some(20, 75)); await talk();
       for (let n = Math.floor(some(1, 4)); n > 0 && floor.isConnected; n--) { await walk(some(10, 85)); await wait(some(800, 2500)); if (n === 2) await talk(); }
-      if (Math.random() < 0.5) await walk(at < 50 ? -12 : 106); else { bot.classList.add('gone'); await wait(500); }
-      await wait(some(4000, 11000));
+      if (Math.random() < 0.5) await walk(at < 50 ? -12 : 106); else if (!busy) { bot.classList.add('gone'); await wait(500); }
+      for (let left = some(4000, 11000); left > 0 && !busy; left -= 300) await wait(300);
     }
   })();
-  return floor;
+  // Stops where it is, or hurries in if it was away, and thinks until tell() is called.
+  const think = async () => {
+    const mine = ++turn; busy = true;
+    if (trip?.playState === 'running') { place((bot.offsetLeft / floor.clientWidth) * 100); trip.cancel(); }
+    bot.classList.remove('walk', 'tell'); bot.classList.add('think'); says.replaceChildren('Hmm', ...[0, 1, 2].map(() => el('i', {}, '.'))); says.hidden = false;
+    if (still) return;
+    if (!onStage()) { place(at < 50 ? -12 : 106); bot.classList.remove('gone'); await walk(at < 50 ? 15 : 78, true); }
+    if (mine === turn) bot.classList.remove('back');
+  };
+  const tell = async (words, good) => {
+    const mine = ++turn; bot.classList.remove('think'); bot.classList.toggle('tell', good); says.textContent = words; says.hidden = false;
+    await wait(9000); if (mine !== turn) return;
+    bot.classList.remove('tell'); says.hidden = true; busy = false;
+  };
+  return Object.assign(floor, { think, tell });
 }
 function viewAssistant() {
   const { helper, name: mine } = state.settings.me, first = (mine || '').split(' ')[0], hi = first ? `Hi ${first}!` : 'Hi!', iAm = helper ? `I’m ${helper}.` : 'I’m your assistant.';
   const q = el('textarea', { placeholder: 'Ask anything about your items', 'aria-label': 'Your question', value: answer?.q || '' });
-  const out = el('div', {});
+  const out = el('div', {}), robot = robotHome([`${hi} ${iAm}`, 'Ask me about your items.', 'Just stretching my legs.', 'I live here.']);
   const draw = () => {
     if (!answer) return;
     const boxes = answer.changes.map((c) => ({ c, box: el('input', { type: 'checkbox', checked: true }), item: cat.findItem(state, c.id) })).filter((x) => x.item);
@@ -1352,9 +1374,12 @@ function viewAssistant() {
     el('div', { class: 'foot' }, el('p', { class: 'muted grow' }, `Your item details are sent to ${AIS[chosenAi(keys).id].name} ${viaAi(chosenAi(keys))}.`), slow(helper ? `Ask ${helper}` : 'Ask', 'Thinking…', async () => {
       if (!q.value.trim()) throw new Error('Type a question first.');
       const { byMonth, ...summary } = cat.report(state, Date.now() - 90 * 86400000, Date.now() + 1);
-      answer = { q: q.value, ...await assist({ ai: chosenAi(await secrets.get()), name: state.settings.me.helper, question: q.value, items: state.items, summary }) };
-      draw();
-    }, 'primary'))), out, robotHome([`${hi} ${iAm}`, 'Ask me about your items.', 'Just stretching my legs.', 'I live here.']))];
+      out.replaceChildren(); robot.think();
+      try {
+        answer = { q: q.value, ...await assist({ ai: chosenAi(await secrets.get()), name: state.settings.me.helper, question: q.value, items: state.items, summary }) };
+      } catch (e) { draw(); robot.tell('Sorry, that didn’t work.', false); throw e; }
+      draw(); robot.tell(answer.changes.length ? 'Here’s what I’d change!' : 'Here’s what I found!', true); out.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }, 'primary'))), out, robot)];
 }
 
 // ---------- My account ----------

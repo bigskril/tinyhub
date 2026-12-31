@@ -933,11 +933,15 @@ function viewTodo() {
 
 // ---------- Automations ----------
 
+const BOLT = 'M13 2 4 14h7l-1 8 9-12h-7Z', AUTO_ART = { ebay: 'm12 3 8 4.500v9L12 21l-8-4.500v-9ZM4 7.500l8 4.500 8-4.500M12 12v9', mercari: 'M5 8h14l1 13H4ZM8.500 11V7a3.500 3.500 0 0 1 7 0v4', depop: 'm8 4-5 3 2 4 2-1v10h10V10l2 1 2-4-5-3c-.600 1.500-2 2.500-4 2.500S8.600 5.500 8 4Z', poshmark: 'M12 7.500V9L3 15.500V18h18v-2.500L12 9M9.500 6A2.500 2.500 0 1 1 12 7.500' };
+let autoPane = 'rules', logPage = 0;
+const onOff = (...a) => { const c = check(...a), box = c.querySelector('input'); box.classList.add('switch'); box.setAttribute('role', 'switch'); return c; };
+const shopMark = (mp) => el('span', { class: `shopmark ${mp}` }, el('span', { class: 'mark', 'aria-hidden': 'true' }, mp === 'ebay' ? [...'ebay'].map((c) => el('i', {}, c)) : name(mp)[0]), el('b', { class: mp === 'ebay' ? 'hush' : '' }, name(mp)));
 const RULE = { share: 'Share my closet to followers', follow: 'Follow people who follow me', offer: 'Send offers to people who liked an item', relist: 'Relist older items' };
 // Which offers from buyers to take. Only the boxes the chosen rule uses are shown.
 function acceptRow(mp, v) {
-  const id = `${mp}.accept`, box = (k, before, after, props) => el('label', { class: 'check' }, before, el('input', { name: `${id}.${k}`, type: 'number', value: v[k] ?? '', style: 'width:76px', ...props }), el('span', {}, after));
-  const on = check(`${id}.on`, 'Accept good offers from buyers', v.on), by = select(`${id}.by`, [['price', 'By my price'], ['profit', 'By profit'], ['amount', 'By exact amount']], v.by);
+  const id = `${mp}.accept`, box = (k, before, after, props) => el('label', { class: 'check' }, before, el('input', { name: `${id}.${k}`, type: 'number', value: v[k] ?? '', ...props }), el('span', {}, after));
+  const on = onOff(`${id}.on`, 'Accept good offers from buyers', v.on), by = select(`${id}.by`, [['price', 'By my price'], ['profit', 'By profit'], ['amount', 'By exact amount']], v.by);
   const percent = box('percent', 'At least', '% of my price', { min: 5, max: 100 }), profit = box('profit', 'At least', '% profit on what I paid', { min: 0, max: 1000 }), amount = box('amount', '$', '', { min: 0.01, step: 0.01 }), note = el('p', { class: 'muted' });
   const show = () => {
     percent.hidden = by.value !== 'price'; profit.hidden = by.value !== 'profit'; amount.hidden = by.value === 'price';
@@ -946,9 +950,18 @@ function acceptRow(mp, v) {
     note.textContent = { price: 'On a $50 item, 75% takes offers of $37.50 or more.', profit: 'If you paid $20, 50% takes offers of $30 or more, before fees. Leave the $ box empty to skip items with no cost.', amount: 'The same amount counts for every item, so $20 also takes $20 on a $100 item.' }[by.value];
   };
   by.setAttribute('aria-label', 'Accept offers'); by.onchange = show; on.onchange = show; show();
-  return el('div', { style: 'margin-top:10px' }, el('div', { class: 'row' }, el('span', { class: 'grow' }, on), by, percent, profit, amount, box('cap', '', 'a day at most', { min: 1 })), note,
-    el('p', { class: 'muted' }, mp === 'depop' ? 'The buyer still has to pay after you accept.' : 'Accepting is a sale you have to honor.', ' TinyHub looks every 5 minutes, and never accepts less than you paid. ', mp === 'ebay' ? ['It works through eBay’s official connection.', !keys.ebayRefresh && ' That isn’t connected yet.'] : [`It learns of offers from ${name(mp)}’s emails, so keep those switched on in ${name(mp)}.`, !state.mail.on && ' Gmail isn’t connected yet.']));
+  return el('div', { class: 'arule' }, el('div', { class: 'awhat' }, on, note,
+    el('p', { class: 'muted' }, mp === 'depop' ? 'The buyer still has to pay after you accept.' : 'Accepting is a sale you have to honor.', ' TinyHub looks every 5 minutes, and never accepts less than you paid. ', mp === 'ebay' ? ['It works through eBay’s official connection.', !keys.ebayRefresh && ' That isn’t connected yet.'] : [`It learns of offers from ${name(mp)}’s emails, so keep those switched on in ${name(mp)}.`, !state.mail.on && ' Gmail isn’t connected yet.'])), el('div', { class: 'afields' }, by, percent, profit, amount, box('cap', '', 'a day at most', { min: 1 })));
 }
+// History, newest first, a page at a time.
+function autoLog() {
+  const pages = Math.max(1, Math.ceil(state.log.length / 20)); logPage = Math.min(logPage, pages - 1);
+  const turn = (by, label, d) => el('button', { type: 'button', disabled: by < 0 ? !logPage : logPage >= pages - 1, 'aria-label': label, onclick: () => { logPage += by; drawLog(); } }, icon(d));
+  return !state.log.length ? el('div', { class: 'panel empty' }, icon(BOLT), 'Nothing has run yet.') : [
+    el('div', { class: 'tablewrap autolog' }, el('table', {}, el('tbody', {}, state.log.slice(logPage * 20, (logPage + 1) * 20).map((l) => el('tr', {}, el('td', {}, MARKETS[l.mp] ? shopMark(l.mp) : l.mp || 'In person'), el('td', { class: l.bad ? 'error' : '' }, l.message), el('td', { class: 'muted' }, ago(l.at))))))),
+    pages > 1 && el('div', { class: 'row fpages' }, el('span', { class: 'muted grow' }, `Showing ${logPage * 20 + 1} to ${Math.min(state.log.length, (logPage + 1) * 20)} of ${state.log.length}`), turn(-1, 'Newer', 'm15 6-6 6 6 6'), el('span', { class: 'muted' }, `${logPage + 1} of ${pages}`), turn(1, 'Older', 'm9 6 6 6-6 6'))];
+}
+const drawLog = () => $('autolog')?.replaceChildren(...[autoLog()].flat().filter(Boolean));
 function viewAuto() {
   const s = state.settings;
   const f = el('form', { onsubmit: (e) => {
@@ -957,18 +970,21 @@ function viewAuto() {
     for (const [mp, rs] of Object.entries(s.rules)) rules[mp] = Object.fromEntries(Object.entries(rs).map(([r, v]) => [r, Object.fromEntries(Object.keys(v).map((k) => [k, k === 'on' ? x[`${mp}.${r}.on`].checked : x[`${mp}.${r}.${k}`].value]))]));
     act('saveSettings', { settings: { rules, paused: x.paused.checked, browserOk: x.browserOk.checked, autoDelist: Object.fromEntries(MARKET_IDS.filter((m) => MARKETS[m].mode !== 'assist').map((m) => [m, x[`del.${m}`].checked])) } }, 'Automations saved.');
   } },
-  el('div', { class: 'panel' }, check('paused', 'Pause all automations', s.paused)),
-  el('div', { class: 'panel' }, el('h3', {}, 'Browser automation on Poshmark, Mercari and Depop'),
-    el('p', {}, 'These sites have no open seller connection, so TinyHub presses the buttons in your signed-in browser. Poshmark’s guidelines don’t allow automated sharing or following, and the other sites restrict bots too. Your account could be limited or closed.'),
-    check('browserOk', 'I understand the risk. Allow browser automation.', s.browserOk)),
-  el('div', { class: 'panel' }, el('h3', {}, 'Remove sold items automatically'), el('p', { class: 'muted' }, 'Vinted and Facebook always need you: you’ll get a link to each listing.'),
-    el('div', { class: 'grid' }, MARKET_IDS.filter((m) => MARKETS[m].mode !== 'assist').map((m) => check(`del.${m}`, name(m), s.autoDelist[m])))),
-  Object.entries(s.rules).map(([mp, rs]) => el('div', { class: 'panel' }, el('h3', {}, name(mp)), Object.entries(rs).map(([r, v]) => r === 'accept' ? acceptRow(mp, v) : el('div', { class: 'row', style: 'margin-top:10px' },
-    el('span', { class: 'grow' }, check(`${mp}.${r}.on`, mp !== 'ebay' && r === 'relist' ? 'Queue older items for me to relist' : RULE[r], v.on)),
-    [['percent', '% off'], ['days', 'days old'], ['cap', 'a day at most']].filter(([k]) => k in v).map(([k, l]) => el('label', { class: 'check' }, el('input', { name: `${mp}.${r}.${k}`, type: 'number', value: v[k], style: 'width:76px' }), l)))))),
+  el('div', { class: 'panel aline' }, el('div', { class: 'awhat' }, onOff('paused', 'Pause all automations', s.paused), el('p', { class: 'muted' }, 'Temporarily stop all automated actions.'))),
+  el('div', { class: 'panel aline' }, icon('M5 5h14v11H5ZM2 19h20'), el('div', { class: 'grow' }, el('h3', {}, 'Browser automation on Poshmark, Mercari and Depop'),
+    el('p', { class: 'muted' }, 'These sites have no open seller connection, so TinyHub presses the buttons in your signed-in browser. Poshmark’s guidelines don’t allow automated sharing or following, and the other sites restrict bots too. Your account could be limited or closed.')),
+    el('div', { class: 'awhat arisk' }, onOff('browserOk', 'I understand the risk', s.browserOk), el('p', { class: 'muted' }, 'Allow browser automation.'))),
+  el('div', { class: 'panel aline' }, icon('M3 12V4h8l10 10-8 8ZM7.500 8h.01'), el('div', { class: 'grow' }, el('h3', {}, 'Remove sold items automatically'), el('p', { class: 'muted' }, 'Vinted and Facebook always need you: you’ll get a link to each listing.')),
+    el('div', { class: 'ashops' }, MARKET_IDS.filter((m) => MARKETS[m].mode !== 'assist').map((m) => check(`del.${m}`, shopMark(m), s.autoDelist[m])))),
+  Object.entries(s.rules).map(([mp, rs]) => el('div', { class: 'panel ashop' }, el('div', { class: 'aface' }, el('h3', {}, shopMark(mp)), AUTO_ART[mp] && icon(AUTO_ART[mp])), el('div', { class: 'arules' }, Object.entries(rs).map(([r, v]) => r === 'accept' ? acceptRow(mp, v) : el('div', { class: 'arule' },
+    el('div', { class: 'awhat' }, onOff(`${mp}.${r}.on`, mp !== 'ebay' && r === 'relist' ? 'Queue older items for me to relist' : RULE[r], v.on)),
+    el('div', { class: 'afields' }, [['percent', '% off'], ['days', 'days old'], ['cap', 'a day at most']].filter(([k]) => k in v).map(([k, l]) => el('label', { class: 'check' }, el('input', { name: `${mp}.${r}.${k}`, type: 'number', value: v[k] }), el('span', {}, l))))))))),
   el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save automations')));
-  return [el('div', { class: 'top' }, el('h1', {}, 'Automations')), f, el('h2', {}, 'History'),
-    state.log.length ? el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, state.log.slice(0, 100).map((l) => el('tr', {}, el('td', {}, MARKETS[l.mp]?.name || l.mp || 'In person'), el('td', { class: l.bad ? 'error' : '' }, l.message), el('td', { class: 'muted' }, ago(l.at))))))) : el('div', { class: 'panel empty' }, 'Nothing has run yet.')];
+  // Both stay on the page, so looking at the history never loses a change you haven't saved.
+  const log = el('div', { id: 'autolog' }), tabs = el('div', { id: 'auto-tabs' });
+  const pick = (id) => { autoPane = id; f.hidden = id !== 'rules'; log.hidden = id === 'rules'; if (!log.hidden) log.replaceChildren(...[autoLog()].flat().filter(Boolean)); tabs.replaceChildren(segments('Automations', [['rules', [icon(BOLT), 'Automations']], ['history', [icon('M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z'), 'History']]], id, (x) => { logPage = 0; pick(x); tabs.querySelector('[aria-pressed=true]').focus(); })); };
+  pick(autoPane);
+  return [el('div', { id: 'auto', class: PHONE ? '' : 'glowpage' }, el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Automations'), el('p', { class: 'muted' }, 'Set it and let TinyHub handle the repetitive tasks for you.'))), tabs, f, log)];
 }
 
 // ---------- Finances and Analytics ----------
@@ -1928,6 +1944,7 @@ async function changed() {
   if (newHere()) return; // keeps what is being typed
   if (document.hidden) { stale = true; renderNav(); return; }
   const typing = $('view').contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea, select');
+  if (tab === 'auto' && autoPane === 'history') drawLog();
   if (tab === 'social') { renderNav(); social.refresh(); return; } // the composer stays exactly as you left it
   if (tab === 'inventory' && typing) { renderNav(); refreshTable(); } else if (typing || (tab === 'finder' && document.querySelector('#finder select:focus')) || ['auto', 'settings', 'account', 'assistant', 'bulk'].includes(tab)) renderNav(); else render();
 }

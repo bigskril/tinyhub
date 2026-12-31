@@ -152,10 +152,11 @@ async function closeHelper() {
 }
 
 // ---------- Tabs ----------
-async function waitForLoad(tabId) {
+async function waitForLoad(tabId, first = 1000) {
   for (let i = 0; i < 130; i++) {
-    await sleep(i ? 300 : 1000);
-    if ((await chrome.tabs.get(tabId)).status === 'complete') return;
+    await sleep(i ? 300 : first);
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.status === 'complete' && tab.url !== 'about:blank') return;
   }
 }
 
@@ -171,7 +172,7 @@ async function inPage(tabId, func, ...args) {
 
 async function withPinned(url, work) {
   const tab = await openPinned(url);
-  await waitForLoad(tab.id);
+  await waitForLoad(tab.id, 300); // it was emptied first, so the page before can't be mistaken for this one
   return work(tab.id);
 }
 // Opens a page out of sight, runs the work, and always closes it.
@@ -770,9 +771,11 @@ async function listOn(state, item, job) {
     throw new NeedsYou(`List was already pressed on ${name}, and TinyHub can’t find the listing. Check ${name} before listing it again.`);
   }
   const yours = (why) => { throw new NeedsYou(why); };
+  const form = formFor(state, item, mp, true); // the photos are made ready while the page loads
+  form.catch(() => {});
   return withPinned(MARKETS[mp].newUrl, async (tab) => {
     await tell('Filling in the form');
-    const r = await inPage(tab, fillForm, await formFor(state, item, mp, true));
+    const r = await inPage(tab, fillForm, await form);
     if (r.problem) yours(r.problem);
     if (r.todo.length) yours(`Filled in, except: ${r.todo.join(', ')}. What TinyHub saw: ${r.seen.join('; ').replace(/\.$/, '')}.${r.todo.includes('brand') ? ` To fix the brand, press Finish on ${name} and change Brand under ${name}.` : ''}`);
     // Saved before pressing, so a crash can never lead to two listings of the same item.
@@ -782,17 +785,17 @@ async function listOn(state, item, job) {
     if (!p.ok) { await setJob(job.id, { pressed: false }); yours(p.why); }
     await tell('Checking that it’s up');
     let said = false, bad = '';
-    for (let i = 0; i < 50; i++) {
-      await sleep(1000);
+    for (let i = 0; i < 100; i++) {
+      await sleep(500);
       const url = (await chrome.tabs.get(tab)).url, id = listingId(mp, url);
       if (id && id !== oldId && !/\/edit|\/create|\/new\b/.test(new URL(url).pathname)) return { id, note: r.skipped.join(', ') };
       const now = await inPage(tab, listedYet).catch(() => ({}));
       said ||= !!now.yes; bad = now.bad || '';
       if (said || !isPage(url, MARKETS[mp].newUrl)) break;
-      if (bad && i > 9) break;
+      if (bad && i > 19) break;
     }
     let id = await findListed(state, item, mp, oldId).catch(() => null);
-    for (let n = 0; n < 2 && !id && !said; n++) { await sleep(10000); id = await findListed(state, item, mp, oldId).catch(() => null); } // a new listing can take a moment to show up
+    for (let n = 0; n < 2 && !id && !said; n++) { await sleep(n ? 10000 : 4000); id = await findListed(state, item, mp, oldId).catch(() => null); } // a new listing can take a moment to show up
     if (id || said) return { id, note: r.skipped.join(', ') };
     yours(`List was pressed, but ${name} didn’t confirm it.${bad ? ` The page says: ${bad}` : ''} Check ${name} before trying again.`);
   });

@@ -7,8 +7,7 @@ import { base64 } from './lib/video.js';
 import { send, el, button, link, field, select, check, icon, photo, download, ago } from './lib/ui.js';
 
 const D = { pen: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM16 16l5 5', save: 'M6 4h12v17l-6-4.500L6 21Z', file: 'M12 4v12M7 11l5 5 5-5M4 20h16', book: 'M5 4h14v16H5zM9 8h6M9 12h6M9 16h3', tag: 'M3 12V4h8l10 10-8 8ZM7.500 8h.01', shirt: 'm8 4-5 3 2 4 2-1v10h10V10l2 1 2-4-5-3c-.600 1.500-2 2.500-4 2.500S8.600 5.500 8 4Z', x: 'M7 7l10 10M17 7 7 17', plus: 'M12 5v14M5 12h14', up: 'm4 17 6-6 4 4 6-8M15 7h5v5', flat: 'M4 12h16', down: 'm4 7 6 6 4-4 6 8M15 17h5v-5' };
-const RACK = `<svg xmlns="http://www.w3.org/2000/svg" class="rack" viewBox="0 0 330 104" aria-hidden="true"><path class="r1" d="M14 100V14h302v86M4 100h20M306 100h20"/>${[[40, 'k1'], [82, 'k2'], [124, 'k3'], [206, 'k2'], [248, 'k1'], [290, 'k4']].map(([x, k]) => `<path class="r2" d="M${x} 14v7l-15 9h30l-15-9"/><path class="${k}" d="M${x - 9} 27l-10 7 4 9 5-2v41h20V41l5 2 4-9-10-7c-2 4-5 5-9 5s-7-1-9-5Z"/>`).join('')}<path class="r2" d="M165 14v9M147 32l18-9 18 9"/><rect class="r3" x="136" y="32" width="58" height="50" rx="6"/><text x="165" y="48">THRIFT</text><text x="165" y="61">SOURCE</text><text x="165" y="74">RESELL</text></svg>`;
-const art = () => document.importNode(new DOMParser().parseFromString(RACK, 'image/svg+xml').documentElement, true);
+const glow = globalThis.PHONE ? '' : 'glowpage'; // the phone has its own look
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const act2 = (d, label, onclick, cls) => el('button', { type: 'button', class: `ico ${cls || ''}`, onclick }, icon(d), label);
 
@@ -236,22 +235,21 @@ export function finderPage({ act, toast, modal, closeModal, slow, getState, setG
   const goTo = (id) => { list = id; redraw(); scrollTo(0, 0); };
   const box = (l) => el('div', { class: 'lbox', style: tinted(l) }, el('button', { type: 'button', class: 'lopen', onclick: () => goTo(l.id) }, el('b', {}, l.name), el('span', { class: 'muted' }, plural(l.rows.length, 'brand')), l.rows.length > 0 && el('span', { class: 'muted lnames' }, l.rows.slice(0, 6).map((r) => r.brand).join(', '))),
     el('button', { type: 'button', class: 'plain ledit', title: 'Name and color', 'aria-label': `Name and color of ${l.name}`, onclick: () => nameDialog(l) }, icon(D.pen)));
-  function lists() {
+  function lists(tabs) {
     const all = getState().lists, l = all.find((x) => x.id === list);
-    return [
-      el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Sourcing Lists'), el('p', { class: 'muted' }, 'Brands to keep an eye out for, with pictures of the item and its tag')), button('New list', () => nameDialog()), l && act2(D.plus, 'Add a brand', () => editDialog({ list: l.id }), 'primary')),
+    return [el('div', { class: glow },
+      el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Sourcing Lists'), el('p', { class: 'muted' }, 'Brands to keep an eye out for, with pictures of the item and its tag')), act2(D.plus, 'New list', () => nameDialog(), l ? '' : 'primary'), l && act2(D.plus, 'Add a brand', () => editDialog({ list: l.id }), 'primary')), tabs,
       !l && all.length > 0 && el('div', { class: 'lboxes' }, all.map(box)),
       l && el('div', {}, button('‹ All lists', () => goTo(''), 'plain')),
-      !all.length && el('div', { class: 'panel empty' }, el('p', {}, 'No lists yet. Save one from Trending Brands, or start your own.'), el('div', { class: 'row', style: 'justify-content:center' }, button('Open Trending Brands', () => show('brands'), 'primary'), button('Start my own', () => nameDialog()))),
+      !all.length && el('div', { class: 'panel empty' }, icon(D.book), el('p', {}, 'No lists yet. Save one from Trending Brands, or start your own.'), el('div', { class: 'row', style: 'justify-content:center' }, button('Open Trending Brands', () => show('brands'), 'primary'), button('Start my own', () => nameDialog()))),
       l && el('div', { class: 'row fhead lhead', style: tinted(l) }, el('h2', { class: 'grow' }, l.name), button('Print or save as PDF', () => print()), act2(D.file, 'Export CSV', () => csv(l.rows)), button('Name and color', () => nameDialog(l), 'plain'), button('Delete', () => { if (confirm(`Delete “${l.name}” and its pictures?`)) act('dropList', { id: l.id }, 'List deleted.'); }, 'danger')),
       l && el('h2', { class: 'onpaper' }, l.name),
-      l && (l.rows.length ? el('div', { class: 'cards fcards' }, l.rows.map(card(l))) : el('div', { class: 'panel empty' }, 'This list is empty. Choose Add a brand.')),
-    ];
+      l && (l.rows.length ? el('div', { class: 'cards fcards' }, l.rows.map(card(l))) : el('div', { class: 'panel empty' }, 'This list is empty. Choose Add a brand.')))];
   }
 
-  function view() {
-    return [el('div', { id: 'finder' },
-      el('div', { class: 'fbanner' }, el('div', { class: 'heading' }, el('h1', {}, 'Inventory Finder', el('span', { class: 'chip aip' }, 'AI sourcing')), el('p', { class: 'muted' }, 'Find brands that sell, what to look for, and how to spot the tag.')), art()),
+  function view(tabs) {
+    return [el('div', { id: 'finder', class: glow },
+      el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Trending Brands'), el('p', { class: 'muted' }, 'Find brands that sell, what to look for, and how to spot the tag.'))), tabs,
       searchPanel(), ...results())];
   }
   return { view, lists };

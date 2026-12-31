@@ -64,8 +64,8 @@ const phone = PHONE && (await import('./phone.js')).phonePages({ canDev: () => c
   openFinder: (id) => { finderTab = id; go('finder'); }, redraw: () => { if (tab === 'write') render(); } });
 const quick = PHONE && (await import('./quick.js')).quickPage({ toast, getState: () => state, showDrafts: () => showDrafts(), redraw: () => { if (tab === 'quick') { const y = scrollY; render(); scrollTo(0, y); } },
   openItem: async (id) => { await refresh(); editor(cat.findItem(state, id)); } });
-const finderPart = () => (finderTab === 'value' ? value.view() : finderTab === 'lists' ? finder.lists() : finder.view());
-const viewFinder = () => (PHONE ? (finderTab === 'start' ? phone.start() : [phone.back(), ...finderPart()]) : finderTab === 'value' ? value.view(finderTabs()) : [finderTabs(), ...finderPart()]);
+const finderPart = (tabs) => (finderTab === 'value' ? value.view(tabs) : finderTab === 'lists' ? finder.lists(tabs) : finder.view(tabs));
+const viewFinder = () => (PHONE ? (finderTab === 'start' ? phone.start() : [phone.back(), ...finderPart()]) : finderPart(finderTabs()));
 const FINDER = [['value', 'Identify & Value', 'M4 8h3l2-3h6l2 3h3v11H4ZM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7Z'], ['brands', 'Trending Brands', 'm3 17 6-6 4 4 8-8M15 7h6v6'], ['lists', 'Sourcing Lists', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01']];
 const finderTabs = () => el('div', { id: 'finder-tabs' }, segments('Inventory Finder', FINDER.map(([k, l, d]) => [k, [icon(d), l]]), finderTab, (k) => { finderTab = k; render(); document.querySelector('#finder-tabs [aria-pressed=true]')?.focus(); }));
 

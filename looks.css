@@ -224,3 +224,32 @@
 
 /* Its switch */
 .easyset { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; padding: 14px; border: 1px solid var(--edge); border-radius: 12px; cursor: pointer; } .easyset b, .easyset .muted { display: block; }
+
+/* The new pages in Flow State */
+:root:is([data-mode=flow], [data-mode=flow2]):not(.signup) {
+  main:is(:has(#social-tabs), :has(#finder-tabs), :has(#auto-tabs), :has(#assistant)) h1 { font-style: normal; }
+  :is(#social-tabs, #finder-tabs, #auto-tabs) .segments button[aria-pressed=true], #social-body .composer button.primary, :is(.glow, .glowpage) button.primary { background: var(--fill); border-color: var(--fill); color: #000; box-shadow: none; }
+  #social-body .composer button.primary:hover:enabled, :is(.glow, .glowpage) button.primary:hover:enabled { background: #000; color: #fff; }
+  .workroom { filter: grayscale(1); } .stats .trendline .over { stroke-width: 2; opacity: 1; }
+  .workbanner, #auto.glowpage form > .panel, #assistant.glowpage > .panel, .aface, .botfloor, .composer .drop.tall, .glow .vbig.drop { background: none; }
+}
+:root[data-mode=flow2]:not(.signup) {
+  /* These pages sit in a wrapper, so the wrapper steps aside and its parts become the rows */
+  #view > :is(.dash, #auto, #assistant, .glowpage) { padding: 0; border: 0; }
+  :is(.dash, .glowpage) > *, #auto form > .panel, #auto form > .foot { margin: 0; } :is(.dash, .glowpage) > .panel, #auto form > .panel, :is(.dash, .glowpage) > .tablewrap { border-width: 0 0 1px; }
+  .dash > h2, .dash > .row:not(.panel), .shipfirst { margin: 0; padding: 40px var(--pad) 14px; border-bottom: 1px solid var(--line); } .dash > .row > * { margin-block: 0; }
+  :is(.dash, #view) h2 { font-size: 13px; } .dash .sales { border-bottom: 0; } .dash .goals { border-bottom: 1px solid var(--line); } .dash .goal { border-color: var(--line); border-bottom: 0; }
+  main:is(:has(#social-tabs), :has(#finder-tabs), :has(#auto-tabs), :has(#assistant)) h1 { font-size: min(48px, calc((100vw - var(--menu) - 2 * var(--pad) - 16px) / (var(--chars, 10) * .8))); font-weight: 700; }
+  :is(#social-tabs, #finder-tabs, #auto-tabs) .segments { margin: 0; border-bottom: 1px solid var(--line); } :is(#social-tabs, #finder-tabs, #auto-tabs) .segments button { padding: 18px var(--pad); font-size: 12px; } :is(#social-tabs, #finder-tabs, #auto-tabs) svg.icon { width: 17px; height: 17px; }
+  /* Dashboard */
+  .workbanner { flex-wrap: nowrap; padding: 0 0 0 var(--pad); border: 0; border-bottom: 1px solid var(--line); &::before { display: none; } > .heading { order: 0; flex: 1 0 330px; padding: 26px 0; border: 0; } }
+  .dash .stats { gap: 0; margin: 0; } .dash .stats > div { padding: 20px var(--pad) 74px; } .dash .stats b { margin: 0; font-size: min(32px, 13cqi); } .dash .stats .mark { background: none; border: 1px solid var(--edge); }
+  .trendline { left: 0; width: 100%; height: 50px; mask-image: none; } main[data-page=Dashboard] .stats div:first-child { --accent: #000; .mark { border-color: #000; color: #000; } }
+  /* Photos, words and results side by side */
+  .composer .side, .duo, .glow .vright { gap: 0; } .composer, .glow { min-height: 0; } .glow .vright { padding: 0; } .duo > * + * { border-left: 1px solid var(--line); } .composer .side > .foot { margin: 0; padding: 20px var(--pad); }
+  .composer .drop.tall, .glow .vbig.drop { border: 1px dashed var(--dash); outline: 0; box-shadow: none; } .glow .vright > .panel:not(:last-child) { border-bottom: 1px solid var(--line); } .socialnote { max-width: none; }
+  /* Lists, automations and the assistant */
+  .glowpage .fhead { padding: 24px var(--pad) 14px; } .glowpage > :is(.fcards, .lboxes, div:not([class], [id])) { padding: 24px var(--pad); } .glowpage .lbox { background: none; } .aface { border-width: 0 1px 0 0; }
+  #auto.glowpage form > .foot { padding: 12px var(--pad); } .botfloor { border-color: var(--line); } #assistant.glowpage .top { margin: 0; }
+}
+@media (max-width: 1100px) { :root[data-mode=flow2] .duo > * + * { border-left: 0; } }

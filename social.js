@@ -10,6 +10,11 @@ import { send, el, button, field, select, check, icon, link, segments, download 
 
 const VIDEO = 'M4 5h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM17 10l5-3v10l-5-3';
 const PHOTO = 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3 16l5-5 4 4 3-3 6 6M15.500 9h.01';
+const PHOTOS_ART = 'M8 5h10a1.500 1.500 0 0 1 1.500 1.500v8A1.500 1.500 0 0 1 18 16H8a1.500 1.500 0 0 1-1.500-1.500v-8A1.500 1.500 0 0 1 8 5ZM11.500 8v5l4-2.500ZM6.500 7.500 4 8.200a1 1 0 0 0-.7 1.300l2.300 8a1 1 0 0 0 1.300.700L11 17M19.500 7.500l2 .600a1 1 0 0 1 .700 1.300l-2.200 8a1 1 0 0 1-1.300.700L15 17';
+const CHAT = 'M5 4h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-7l-5 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM8 8.500h8M8 12h5', SEND = 'm22 2-7 20-4-9-9-4ZM22 2 11 13', LAYERS = 'm12 3 9 5-9 5-9-5ZM3 12.500l9 5 9-5M3 17l9 5 9-5', PEN = 'm4 20 1-5L16 4l4 4L9 19ZM13.500 6.500l4 4', CALENDAR = 'M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM4 10h16M8 3v4M16 3v4', FLAG = 'M5 21V4M5 4c4-2 7 2 14 0v10c-7 2-10-2-14 0', DISK = 'M5 4h11l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM8 4v5h7V4M8 20v-6h8v6', UPLOAD = 'M12 16V4M7 9l5-5 5 5M4 15v5h16v-5', DONE = 'M12 3a9 9 0 1 0 9 9M8 11.500l3.500 3.500L21 5.500', CHART = 'M5 20v-9M12 20V4M19 20v-6';
+const LOGOS = { tiktok: 'M12.525.02c1.310-.02 2.610-.01 3.910-.02.080 1.530.630 3.090 1.750 4.170 1.120 1.110 2.700 1.620 4.240 1.790v4.030c-1.440-.050-2.890-.350-4.200-.970-.570-.260-1.100-.590-1.620-.930-.010 2.920.010 5.840-.020 8.750-.080 1.400-.540 2.790-1.350 3.940-1.310 1.920-3.580 3.170-5.910 3.210-1.430.080-2.860-.310-4.080-1.030-2.020-1.190-3.440-3.370-3.650-5.710-.020-.500-.030-1-.010-1.490.180-1.900 1.120-3.720 2.580-4.960 1.660-1.440 3.980-2.130 6.150-1.720.020 1.480-.040 2.960-.040 4.440-.990-.320-2.150-.230-3.020.370-.630.410-1.110 1.040-1.360 1.750-.210.510-.150 1.070-.140 1.610.240 1.640 1.820 3.020 3.500 2.870 1.120-.010 2.190-.660 2.770-1.610.190-.330.400-.670.410-1.060.100-1.790.060-3.570.070-5.360.010-4.030-.010-8.050.020-12.070Z', instagram: 'M7 2.500h10A4.500 4.500 0 0 1 21.500 7v10a4.500 4.500 0 0 1-4.500 4.500H7A4.500 4.500 0 0 1 2.500 17V7A4.500 4.500 0 0 1 7 2.500ZM12 7.800a4.200 4.200 0 1 0 0 8.400 4.200 4.200 0 0 0 0-8.400ZM17.300 6.700h.01', facebook: 'M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.990 4.388 10.954 10.125 11.854v-8.385H7.078v-3.470h3.047V9.430c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.830c-1.491 0-1.956.925-1.956 1.874v2.250h3.328l-.532 3.470h-2.796v8.385C19.612 23.027 24 18.062 24 12.073Z', pinterest: 'M12.017 0C5.396 0 .029 5.367.029 11.987c0 5.079 3.158 9.417 7.618 11.162-.105-.949-.199-2.403.041-3.439.219-.937 1.406-5.957 1.406-5.957s-.359-.720-.359-1.781c0-1.663.967-2.911 2.168-2.911 1.024 0 1.518.769 1.518 1.688 0 1.029-.653 2.567-.992 3.992-.285 1.193.600 2.165 1.775 2.165 2.128 0 3.768-2.245 3.768-5.487 0-2.861-2.063-4.869-5.008-4.869-3.410 0-5.409 2.562-5.409 5.199 0 1.033.394 2.143.889 2.741.099.120.112.225.085.345-.090.375-.293 1.199-.334 1.363-.053.225-.172.271-.401.165-1.495-.690-2.433-2.878-2.433-4.646 0-3.776 2.748-7.252 7.920-7.252 4.158 0 7.392 2.967 7.392 6.923 0 4.135-2.607 7.462-6.233 7.462-1.214 0-2.354-.629-2.758-1.379l-.749 2.848c-.269 1.045-1.004 2.352-1.498 3.146 1.123.345 2.306.535 3.550.535 6.607 0 11.985-5.365 11.985-11.987C23.970 5.390 18.592.026 11.985.026Z' };
+const titled = (d, text, ...more) => el('div', { class: 'cardhead' }, icon(d), el('h3', {}, text), ...more);
+const words = (b, text) => { b.lastChild.textContent = text; }; // changes a button's words and keeps its icon
 const VIDEOS = 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.m4v,.webm', PHOTOS = 'image/*,.jpg,.jpeg,.png,.webp,.avif', SOUNDS = 'audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac';
 // A saved file shown on the page. Its address is let go once the page has read it.
 const shot = (id, props) => { const img = el('img', { alt: '', ...props }); getVideo(id).then((b) => { if (!b) return; img.src = URL.createObjectURL(b); img.onload = () => URL.revokeObjectURL(img.src); }).catch(() => {}); return img; };
@@ -47,7 +52,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
       info.textContent = [d.video.name, `${(blob.size / 1048576).toFixed(1)} MB`, d.video.seconds && clock(d.video.seconds)].filter(Boolean).join(' · ');
       stage.replaceChildren(v, info, el('div', { class: 'row' }, button('Change', () => picker.click()), button('Remove', () => { d.file = null; d.videoId = ''; d.video = null; d.frames = []; reading = null; empty(); }, 'plain')));
     };
-    const empty = () => { stage.replaceChildren(el('div', { class: 'drop tall' }, icon(PHOTO), el('b', {}, 'Drop a video or photos here'), el('span', { class: 'muted' }, 'One video up to 500 MB, or up to 35 photos for a slide post'), button('Choose from files', () => picker.click()))); drawCards(); };
+    const empty = () => { stage.replaceChildren(el('div', { class: 'drop tall' }, icon(PHOTOS_ART), el('b', {}, 'Drop a video or photos here'), el('span', { class: 'muted' }, 'One video up to 500 MB, or up to 35 photos for a slide post'), button([icon(UPLOAD), 'Choose from files'], () => picker.click()))); drawCards(); };
     async function take(file) {
       try { checkFile(file); } catch (e) { return toast(e.message, true); }
       if (d.photos.length && !confirm('Replace your photos with this video?')) return;
@@ -122,8 +127,8 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
       count.textContent = `${caption.value.length} characters${low ? `. ${PLATFORMS[low].name} allows ${PLATFORMS[low].caption}.` : ''}`;
       count.className = low && caption.value.trim().length > PLATFORMS[low].caption ? 'error' : '';
     };
-    const about = el('input', { class: 'grow', placeholder: 'What’s it about? (optional)', 'aria-label': 'What the post is about' });
-    const ai = slow('Write with AI', 'Writing…', async () => {
+    const about = el('input', { class: 'grow', placeholder: 'Add a short description or context', 'aria-label': 'What the post is about' });
+    const ai = slow([icon(PEN), 'Write with AI'], 'Writing…', async () => {
       const using = chosenAi(await secrets.get());
       if (!using.key) throw new Error(noAi(using));
       if (!d.file && !d.videoId && !d.photos.length) throw new Error('Add a video or photos first.');
@@ -136,7 +141,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
       for (const id of on) d.own[id] = out[id];
       if (out.pinTitle) d.opts.pinterest.title = out.pinTitle.slice(0, 100);
       drawCards(); tally(); toast('Captions written. Read them before you post.');
-    });
+    }, 'primary');
 
     // Platforms
     const cards = el('div', { class: 'platforms' });
@@ -144,7 +149,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
       const p = PLATFORMS[id];
       const own = el('textarea', { value: d.own[id], placeholder: 'Uses the main caption', 'aria-label': `${p.name} caption`, oninput: () => { d.own[id] = own.value; tally(); } });
       return el('section', { class: `platform ${d.on[id] ? 'on' : ''}` },
-        el('label', { class: 'flip' }, el('b', {}, p.name), el('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: d.on[id], 'aria-label': `Post on ${p.name}`, onchange: (e) => { d.on[id] = e.target.checked; drawCards(); tally(); cards.querySelectorAll('.switch')[PLATFORM_IDS.indexOf(id)].focus(); } })),
+        el('label', { class: 'flip' }, el('span', { class: `plogo ${id}` }, icon(LOGOS[id])), el('b', {}, p.name), el('input', { type: 'checkbox', role: 'switch', class: 'switch', checked: d.on[id], 'aria-label': `Post on ${p.name}`, onchange: (e) => { d.on[id] = e.target.checked; drawCards(); tally(); cards.querySelectorAll('.switch')[PLATFORM_IDS.indexOf(id)].focus(); } })),
         d.on[id] && el('div', { class: 'opts' },
           d.photos.length > 0 && (p.photos ? (() => { const s = select('', [['photos', p.photos === 1 && d.photos.length > 1 ? 'First photo only, no sound' : 'Photos, no sound'], ['video', d.sound ? 'Video with your sound' : 'Video of the slides']], sendsAs(id)); s.onchange = () => { d.as[id] = s.value; }; return field('Send as', s); })() : el('small', {}, `Goes up as a video${d.sound ? ' with your sound' : ''}. TikTok’s help describes photo posts only for its phone app.`)),
           Object.entries(p.options).map(([k, o]) => {
@@ -161,8 +166,8 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
     const later = !!post?.scheduled;
     const at = el('input', { type: 'datetime-local', value: later ? local(post.runAt) : '', min: local(Date.now()), 'aria-label': 'Date and time', hidden: !later });
     const radio = (group, value, label, on, onchange) => el('label', { class: 'check' }, el('input', { type: 'radio', name: group, value, checked: on, onchange, style: 'padding:0' }), label);
-    const submit = el('button', { type: 'button', class: 'primary' }, later ? 'Schedule post' : 'Post now');
-    const setLater = (on) => { at.hidden = !on; if (on && !at.value) at.value = local(Math.ceil((Date.now() + 3600000) / 900000) * 900000); submit.textContent = on ? 'Schedule post' : 'Post now'; };
+    const submit = el('button', { type: 'button', class: 'primary' }, icon(SEND), el('span', {}, later ? 'Schedule post' : 'Post now'));
+    const setLater = (on) => { at.hidden = !on; if (on && !at.value) at.value = local(Math.ceil((Date.now() + 3600000) / 900000) * 900000); words(submit, on ? 'Schedule post' : 'Post now'); };
     const save = async (draft) => {
       if (adding) throw new Error('Your photos are still being added.');
       if (!draft && !d.file && !d.videoId && !d.photos.length) throw new Error('Add a video or photos first.');
@@ -173,7 +178,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
       if (d.photos.length) {
         const key = slidesKey(), needs = !draft && PLATFORM_IDS.some((id) => d.on[id] && sendsAs(id) === 'video');
         if (!needs) { d.videoId = ''; d.video = null; } else if (!d.videoId || d.video?.made !== key) {
-          const blob = await render((n) => { submit.textContent = `Making the video… ${n}%`; });
+          const blob = await render((n) => { words(submit, `Making the video… ${n}%`); });
           fresh = d.videoId = await putVideo(blob); d.video = { ...d.video, name: 'slides.mp4', made: key };
         }
       } else if (d.file) fresh = d.videoId = await putVideo(d.file, d.frames[0]);
@@ -183,9 +188,9 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
       toast(draft ? 'Draft saved.' : when ? `Scheduled for ${nice(when)}.` : 'Opening each platform now. Keep this browser open.');
       composer = null; pane = 'waiting'; go('social');
     };
-    const busy = (b, during, draft) => async () => { const was = b.textContent; b.disabled = true; b.textContent = during; try { await save(draft); } catch (e) { toast(e.message, true); } finally { b.disabled = false; b.textContent = was; } };
+    const busy = (b, during, draft) => async () => { const was = b.textContent; b.disabled = true; words(b, during); try { await save(draft); } catch (e) { toast(e.message, true); } finally { b.disabled = false; words(b, was); } };
     submit.onclick = busy(submit, 'Saving…', false);
-    const draft = button('Save draft'); draft.onclick = busy(draft, 'Saving…', true);
+    const draft = button([icon(DISK), el('span', {}, 'Save draft')]); draft.onclick = busy(draft, 'Saving…', true);
 
     if (d.photos.length) slides(); else empty();
     tally();
@@ -195,16 +200,16 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
       // A video copied from a site hasn't been measured yet, and its length is checked before posting.
       if (!d.video.seconds) { const id = d.videoId; reading = look(b).then((r) => { if (r && d.videoId === id) { d.frames = r.frames; d.video = { ...d.video, seconds: r.seconds, width: r.width, height: r.height }; } }); }
     });
-    return el('div', { class: 'composer' }, zone, el('div', {},
-      el('div', { class: 'panel' }, el('h3', {}, 'Caption'), el('div', { style: 'margin-top:10px' }, caption, count),
-        el('div', { class: 'row', style: 'margin-top:10px' }, about, ai), el('small', {}, 'AI sees up to eight photos or six video frames, not the sound. Uses the AI you chose in Settings.')),
-      el('div', { class: 'panel' }, el('h3', {}, 'Post to'), cards),
-      el('div', { class: 'panel' }, el('h3', {}, 'When'),
-        el('div', { class: 'row', role: 'radiogroup', 'aria-label': 'When', style: 'margin-top:10px' }, radio('when', 'now', 'Now', !later, () => setLater(false)), radio('when', 'later', 'Schedule', later, () => setLater(true)), at),
-        el('h3', { style: 'margin-top:18px' }, 'Final step'),
+    return el('div', { class: 'composer' }, zone, el('div', { class: 'side' },
+      el('div', { class: 'panel words' }, titled(PEN, 'Caption', count), caption,
+        titled(CHAT, 'What’s it about?', el('small', {}, 'Optional')), el('div', { class: 'row' }, about, ai), el('small', {}, 'AI sees up to eight photos or six video frames, not the sound. Uses the AI you chose in Settings.')),
+      el('div', { class: 'panel' }, titled(LAYERS, 'Post to'), cards),
+      el('div', { class: 'duo' }, el('div', { class: 'panel' }, titled(CALENDAR, 'When'),
+        el('div', { class: 'row whenrow', role: 'radiogroup', 'aria-label': 'When' }, radio('when', 'now', 'Now', !later, () => setLater(false)), radio('when', 'later', 'Schedule', later, () => setLater(true)), at)),
+        el('div', { class: 'panel' }, titled(FLAG, 'Final step'),
         el('div', { class: 'stack', role: 'radiogroup', 'aria-label': 'Final step' }, radio('press', 'me', 'Fill everything in and let me press Post', !d.press, () => { d.press = false; }), radio('press', 'app', 'Press Post for me', d.press, () => { d.press = true; })),
-        el('p', { class: 'muted' }, 'These sites limit automated posting, so letting Flow State press Post carries some risk to your accounts.'),
-        el('div', { class: 'foot' }, submit, draft, d.id && button('Cancel changes', () => { composer = null; pane = 'waiting'; go('social'); }, 'plain')))));
+        el('p', { class: 'muted' }, 'These sites limit automated posting, so letting Flow State press Post carries some risk to your accounts.'))),
+      el('div', { class: 'foot' }, submit, draft, d.id && button('Cancel changes', () => { composer = null; pane = 'waiting'; go('social'); }, 'plain'))));
   }
 
   const TONE = { draft: ['off', 'Draft'], waiting: ['wait', 'Waiting'], running: ['wait', 'Posting'], posted: ['good', 'Posted'], 'needs you': ['bad', 'Needs you'], skipped: ['off', 'Skipped'] };
@@ -449,10 +454,10 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
   }
 
   const PANES = {
-    create: () => [composer ||= compose(), el('p', { class: 'muted' }, `Scheduled posts need this PC awake and the browser open. Flow State keeps the videos and photos of your latest ${KEEP_VIDEOS} posts so you can use them again, then clears the oldest. Your original file isn’t touched.`)],
+    create: () => [composer ||= compose(), el('p', { class: 'muted socialnote' }, `Scheduled posts need this PC awake and the browser open. Flow State keeps the videos and photos of your latest ${KEEP_VIDEOS} posts so you can use them again, then clears the oldest. Your original file isn’t touched.`)],
     waiting: waitingPane, posted: postedPane, analytics: analyticsPane,
   };
-  const tabs = () => { const { waiting, done } = sorted(); return segments('Social pages', [['create', 'New post'], ['waiting', 'Not posted yet', waiting.length], ['posted', 'Posted', done.length], ['analytics', 'Analytics']], pane, (id) => { pane = id; draw(); document.querySelector('#social-tabs [aria-pressed=true]')?.focus(); }); };
+  const tabs = () => { const { waiting, done } = sorted(); return segments('Social pages', [['create', [icon(SEND), 'New post']], ['waiting', [icon(LAYERS), 'Not posted yet'], waiting.length], ['posted', [icon(DONE), 'Posted'], done.length], ['analytics', [icon(CHART), 'Analytics']]], pane, (id) => { pane = id; draw(); document.querySelector('#social-tabs [aria-pressed=true]')?.focus(); }); };
   const body = () => PANES[pane]().flat(2).filter(Boolean);
   function draw() {
     document.getElementById('social-tabs')?.replaceChildren(tabs());
@@ -460,7 +465,7 @@ export function socialPage({ act, toast, modal, closeModal, leaveModal, setGuard
   }
 
   return {
-    view: () => [el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Social Media'), el('p', { class: 'muted' }, 'Post videos and photos, and see how they do'))),
+    view: () => [el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Social Media'), el('p', { class: 'muted' }, 'Post videos and photos, and see how they do across your platforms.'))),
       el('div', { id: 'social-tabs' }, tabs()), el('div', { id: 'social-body' }, body())],
     // The composer stays exactly as you left it, and an open menu isn't closed under you.
     refresh: () => { if (pane === 'create' || document.activeElement?.matches('#social-body select')) document.getElementById('social-tabs')?.replaceChildren(tabs()); else draw(); },

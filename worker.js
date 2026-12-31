@@ -90,6 +90,34 @@ async function helper() {
     return id;
   })().finally(() => { making = null; });
 }
+// Listing and removing share one small pinned tab in the window you already have open. It goes from shop to shop, and closes when the queue is done.
+async function front() {
+  const { helpWin } = await chrome.storage.session.get('helpWin'), all = (await chrome.windows.getAll({ windowTypes: ['normal'] })).filter((w) => w.id !== helpWin && !w.incognito);
+  if (!all.length) throw new Error('Open a browser window so Flow State can work.');
+  return (all.find((w) => w.focused) || all[0]).id;
+}
+async function openPinned(url) {
+  const { pinTab } = await chrome.storage.session.get('pinTab');
+  let tab = pinTab && await chrome.tabs.get(pinTab).catch(() => null);
+  if (tab) {
+    // Emptied first, so a form can never be mistaken for the one before it. A page that won't leave is closed instead.
+    await chrome.tabs.update(tab.id, { url: 'about:blank' }).catch(() => {});
+    let clear = false;
+    for (let i = 0; i < 60 && !clear; i++) { if (i) await sleep(50); clear = (await chrome.tabs.get(tab.id).catch(() => null))?.url === 'about:blank'; }
+    if (!clear) { await closePinned(); tab = null; }
+  }
+  if (!tab) {
+    tab = await chrome.tabs.create({ url: 'about:blank', active: false, pinned: true, windowId: await front() });
+    await chrome.storage.session.set({ pinTab: tab.id });
+  }
+  await chrome.tabs.update(tab.id, { url, muted: true });
+  return tab;
+}
+async function closePinned() {
+  const { pinTab } = await chrome.storage.session.get('pinTab');
+  if (pinTab) await chrome.tabs.remove(pinTab).catch(() => {});
+  await chrome.storage.session.remove('pinTab');
+}
 // Always a background tab: making it the active one in a minimized window takes its size away.
 async function openQuiet(url) {
   const windowId = await helper(), hidden = (await chrome.windows.get(windowId)).state === 'minimized';
@@ -124,10 +152,11 @@ async function closeHelper() {
 }
 
 // ---------- Tabs ----------
-async function waitForLoad(tabId) {
-  for (let i = 0; i < 130; i++) {
-    await sleep(i ? 300 : 1000);
-    if ((await chrome.tabs.get(tabId)).status === 'complete') return;
+async function waitForLoad(tabId, first = 1000) {
+  for (let i = 0; i < 260; i++) {
+    await sleep(i ? 150 : first);
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.status === 'complete' && tab.url !== 'about:blank') return;
   }
 }
 
@@ -141,6 +170,11 @@ async function inPage(tabId, func, ...args) {
   } finally { clearInterval(awake); }
 }
 
+async function withPinned(url, work) {
+  const tab = await openPinned(url);
+  await waitForLoad(tab.id, 100); // it was emptied first, so the page before can't be mistaken for this one
+  return work(tab.id);
+}
 // Opens a page out of sight, runs the work, and always closes it.
 async function withTab(url, work) {
   const tab = await openQuiet(url);
@@ -157,7 +191,8 @@ async function withTab(url, work) {
 async function closeLeftoverTab() {
   const { workTab } = await chrome.storage.session.get('workTab');
   if (workTab) await chrome.tabs.remove(workTab).catch(() => {});
-  await chrome.storage.session.remove(['workTab', 'busy']);
+  await closePinned();
+  await chrome.storage.session.remove(['workTab', 'busy', 'doing']);
 }
 
 // ---------- Sales ----------
@@ -284,9 +319,16 @@ async function alone(fn) {
 // ---------- Tracking numbers ----------
 
 // Some marketplaces show the number only on the order's own page. Those are opened only when you press Look now.
+/** Reads one carrier page that is open, and moves its parcel along. null: the page never showed that parcel. */
+async function readCarrier(tabId, no) {
+  let text = '', st = '';
+  for (let i = 0; i < 12 && !st; i++) { await sleep(1500); text = await inPage(tabId, () => document.body?.innerText || ' '); st = ship.carrierSays(text, no); }
+  if (!st && !text.toUpperCase().replace(/[\s-]/g, '').includes(no)) return null;
+  return change((s) => ship.applyCarrier(s, no, st));
+}
 const findTracking = () => alone(async () => {
   const lost = (s) => ship.untracked(s).filter((x) => !ship.orderPage(x)), stop = new Map();
-  let s = await load(), found = 0;
+  let s = await load(), found = 0, moved = 0;
   if (s.nifty.on && lost(s).some((x) => x.mp === 'depop')) try { const orders = await nifty.latestOrders(); await change((now) => sync.linkOrders(now, orders)); s = await load(); } catch { /* The sold page can still tell. */ }
   for (const mp of new Set(lost(s).map((x) => x.mp))) if (s.settings.markets[mp].on && s.checks[mp]?.status !== 'blocked') await checkMarket(mp);
   for (const x of ship.untracked(await load()).filter((x) => ship.orderPage(x)).slice(0, 15)) {
@@ -299,7 +341,12 @@ const findTracking = () => alone(async () => {
       if (track) found += await change((now) => ship.addTracking(now, x.id, track));
     } catch { /* The next order may still open. */ }
   }
-  return { found, left: ship.untracked(await load()).length, why: [...stop.values()].join(' ') };
+  for (const x of ship.undelivered(await load()).slice(0, 25)) {
+    const { carrier, no } = x.ship;
+    if (stop.has(carrier)) continue;
+    try { const n = await withTab(ship.trackUrl(x.ship), (id) => readCarrier(id, no)); if (n == null) stop.set(carrier, `${ship.CARRIERS[carrier][0]} didn’t show the parcel here. Choose Track on the order instead, and Flow State reads that page.`); else moved += n; } catch { /* The next one may still open. */ }
+  }
+  return { found, moved, left: ship.untracked(await load()).length, why: [...stop.values()].join(' ') };
 });
 
 // ---------- Signing in to marketplaces ----------
@@ -638,17 +685,17 @@ async function delist(state, item, job) {
   const id = job.linkId || item.links[mp]?.id;
   if (!id) throw new NeedsYou('No listing link is saved, so it has to be removed by hand.');
   // The address contains the listing's own id, so the steps can only touch that listing.
-  const r = await withTab(editPage(mp, id), async (tab) => {
+  const r = await withPinned(editPage(mp, id), async (tab) => {
     if (listingId(mp, (await chrome.tabs.get(tab)).url) !== id) return { ok: false, why: 'The site did not open that listing.' };
     return inPage(tab, followSteps, DELIST[mp]);
   });
   if (!r.ok) throw new NeedsYou(r.why);
   // Pressing the button isn't proof. Look at the listing again before calling it removed.
-  const now = await withTab(listingUrl(mp, id), async (tab) => inPage(tab, pageGone, listingId(mp, (await chrome.tabs.get(tab)).url) !== id));
+  const now = await withPinned(listingUrl(mp, id), async (tab) => inPage(tab, pageGone, listingId(mp, (await chrome.tabs.get(tab)).url) !== id));
   if (now !== 'gone') throw new NeedsYou(now === 'stuck' ? `${MARKETS[mp].name} asked for a sign-in or a human check, so Flow State couldn’t see whether the listing is gone. Please check it.` : 'The listing may still be up. Please check it.');
 }
 
-async function doJob(job) {
+async function doJob(job, next) {
   const began = Date.now();
   const state = await load();
   const item = cat.findItem(state, job.itemId);
@@ -669,6 +716,11 @@ async function doJob(job) {
   }
 
   if (item.status === 'sold') throw new NeedsYou('This item has sold, so it was not listed.');
+  // A phone can't look up eBay's categories, so its requests get the one eBay suggests first.
+  if (job.ask && mp === 'ebay' && !item.d.ebayCategory && await ebay.connected()) {
+    const [first] = await ebay.suggestCategories(item.title).catch(() => []);
+    if (first) { item.d.ebayCategory = first.id; await change((s) => { const i = cat.findItem(s, item.id); if (i) i.d.ebayCategory ||= first.id; }); }
+  }
   const gaps = (job.press ? cat.gaps : cat.missing)(state, item, mp);
   if (gaps.length) throw new NeedsYou(`Add ${gaps.join(', ')} first.`);
 
@@ -684,18 +736,29 @@ async function doJob(job) {
   if (mp === 'ebay') throw new NeedsYou('Connect eBay in Settings first. Until then, list this one on eBay yourself.');
   if (!job.press) throw new NeedsYou('Ready to list. Press Finish to check it and list it.');
   if (job.type === 'list' && item.markets.includes(mp)) return; // it went up some other way meanwhile
-  const { id, note } = await listOn(state, item, job);
+  const { id, note, later } = await listOn(state, item, job, next);
   await change((s) => {
     const oldId = job.type === 'relist' && cat.findItem(s, item.id)?.links[mp]?.id;
     cat.markListed(s, item.id, mp, id && { id, url: listingUrl(mp, id) });
     if (oldId && oldId !== id) cat.addJob(s, 'delist', mp, item.id, Date.now(), { linkId: oldId });
-    cat.log(s, mp, `${job.type === 'relist' ? 'Relisted' : 'Listed'} ${item.title} in ${Math.round((Date.now() - began) / 1000)} seconds.${id ? '' : ' Its link wasn’t shown, so open your listings page there once to add it.'}${note ? ` Not filled in: ${note}.` : ''}`);
+    cat.log(s, mp, `${job.type === 'relist' ? 'Relisted' : 'Listed'} ${item.title} in ${Math.round((Date.now() - began) / 1000)} seconds.${id || later ? '' : ' Its link wasn’t shown, so open your listings page there once to add it.'}${note ? ` Not filled in: ${note}.` : ''}`);
   });
 }
 
+// Photos made ready for a shop. Kept for a little while, so the next item's can be done before its turn.
+const shots = new Map();
+function shot(id, shape = 0) {
+  const k = `${id}|${shape}`;
+  if (!shots.has(k)) {
+    const made = toBase64(id, 1600, shape); shots.set(k, made); made.catch(() => shots.delete(k));
+    if (shots.size > 40) shots.delete(shots.keys().next().value);
+  }
+  return shots.get(k);
+}
+const shotsFor = (item, mp) => Promise.all(item.d.photos.slice(0, SITES[mp].photos).map((p) => shot(p, SITES[mp].shape)));
+const warm = (item, mp) => { if (item && SITES[mp]) shotsFor(item, mp).catch(() => {}); }; // a photo that can't be read is reported when its turn comes
 const formFor = async (state, item, mp, press) => {
-  const d = item.d, photos = [], lead = normalize(d.description).startsWith(normalize(item.title));
-  for (const p of d.photos.slice(0, SITES[mp].photos)) photos.push(await toBase64(p, 1600, SITES[mp].shape));
+  const d = item.d, photos = await shotsFor(item, mp), lead = normalize(d.description).startsWith(normalize(item.title));
   // Depop has no title box, so the title leads the description, unless it is there already.
   const description = MARKETS[mp].titleMax || lead ? d.description : [item.title, d.description].filter(Boolean).join('\n\n');
   return { title: MARKETS[mp].titleMax ? item.title : '', description, price: cat.priceFor(state, item, mp), photos, press, picks: sitePicks(d, mp), choose: [siteGaps(d, mp).includes('a category') && 'Category first: other boxes, such as size, can stay closed until then', d.weightOz && `Weight: ${d.weightOz} oz`].filter(Boolean) };
@@ -708,61 +771,96 @@ async function watchForm(tabId, itemId, mp, oldId) {
 }
 
 // Looks for the item on your own listings page there. Returns its listing number when there is exactly one new match.
-async function findListed(state, item, mp, oldId) {
-  const page = await withTab(state.settings.markets[mp].listUrl, (tab) => inPage(tab, extractPage));
+const myListings = (state, mp) => withPinned(state.settings.markets[mp].listUrl, (tab) => inPage(tab, extractPage));
+async function findListed(state, item, mp, oldId, page) {
+  page ||= await myListings(state, mp);
   const known = new Set([oldId, ...state.items.map((i) => i.links[mp]?.id)]), title = normalize(item.title);
   const ids = new Set(page.rows.filter((r) => r.texts.some((x) => normalize(x).startsWith(title))).flatMap((r) => r.hrefs.map((h) => listingId(mp, h))).filter((id) => id && !known.has(id)));
   return ids.size === 1 ? [...ids][0] : null;
 }
 
-// Fills the site's form out of sight and presses List only when every box was read back. Anything else is kept open for you.
-async function listOn(state, item, job) {
+// Listings that went up without showing their number. One look at your listings page finds them all, after the last item.
+const unlinked = [];
+async function linkUp() {
+  for (const [mp, list] of Map.groupBy(unlinked.splice(0), (x) => x.mp)) {
+    let left = list.map((x) => x.id);
+    for (let n = 0; n < 2 && left.length; n++) {
+      if (n) await sleep(5000); // a new listing can take a moment to show up
+      await tell('Saving the links');
+      const page = await myListings(await load(), mp).catch(() => null), still = [];
+      for (const itemId of page ? left : []) {
+        const state = await load(), item = cat.findItem(state, itemId), id = item && !item.links[mp] && await findListed(state, item, mp, null, page);
+        if (id) await change((s) => { const i = cat.findItem(s, itemId); if (i?.markets.includes(mp)) i.links[mp] = { id, url: listingUrl(mp, id) }; });
+        else if (item && !item.links[mp]) still.push(itemId);
+      }
+      if (page) left = still;
+    }
+    if (left.length) await note(mp, `${left.length} new ${left.length === 1 ? 'listing is' : 'listings are'} up without a link here. Open your listings page there once to add ${left.length === 1 ? 'it' : 'them'}.`);
+  }
+}
+
+// Fills the site's form out of sight and presses List only when every box was read back. Anything else waits for you under Needs you.
+async function listOn(state, item, job, next) {
   const { mp } = job, name = MARKETS[mp].name, oldId = job.type === 'relist' ? item.links[mp]?.id : null;
   if (job.pressed) {
     const id = await findListed(state, item, mp, oldId);
     if (id) return { id };
     throw new NeedsYou(`List was already pressed on ${name}, and Flow State can’t find the listing. Check ${name} before listing it again.`);
   }
-  const tab = await openQuiet(MARKETS[mp].newUrl);
-  let keep = false;
-  const yours = async (why) => { keep = true; await watchForm(tab.id, item.id, mp, oldId); await setJob(job.id, { tab: tab.id }); throw new NeedsYou(why); };
-  try {
-    await waitForLoad(tab.id);
-    const r = await inPage(tab.id, fillForm, await formFor(state, item, mp, true));
-    if (r.problem) await yours(r.problem);
-    if (r.todo.length) await yours(`Filled in, except: ${r.todo.join(', ')}. What Flow State saw: ${r.seen.join('; ').replace(/\.$/, '')}.${r.todo.includes('brand') ? ` To fix the brand, press Finish on ${name} and change Brand under ${name}.` : ''}`);
+  const yours = (why) => { throw new NeedsYou(why); };
+  const form = formFor(state, item, mp, true); // the photos are made ready while the page loads
+  form.catch(() => {});
+  return withPinned(MARKETS[mp].newUrl, async (tab) => {
+    await tell('Filling in the form');
+    const data = await form;
+    if (next) warm(cat.findItem(state, next.itemId), next.mp);
+    const r = await inPage(tab, fillForm, data);
+    if (r.problem) yours(r.problem);
+    if (r.todo.length) yours(`Filled in, except: ${r.todo.join(', ')}. What Flow State saw: ${r.seen.join('; ').replace(/\.$/, '')}.${r.todo.includes('brand') ? ` To fix the brand, press Finish on ${name} and change Brand under ${name}.` : ''}`);
     // Saved before pressing, so a crash can never lead to two listings of the same item.
     await setJob(job.id, { pressed: true });
-    const p = await inPage(tab.id, pressList, LIST[mp]).catch(() => ({ ok: true })); // the page moving on means it was pressed
-    if (!p.ok) { await setJob(job.id, { pressed: false }); await yours(p.why); }
+    await tell('Pressing List');
+    const p = await inPage(tab, pressList, LIST[mp]).catch(() => ({ ok: true })); // the page moving on means it was pressed
+    if (!p.ok) { await setJob(job.id, { pressed: false }); yours(p.why); }
+    await tell('Checking that it’s up');
     let said = false, bad = '';
-    for (let i = 0; i < 50; i++) {
-      await sleep(1000);
-      const url = (await chrome.tabs.get(tab.id)).url, id = listingId(mp, url);
+    for (const at = Date.now(); Date.now() - at < 50000;) {
+      await sleep(200);
+      const url = (await chrome.tabs.get(tab)).url, id = listingId(mp, url);
       if (id && id !== oldId && !/\/edit|\/create|\/new\b/.test(new URL(url).pathname)) return { id, note: r.skipped.join(', ') };
-      const now = await inPage(tab.id, listedYet).catch(() => ({}));
+      const now = await inPage(tab, listedYet).catch(() => ({}));
       said ||= !!now.yes; bad = now.bad || '';
       if (said || !isPage(url, MARKETS[mp].newUrl)) break;
-      if (bad && i > 9) break;
+      if (bad && Date.now() - at > 10000) break;
     }
-    const id = await findListed(state, item, mp, oldId).catch(() => null);
+    if (said && job.type === 'list') { unlinked.push({ id: item.id, mp }); return { note: r.skipped.join(', '), later: true }; }
+    let id = await findListed(state, item, mp, oldId).catch(() => null);
+    for (let n = 0; n < 2 && !id && !said; n++) { await sleep(n ? 10000 : 4000); id = await findListed(state, item, mp, oldId).catch(() => null); } // a new listing can take a moment to show up
     if (id || said) return { id, note: r.skipped.join(', ') };
-    await yours(`List was pressed, but ${name} didn’t confirm it.${bad ? ` The page says: ${bad}` : ''} Check ${name} before trying again.`);
-  } finally { if (!keep) await chrome.tabs.remove(tab.id).catch(() => {}); }
+    yours(`List was pressed, but ${name} didn’t confirm it.${bad ? ` The page says: ${bad}` : ''} Check ${name} before trying again.`);
+  });
 }
 
-// New listings go to two marketplaces at a time, never two on the same one. Everything else, such as removals, stays one at a time.
+// What the pinned tab is busy with, shown in Flow State while it works.
+let doing = null, did = 0, askedFor = false;
+const tell = (step) => chrome.storage.session.set({ doing: { ...doing, step } });
+
+// One job at a time, because they share the pinned tab.
 async function runJobs(until, type) {
-  const busy = new Set();
-  await Promise.all([runLane(until, type, busy), !type && runLane(until, 'list', busy)]);
+  try { await workThrough(until, type); if (unlinked.length) await linkUp().catch(() => {}); } finally { doing = null; await closePinned(); await chrome.storage.session.remove('doing'); }
+  if (askedFor) { askedFor = false; syncDevices(); } // your phone is waiting to hear
 }
-async function runLane(until, type, busy) {
+async function workThrough(until, type) {
   for (;;) {
     const state = await load();
     if (state.settings.paused || Date.now() > until) return;
-    const job = await change((s) => { const j = cat.nextJob(s, Date.now(), type, busy); if (j) { j.status = 'running'; busy.add(j.mp); } return j && { ...j }; });
-    if (!job) return;
-    try { await doJob(job); await change((s) => cat.endJob(s, job.id)); }
+    const job = await change((s) => { const j = cat.nextJob(s, Date.now(), type); if (j) j.status = 'running'; return j && { ...j }; });
+    if (!job) { did = 0; return; }
+    const rest = state.jobs.filter((j) => j.id !== job.id && j.status === 'waiting' && j.runAt <= Date.now()), after = rest.length;
+    askedFor ||= !!job.ask;
+    doing = { id: job.id, mp: job.mp, type: job.type, title: cat.findItem(state, job.itemId)?.title || 'Item', n: ++did, of: did + after };
+    await tell(job.type === 'delist' ? 'Removing it' : 'Opening the page');
+    try { await doJob(job, cat.nextJob({ jobs: rest.filter((j) => j.type !== 'delist') })); await change((s) => cat.endJob(s, job.id)); }
     catch (e) {
       const needsYou = e instanceof NeedsYou;
       // One notice per marketplace, so listing in bulk never fills the screen with them.
@@ -771,7 +869,7 @@ async function runLane(until, type, busy) {
         cat.endJob(s, job.id, e.message, { retry: !!e.retry, needsYou });
         cat.log(s, job.mp, `${job.type}: ${e.message}`, !needsYou);
       });
-    } finally { busy.delete(job.mp); }
+    }
   }
 }
 
@@ -781,7 +879,7 @@ async function openFilled(id, mp, relist) {
   if (!item) throw new Error('That item no longer exists.');
   if (item.status === 'sold') throw new Error('This item has already sold.');
   if (!SITES[mp]) throw new Error('Connect eBay in Settings first.');
-  const data = await formFor(state, item, mp, false), tab = await openQuiet(MARKETS[mp].newUrl);
+  const data = await formFor(state, item, mp, false), tab = await chrome.tabs.create({ url: MARKETS[mp].newUrl, active: false, windowId: await front() }); // yours: it stays open
   await watchForm(tab.id, id, mp, relist ? item.links[mp]?.id : null);
   await bringUp(tab.id);
   await waitForLoad(tab.id);
@@ -1209,6 +1307,8 @@ async function tick({ sales = false, rules = true } = {}) {
     working = false;
     await chrome.storage.session.remove('busy');
   }
+  const left = await load();
+  if (!left.settings.paused && cat.nextJob(left)) setTimeout(() => tick({ rules: false }), 0); // a long batch, or something queued meanwhile, goes straight on
   return {};
 }
 
@@ -1259,10 +1359,16 @@ chrome.notifications.onClicked.addListener((id) => { chrome.notifications.clear(
 // Learns from pages you open yourself: sold pages, your listings, and a listing you just published.
 const reading = new Set();
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  const parcel = info.status === 'complete' && !reading.has(tabId) && tab.url && ship.trackPage(tab.url);
+  if (parcel && ship.undelivered(await load()).some((x) => x.ship.no === parcel.no) && tabId !== (await chrome.storage.session.get('workTab')).workTab) {
+    reading.add(tabId);
+    try { await readCarrier(tabId, parcel.no); } catch { /* You closed it. */ } finally { reading.delete(tabId); }
+    return;
+  }
   const mp = tab.url && marketFromUrl(tab.url);
   if (!mp) return;
-  const { fills = {}, workTab, helpWin } = await chrome.storage.session.get(['fills', 'workTab', 'helpWin']);
-  if (tabId === workTab) return;
+  const { fills = {}, workTab, pinTab, helpWin } = await chrome.storage.session.get(['fills', 'workTab', 'pinTab', 'helpWin']);
+  if (tabId === workTab || tabId === pinTab) return;
 
   const fill = fills[tabId];
   const id = fill && fill.mp === mp && listingId(mp, tab.url);
@@ -1305,6 +1411,7 @@ const devices = deviceSync({
 });
 async function syncDevices() {
   const cfg = await cloud.config(), info = cfg && await devices.run(cfg);
+  if (info?.asks) tick({ rules: false }); // your phone asked for something to be listed
   if (cfg && cfg.url !== SHARED_AI && !info.error && !(await chrome.storage.local.get('syncHome')).syncHome) await startSync().catch(() => {}); // not signed in, or no connection: the next sync tries again
   return info;
 }
@@ -1365,7 +1472,8 @@ if (WEB) {
   chrome.storage.onChanged.addListener((c) => { if (c.state) { clearTimeout(timer); timer = setTimeout(syncDevices, 3000); } });
   addEventListener('online', syncDevices);
   document.addEventListener('visibilitychange', syncDevices);
-  setInterval(() => { if (!document.hidden) syncDevices(); }, 60000);
+  let turn = 0;
+  setInterval(async () => { if (!document.hidden && (++turn % 4 === 0 || (await load()).asks.some(cat.askOpen))) syncDevices(); }, 15000); // more often while you wait for a listing
   syncDevices();
 }
 
@@ -1406,6 +1514,8 @@ const EDITS = {
   retryJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j) shut(j.tab); if (j) Object.assign(j, { status: 'waiting', tries: 0, runAt: Date.now(), error: '', ...(m.again && { pressed: false }), ...(m.press && { press: true }) }); },
   cancelJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j && j.status !== 'running') { shut(j.tab); j.status = 'cancelled'; } },
   cancelJobs: (s, m) => { for (const j of s.jobs) if (m.ids.includes(j.id) && ['needs you', 'failed'].includes(j.status)) { shut(j.tab); j.status = 'cancelled'; } },
+  askList: (s, m) => cat.askList(s, m.ids, m.markets, m.runAt),
+  askStop: (s, m) => { for (const a of s.asks) if (m.ids.includes(a.id)) a.stop = true; },
   addItems: (s, m) => cat.addItems(s, m.items),
   addPosted: (s, m) => social.addPosted(s, m.posts),
   socialAuto: (s, m) => { s.settings.social.dailyPages = !!m.on; s.settings.social.wait = {}; },
@@ -1441,6 +1551,7 @@ const TASKS = {
   },
   syncOn: (m) => joinSync(m),
   syncNow: () => syncDevices(),
+  warm: async (m) => { const item = cat.findItem(await load(), m.id); for (const mp of m.markets) warm(item, mp); }, // you are about to list it
   makePair: () => makePair(),
   logIn: (m) => logIn(m),
   logOut: () => logOut(),

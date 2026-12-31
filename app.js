@@ -21,8 +21,9 @@ import { socialPage } from './social.js';
 import { bulkPage, bulkPhotos } from './bulk.js';
 import { subsPage } from './subs.js';
 import { finderPage } from './finder.js';
+import { toSvg, workroom, spark } from './lib/scene.js';
 import { valuePage, pricer } from './value.js';
-import { STEPS, CARRIERS, toShip, onTheWay, trackUrl, untracked, orderPage, askQr, noLabel } from './lib/shipping.js';
+import { STEPS, CARRIERS, toShip, onTheWay, trackUrl, untracked, undelivered, orderPage, askQr, noLabel } from './lib/shipping.js';
 import { listPhotos, estimate, COUNTS } from './lib/finder.js';
 import { cleanUrl, keysFor, makeCode, newKey, readCode } from './lib/cloud.js';
 import { STATES, TELLS, byPlace } from './lib/places.js';
@@ -48,7 +49,7 @@ let tab = 'home';
 const name = (mp) => MARKETS[mp]?.name || 'In person';
 const social = socialPage({ act, toast, modal, closeModal: () => closeModal(), leaveModal: () => leaveModal(), setGuard: (f) => { guard = f; }, slow: (...a) => slow(...a), getState: () => state, go: (id) => go(id) });
 const bulk = bulkPage({ act, toast, modal, closeModal: () => closeModal(), slow: (...a) => slow(...a), getState: () => state, go: (id) => go(id), refresh: () => refresh(), openSetting: (id) => openSetting(id), spreadsheet: () => manyDialog(),
-  ebayOn: () => !!keys.ebayRefresh, saved: (ids, to) => { showDrafts(); if (to) listDialog(ids, [...new Set([...to.values()].flat())], to); } });
+  ebayOn: () => WEB || !!keys.ebayRefresh, saved: (ids, to) => { showDrafts(); if (to) listDialog(ids, [...new Set([...to.values()].flat())], to); } });
 
 const subs = subsPage({ act, toast, modal, closeModal: () => closeModal(), getState: () => state, statement: (mode) => statementDialog(mode), go: (id, stay) => { const y = scrollY; go(id); if (stay) scrollTo(0, y); } });
 
@@ -63,9 +64,11 @@ const value = valuePage({ act, toast, modal, closeModal: () => closeModal(), get
 const phone = PHONE && (await import('./phone.js')).phonePages({ canDev: () => canDevelop(keys), icons: ICONS, toast, modal, closeModal: () => closeModal(), getState: () => state, go: (id) => go(id), openSetting: (id) => openSetting(id), addItem: (start) => editor(null, start),
   openFinder: (id) => { finderTab = id; go('finder'); }, redraw: () => { if (tab === 'write') render(); } });
 const quick = PHONE && (await import('./quick.js')).quickPage({ toast, getState: () => state, showDrafts: () => showDrafts(), redraw: () => { if (tab === 'quick') { const y = scrollY; render(); scrollTo(0, y); } },
-  openItem: async (id) => { await refresh(); editor(cat.findItem(state, id)); } });
-const finderPart = () => (finderTab === 'value' ? value.view() : finderTab === 'lists' ? finder.lists() : finder.view());
-const viewFinder = () => (PHONE ? (finderTab === 'start' ? phone.start() : [phone.back(), ...finderPart()]) : [segments('Inventory Finder', [['value', 'Identify & Value'], ['brands', 'Trending Brands'], ['lists', 'Sourcing Lists']], finderTab, (k) => { finderTab = k; render(); }), ...finderPart()]);
+  openItem: async (id) => { await refresh(); editor(cat.findItem(state, id)); }, list: async (ids) => { await refresh(); listDialog(ids, state.settings.listing.sites.length ? state.settings.listing.sites : undefined); } });
+const finderPart = (tabs) => (finderTab === 'value' ? value.view(tabs) : finderTab === 'lists' ? finder.lists(tabs) : finder.view(tabs));
+const viewFinder = () => (PHONE ? (finderTab === 'start' ? phone.start() : [phone.back(), ...finderPart()]) : finderPart(finderTabs()));
+const FINDER = [['value', 'Identify & Value', 'M4 8h3l2-3h6l2 3h3v11H4ZM12 10a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7Z'], ['brands', 'Trending Brands', 'm3 17 6-6 4 4 8-8M15 7h6v6'], ['lists', 'Sourcing Lists', 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01']];
+const finderTabs = () => el('div', { id: 'finder-tabs' }, segments('Inventory Finder', FINDER.map(([k, l, d]) => [k, [icon(d), l]]), finderTab, (k) => { finderTab = k; render(); document.querySelector('#finder-tabs [aria-pressed=true]')?.focus(); }));
 
 // ---------- Easy mode (Settings > Appearance) ----------
 
@@ -114,10 +117,11 @@ let period = '30';
 const periodDates = ['', ''];
 const whole = (n) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: n % 1 ? 2 : 0 });
 const checkSales = () => !WEB && el('button', { type: 'button', class: 'primary', disabled: busy, onclick: () => act('checkNow', {}, 'Checking your marketplaces. This can take a minute.') }, busy ? 'Checking…' : 'Check sales');
-const tiles = (list) => el('div', { class: `stats${list.length === 3 ? ' three' : ''}` }, list.map(([label, value, now, before]) => {
+const tiles = (list) => el('div', { class: `stats${list.length === 3 ? ' three' : ''}` }, list.map(([label, value, now, before, mark, trend]) => {
   const change = before > 0 && now != null ? Math.round(((now - before) / before) * 100) : null;
-  return el('div', {}, el('span', { class: 'muted' }, label), el('b', {}, String(value)), change != null && el('span', { class: `change ${change < 0 ? 'down' : change ? 'up' : ''}`, title: 'Compared with the same length of time before' }, `${change < 0 ? '↓' : change ? '↑' : ''} ${Math.abs(change)}%`));
+  return el('div', {}, mark && el('span', { class: 'mark' }, icon(mark)), el('span', { class: 'muted' }, label), el('b', {}, String(value)), change != null && el('span', { class: `change ${change < 0 ? 'down' : change ? 'up' : ''}`, title: 'Compared with the same length of time before' }, `${change < 0 ? '↓' : change ? '↑' : ''} ${Math.abs(change)}%`), trend && spark(trend));
 }));
+const titled = (d, text) => el('h2', { class: 'grow' }, icon(d), text); // the picture shows only on the PC Dashboard
 function revenueChart() {
   const edges = cat.periodEdges(period, Date.now(), periodDates), size = cat.periodSize(period, edges);
   const label = (t) => new Date(t).toLocaleDateString('en-US', size ? { month: 'short', day: 'numeric' } : { month: 'short', year: edges.length > 13 ? '2-digit' : undefined });
@@ -129,7 +133,6 @@ function attention() {
   const c = needs(), s = state.settings;
   return [
     c.sales > 0 && [`${plural(c.sales, 'sale')} to finish or confirm`, 'Open sales', 'sales'],
-    toShip(state).length > 0 && [`${plural(toShip(state).length, 'order')} to ship`, 'Open To ship', 'ship'],
     c.todo > 0 && [`${plural(c.todo, 'listing job')} ${c.todo === 1 ? 'needs' : 'need'} you`, 'Open listings', 'todo'],
     c.social > 0 && [`${plural(c.social, 'social post')} ${c.social === 1 ? 'needs' : 'need'} you`, 'Open social', 'social'],
     ...[['Nifty', state.nifty, 'nifty'], ['Gmail', state.mail, 'gmail']].map(([n, x, id]) => x.on && x.status !== 'ok' && x.detail && [`${n}: ${x.detail}`, 'Open settings', 'settings', id]),
@@ -153,7 +156,7 @@ function goalsSection() {
       el('span', { class: done ? 'good' : 'muted' }, done ? 'Goal reached' : `${togo} to go, ${days} left. ${(p.days > 1 && pace) || ''}`),
       p.unpriced > 0 && el('div', { class: 'muted' }, `${plural(p.unpriced, 'sale')} with no price ${p.unpriced === 1 ? 'isn’t' : 'aren’t'} counted.`));
   };
-  return [el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Goals'), state.goals.length > 0 && button('Add a goal', () => goalDialog(), 'plain')),
+  return [el('div', { class: 'row' }, titled('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 12h.01', 'Goals'), state.goals.length > 0 && button('Add a goal', () => goalDialog(), 'plain')),
     state.goals.length ? el('div', { class: 'goals' }, state.goals.map(card)) : el('div', { class: 'panel row' }, el('span', { class: 'muted grow' }, 'Pick a number to aim for, like $1,500 profit a month.'), button('Add a goal', () => goalDialog(), 'primary'))];
 }
 function goalDialog(g) {
@@ -176,6 +179,12 @@ function goalDialog(g) {
   show(); target.focus();
 }
 
+/** Orders to send come first on the Dashboard. */
+function shipFirst() {
+  const todo = toShip(state), all = () => go('ship');
+  return todo.length ? [el('div', { class: 'row shipfirst' }, titled(ICONS.inventory, `Orders to ship (${todo.length})`), button(todo.length > 3 ? `See all ${todo.length}` : 'Open To ship', all, 'plain')), el('div', { class: 'sales parcels' }, todo.slice(0, 3).map((s) => parcel(s)))] : [];
+}
+
 function viewHome() {
   const edges = cat.periodEdges(period, Date.now(), periodDates), from = edges[0], to = edges.at(-1);
   const r = cat.report(state, from, to), was = cat.reportBefore(state, from, to);
@@ -183,23 +192,28 @@ function viewHome() {
   const range = periodPicker(Object.entries(cat.PERIODS).map(([k, [l]]) => [k, l]), period, periodDates, (v) => { period = v; });
   const recent = state.sales.filter((x) => ['open', 'review', 'done'].includes(x.state)).sort((a, b) => b.foundAt - a.foundAt).slice(0, 5);
   const today = (PHONE || easy()) && cat.report(state, new Date().setHours(0, 0, 0, 0), Date.now() + 1);
-  const needsYou = [el('h2', {}, 'Needs you'),
+  const plain = PHONE || easy(), each = plain ? [] : edges.slice(1).map((e, i) => cat.report(state, edges[i], e));
+  const needsYou = [titled('M6 17V11a6 6 0 0 1 12 0v6l2 2H4ZM10 22h4', 'Needs you'),
     todo.length ? el('div', { class: 'sales' }, todo.map(([text, label, to, part]) => el('div', { class: 'need' }, el('span', { class: 'grow' }, text), button(label, () => { if (to === 'social') social.show('waiting'); if (part) openSetting(part); else go(to); })))) : el('div', { class: 'panel' }, el('span', { class: 'state good' }, 'Nothing needs you right now.'))];
-  return [
-    el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, `${hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}${who && `, ${who}`}!`), el('p', { class: 'muted' }, `Here’s how ${me.shop || 'your business'} is doing.`)), !PHONE && !easy() && range, checkSales()),
+  const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening', about = el('p', { class: 'muted' }, `Here’s how ${me.shop || 'your business'} is doing.`);
+  const page = [
+    plain ? el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, `${hello}${who && `, ${who}`}!`), about), checkSales())
+      : el('div', { class: 'top workbanner' }, el('div', { class: 'heading' }, el('h1', {}, hello, who && [', ', el('em', {}, who)], '!'), about, el('div', { class: 'row' }, range, checkSales())), workroom({ bars: cat.revenueByEdge(state, cat.periodEdges('30')).slice(-14), orders: toShip(state).length, hour })),
     moving(),
+    ...shipFirst(),
     subs.due(),
     ...(PHONE || easy() ? [tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['To ship', toShip(state).length]]), ...needsYou, !easy() && el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'How you’re doing'), range)] : []),
     canJoin(keys) && el('div', { class: 'panel' }, el('h3', {}, 'Create your account'), el('p', { class: 'muted' }, 'It turns on AI and keeps your phone and PC the same.'), el('div', { class: 'foot' }, button('Create account', () => go('account'), 'primary'))),
     !state.items.length && el('div', { class: 'panel' }, el('h3', {}, 'Start with your items'), WEB ? !PHONE ? [el('p', { class: 'muted' }, 'To connect your stores, add the Flow State extension to this browser, then sign in there too. Here you can add items yourself, value finds and see your numbers.'), el('div', { class: 'foot' }, button('Get the extension', getExtension, 'primary'))] : syncOn() ? el('p', { class: 'muted' }, 'Items you add here or on your PC show up on both.') : [el('p', { class: 'muted' }, 'Turn on Phone and PC sync to bring them over from your PC.'), button('Open sync', () => openSetting('sync'), 'primary')] : [el('p', { class: 'muted' }, 'Connect a store and Flow State reads what you have for sale. You can also connect Nifty, or import a CSV.'), el('div', { class: 'foot' }, button('Connect a store', () => go('account'), 'primary'), button('Connect Nifty', () => openSetting('nifty')), button('Go to Inventory', () => go('inventory')))]),
-    ...tucked('homemore', 'More numbers', easy() && range, tiles([['Total sales', usd(r.revenue), r.revenue, was?.revenue], ['Items sold', r.sales, r.sales, was?.sales], ['Profit', usd(r.profit), r.profit, was?.profit], ['Active items', state.items.filter((i) => i.status === 'active' && i.markets.length).length]]),
+    ...tucked('homemore', 'More numbers', easy() && range, tiles([['Total sales', usd(r.revenue), r.revenue, was?.revenue, ICONS.money, each.map((x) => x.revenue)], ['Items sold', r.sales, r.sales, was?.sales, ICONS.sales, each.map((x) => x.sales)], ['Profit', usd(r.profit), r.profit, was?.profit, 'm3 17 6-6 4 4 8-8M15 7h6v6', each.map((x) => x.profit)], ['Active items', state.items.filter((i) => i.status === 'active' && i.markets.length).length, null, null, ICONS.todo]]),
     gapsRow(r),
     ...goalsSection(),
     edges.length > 2 && el('div', { class: 'panel', style: 'margin-top:12px' }, el('h3', {}, 'Revenue'), r.revenue > 0 ? revenueChart() : el('p', { class: 'empty' }, 'No priced sales in this period.'))),
     ...(PHONE || easy() ? [] : needsYou),
-    el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), recent.length > 0 && button('See all sales', () => go('sales'), 'plain')),
+    el('div', { class: 'row' }, titled(ICONS.sales, 'Recently sold'), recent.length > 0 && button('See all sales', () => go('sales'), 'plain')),
     recent.length ? el('div', { class: 'sales' }, recent.map(saleRow)) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
   ];
+  return plain ? page : [el('div', { class: 'dash' }, page)];
 }
 
 // ---------- Sales ----------
@@ -422,9 +436,9 @@ function viewShip() {
     way.length > 0 && [el('h2', {}, `Shipped (${way.length})`), el('div', { class: 'sales parcels' }, way.map((s) => parcel(s, true)))],
     (WEB || state.mail.on) && noLabel(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(noLabel(state).length, 'order')} without a label yet. eBay, Poshmark and Depop send them by email, and new ones come in by themselves.`),
       slow('Find labels', 'Reading emails…', () => withGmail('Shipping labels come from your shops’ emails, so this device needs to read them.', 'ship', async () => { const n = await send('findLabels'); await refresh(); render(); toast(n ? `Found ${plural(n, 'label')}.` : 'No labels in your emails for these orders.'); }))),
-    !WEB && untracked(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(untracked(state).length, 'order')} without a tracking number. Look now reads the order pages in a minimized window.`),
-      slow('Look now', 'Reading order pages…', async () => { const { found, left, why } = await send('findTracking'); await refresh(); render(); toast(`${found ? `Found ${plural(found, 'tracking number')}.` : 'No new tracking numbers.'}${why ? ` ${why}` : left ? ` ${plural(left, 'order')} ${left === 1 ? 'doesn’t' : 'don’t'} show one yet.` : ''}`, !!why && !found); })),
-    el('p', { class: 'muted' }, 'Updated with every sales check, and from marketplace emails when Gmail is connected. If a site doesn’t say an order was shipped, choose Already shipped. Add the tracking number for a direct link to the carrier. Sales in person don’t show here.'),
+    !WEB && (untracked(state).length > 0 || undelivered(state).length > 0) && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, 'See where every parcel is now. Check tracking reads the order and carrier pages in a minimized window, and moves each parcel to where the carrier says it is.'),
+      slow('Check tracking', 'Checking parcels…', async () => { const { found, moved, left, why } = await send('findTracking'); await refresh(); render(); toast(`${moved ? `${plural(moved, 'parcel')} moved along. ` : ''}${found ? `Found ${plural(found, 'tracking number')}.` : moved ? '' : 'Nothing new.'}${why ? ` ${why}` : left ? ` ${plural(left, 'order')} ${left === 1 ? 'doesn’t' : 'don’t'} show one yet.` : ''}`, !!why && !found && !moved); })),
+    el('p', { class: 'muted' }, 'Updated with every sales check, and from marketplace emails when Gmail is connected. Opening Track updates that parcel too. If a site doesn’t say an order was shipped, choose Already shipped. Sales in person don’t show here.'),
   ].flat();
 }
 
@@ -512,7 +526,7 @@ function itemTable() {
           el('td', {}, el('div', { class: 'thumb' }, i.d.photos[0] ? photo(i.d.photos[0]) : icon(ICONS.inventory))), el('td', {}, nameOf(i)), el('td', {}, chipsOf(i)), el('td', { class: 'num' }, usd(i.d.price)), el('td', {}, actsOf(i))))))) : el('div', { class: 'panel empty' }, !state.items.length ? 'No items yet. Import a CSV or add your first item.' : filter.status === 'draft' && !filter.q ? 'Everything you own is listed somewhere.' : 'No items match.'),
     list.length > drawn && el('div', { class: 'foot' }, button(`Show ${Math.min(PAGE, list.length - drawn)} more`, () => { drawn += PAGE; refreshTable(); }), button(`Show all ${list.length}`, () => { drawn = Infinity; refreshTable(); }, 'plain')),
     el('p', { class: 'muted' }, `${list.length} of ${state.items.length} items`),
-    picked.size > 0 && el('div', { class: 'panel row pickbar', role: 'group', 'aria-label': 'Selected items' }, el('b', {}, `${picked.size} selected`), !WEB && [button('List on…', () => listDialog([...picked]), 'primary'), button('Remove from…', () => delistDialog([...picked]))], button('Change price', priceDialog), button('Add label', labelDialog), button('Delete', () => deleteDialog([...picked]), 'danger push')),
+    picked.size > 0 && el('div', { class: 'panel row pickbar', role: 'group', 'aria-label': 'Selected items' }, el('b', {}, `${picked.size} selected`), button('List on…', () => listDialog([...picked]), 'primary'), !WEB && button('Remove from…', () => delistDialog([...picked])), button('Change price', priceDialog), button('Add label', labelDialog), button('Delete', () => deleteDialog([...picked]), 'danger push')),
   ].flat().filter(Boolean);
 }
 const BIN = 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3';
@@ -540,7 +554,7 @@ function viewInventory() {
       await act('importItems', { items }, (r) => `${r.added} added, ${r.updated} updated${skipped ? `, ${skipped} without a title skipped` : ''}.`);
     } catch (err) { toast(err.message, true); }
   } });
-  const extras = [dropdown('files', WEB ? 'Files' : niftyBusy ? 'Syncing…' : 'Sync and files', [!WEB && (state.nifty.on ? [niftyBusy ? 'Syncing Nifty…' : 'Sync Nifty now', niftySync, niftyBusy] : ['Connect Nifty', () => openSetting('nifty')]), ['Import CSV', () => csv.click()], ['Export CSV', () => download(`tinyhub-items-${new Date().toLocaleDateString('en-CA')}.csv`, new Blob([itemsToCsv(state.items)], { type: 'text/csv' }))]].filter(Boolean)), !WEB && button('Bulk add', () => go('bulk'))];
+  const extras = [dropdown('files', WEB ? 'Files' : niftyBusy ? 'Syncing…' : 'Sync and files', [!WEB && (state.nifty.on ? [niftyBusy ? 'Syncing Nifty…' : 'Sync Nifty now', niftySync, niftyBusy] : ['Connect Nifty', () => openSetting('nifty')]), ['Import CSV', () => csv.click()], ['Export CSV', () => download(`tinyhub-items-${new Date().toLocaleDateString('en-CA')}.csv`, new Blob([itemsToCsv(state.items)], { type: 'text/csv' }))]].filter(Boolean)), button('Bulk add', () => go('bulk'))];
   const chores = [dupes.length > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${dupes.length} possible duplicate${dupes.length > 1 ? 's' : ''}`), button('Review', () => dupeDialog())),
     noCost > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${plural(noCost, 'item')} ${noCost === 1 ? 'has' : 'have'} no cost yet`), button('Add costs', () => costDialog()))];
   const picks = [pick('mp', [['', 'Any marketplace'], ['!all', 'Not listed'], ...MARKET_IDS.map((m) => [m, `On ${name(m)}`]), ...MARKET_IDS.map((m) => [`!${m}`, `Not on ${name(m)}`])], 'Marketplace'),
@@ -627,8 +641,17 @@ const checked = (f) => MARKET_IDS.filter((mp) => f.elements[mp].checked);
 
 // The final button on sites without an official connection. Remembered, and off until you turn it on.
 const pressCheck = () => el('div', {}, check('press', 'Press List for me', state.settings.press), el('p', { class: 'muted' }, 'Off: Flow State fills each form and you press List. On: it presses List too, and stops if anything didn’t fill in. Poshmark, Mercari, Depop, Vinted and Facebook have no open seller connection and restrict bots, so an account could be limited. Connected eBay always lists by itself.'));
+// Away from the extension, your computer does the listing, and it always presses List: nobody is there to do it.
+const viaPc = () => el('p', { class: 'muted' }, 'Your computer does the listing: it fills in each form and presses List for you, as soon as its browser is open. Poshmark, Mercari, Depop, Vinted and Facebook restrict bots, so an account could be limited.');
+const pressing = (f) => WEB || f.elements.press.checked;
+const askGaps = (i, mp) => cat.gaps(state, i, mp).filter((g) => !WEB || g !== 'an eBay category'); // your computer looks that one up
 // Lists items now or later. Nothing opens unless a site needs you.
 async function queueListing(jobs, runAt, press) {
+  if (WEB) {
+    for (const { ids, mp } of jobs) if (!await act('askList', { ids, markets: [mp], runAt })) return false;
+    toast(synced.at && !synced.error ? 'Sent to your computer. You can follow it here.' : 'Saved. It goes to your computer as soon as you’re online and signed in here.');
+    return true;
+  }
   if (press !== state.settings.press) await act('saveSettings', { settings: { press } });
   for (const { ids, mp } of jobs) if (!await act('addJobs', { ids, markets: [mp], job: 'list', runAt, press })) return false;
   const now = runAt <= Date.now();
@@ -648,18 +671,19 @@ function listDialog(ids, sites, to) {
     const markets = checked(f);
     if (!markets.length) return toast('Pick at least one marketplace.', true);
     const when = f.elements.when.value ? new Date(f.elements.when.value).getTime() : Date.now();
-    if (!await queueListing(markets.map((mp) => ({ mp, ids: items.filter((i) => goes(i, mp)).map((i) => i.id) })), when, f.elements.press.checked)) return;
+    if (!await queueListing(markets.map((mp) => ({ mp, ids: items.filter((i) => goes(i, mp)).map((i) => i.id) })), when, pressing(f))) return;
     closeModal(); picked.clear(); go('todo');
   } }, marketChecks((mp) => (!sites || sites.includes(mp)) && items.some((i) => !i.markets.includes(mp))),
-  field('When', el('input', { name: 'when', type: 'datetime-local' }), 'Leave empty to start now.'), el('div', { style: 'margin-top:14px' }, pressCheck()), gaps,
+  field('When', el('input', { name: 'when', type: 'datetime-local' }), 'Leave empty to start now.'), el('div', { style: 'margin-top:14px' }, WEB ? viaPc() : pressCheck()), gaps,
   el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Add to queue'), button('Cancel', closeModal)));
   const show = () => gaps.replaceChildren(...items.flatMap((i) => {
-    const need = [...new Set(checked(f).filter((mp) => goes(i, mp)).flatMap((mp) => (f.elements.press.checked ? cat.gaps : cat.missing)(state, i, mp).map((g) => (g === 'a category' ? `${g} for ${name(mp)}` : g))))];
+    const need = [...new Set(checked(f).filter((mp) => goes(i, mp)).flatMap((mp) => (pressing(f) ? askGaps(i, mp) : cat.missing(state, i, mp)).map((g) => (g === 'a category' ? `${g} for ${name(mp)}` : g))))];
     return need.length ? [el('p', { class: 'error' }, `${i.title}: needs ${need.join(', ')}`)] : [];
   }).slice(0, 12));
   f.onchange = show;
   modal(`List ${items.length} item${items.length === 1 ? '' : 's'}`, f);
   show();
+  if (!WEB && items[0]) send('warm', { id: items[0].id, markets: checked(f) }).catch(() => {});
 }
 
 function delistDialog(ids) {
@@ -800,7 +824,7 @@ function editor(item, start, fix) {
         const r = await writeListing({ ai: chosenAi(await secrets.get()), style: state.settings.writing, images: await Promise.all(photos.slice(0, state.settings.writing.photos).map((p) => toBase64(p))), hints: form.elements.hints.value });
         for (const k of ['title', 'description', 'brand', 'size', 'color', 'category', 'condition']) if (r[k]) form.elements[k].value = r[k];
         aspects = { ...aspects, ...r.aspects }; material.value = aspects.Material || ''; drawAspects(); title.oninput(); sites.suggest(r.sites); shared.refresh(); prices.show(r.worth);
-        unsure.replaceChildren(toCheck(r.unsure) || el('p', { class: 'muted' }, 'Read it through before you list.'));
+        unsure.replaceChildren(toCheck(r.unsure, true) || el('p', { class: 'muted' }, 'Read it through before you list.'));
       })), unsure,
     el('h2', {}, 'Details'),
     el('div', { class: 'grid' }, el('div', { class: 'wide' }, field('Title', title), count), el('div', { class: 'wide' }, field('Description', el('textarea', { name: 'description', value: d.description || '' }))),
@@ -809,8 +833,8 @@ function editor(item, start, fix) {
       field('Labels', input('labels', (d.labels || []).join(', ')), 'Separate with commas'), el('div', { class: 'wide' }, field('Private notes', input('notes', d.notes)))),
     el('h2', {}, 'For every marketplace'), el('p', { class: 'muted' }, 'Fill these in once and every marketplace that asks for them gets them. The names under each box show which ones do. Anything you change inside one marketplace stays just for that one.'), shared.node,
     el('h2', {}, 'Price'), el('div', { class: 'grid' }, field('Price', price('price', d.price)), field('What you paid', price('cost', d.cost))), item?.status !== 'sold' && prices.node,
-    el('h2', {}, 'Marketplaces'), el('p', { class: 'muted' }, 'Tick where this should go. Each one opens with everything that site asks for, already filled from the details above.'), slot, item?.status !== 'sold' && !WEB && !fix && pressCheck(), later,
-    el('div', { class: 'foot' }, fix && [slow(`List on ${fixing}`, 'Saving…', finish, 'primary'), fix.next && button('Skip', fix.next)], item?.status !== 'sold' && !WEB && !fix && [slow('Post now', 'Saving…', () => post(Date.now()), 'primary'), button('Schedule', () => { later.hidden = !later.hidden; if (!later.hidden) when.focus(); })], el('button', { class: item?.status === 'sold' || WEB ? 'primary' : '' }, 'Save'), button('Cancel', closeModal), item && button('Copy item', async () => { const id = await act('duplicateItem', { id: item.id }, 'Copied.'); await refresh(); editor(cat.findItem(state, id)); }),
+    el('h2', {}, 'Marketplaces'), el('p', { class: 'muted' }, 'Tick where this should go. Each one opens with everything that site asks for, already filled from the details above.'), slot, item?.status !== 'sold' && !fix && (WEB ? viaPc() : pressCheck()), later,
+    el('div', { class: 'foot' }, fix && [slow(`List on ${fixing}`, 'Saving…', finish, 'primary'), fix.next && button('Skip', fix.next)], item?.status !== 'sold' && !fix && [slow('Post now', 'Saving…', () => post(Date.now()), 'primary'), button('Schedule', () => { later.hidden = !later.hidden; if (!later.hidden) when.focus(); })], el('button', { class: item?.status === 'sold' ? 'primary' : '' }, 'Save'), button('Cancel', closeModal), item && button('Copy item', async () => { const id = await act('duplicateItem', { id: item.id }, 'Copied.'); await refresh(); editor(cat.findItem(state, id)); }),
       item && button('Delete', () => deleteDialog([item.id]), 'danger push')));
 
   // The item as typed so far, for showing what is still missing.
@@ -819,9 +843,9 @@ function editor(item, start, fix) {
     return { title: title.value, d: { ...v, photos, aspects, all, price: n(v.price), prices: Object.fromEntries(MARKET_IDS.map((mp) => [mp, n(v[`p-${mp}`])]).filter(([, x]) => x != null)), sites: sites?.value() || {} } };
   }
   async function post(runAt) {
-    const to = sites.picked(), press = form.elements.press.checked;
+    const to = sites.picked(), press = pressing(form);
     if (!to.length) return toast('Tick at least one marketplace first.', true);
-    const short = to.map((mp) => [mp, (press || mp === 'ebay' ? cat.gaps : cat.missing)(state, draft(), mp)]).find(([, g]) => g.length);
+    const short = to.map((mp) => [mp, press || mp === 'ebay' ? askGaps(draft(), mp) : cat.missing(state, draft(), mp)]).find(([, g]) => g.length);
     if (short) { sites.show(short[0]); return toast(`${name(short[0])} needs ${short[1].join(', ')}.`, true); }
     if (!await save() || !await queueListing(to.map((mp) => ({ mp, ids: [item.id] })), runAt, press)) return;
     closeModal(); go('todo');
@@ -835,7 +859,7 @@ function editor(item, start, fix) {
     act('runNow'); closeModal(); go('todo'); fix.next?.();
   }
   const again = async (type, mp) => { if (await act(type, { id: item.id, mp })) { await refresh(); editor(cat.findItem(state, item.id)); } };
-  sites = siteForms({ state: () => state, draft, item: () => item, ebay, ebayOn: () => !!keys.ebayRefresh, ticked: fix ? fix.jobs.map((j) => j.mp) : state.settings.listing.sites,
+  sites = siteForms({ state: () => state, draft, item: () => item, ebay, ebayOn: () => WEB || !!keys.ebayRefresh, ticked: fix ? fix.jobs.map((j) => j.mp) : state.settings.listing.sites,
     actions: (mp, st) => item?.status === 'active' && [st === 'listed' ? button('I removed it', () => again('markDelisted', mp)) : button('I listed it', () => again('markListed', mp)),
       !WEB && st === 'listed' && mp !== 'ebay' && button('Relist', async () => { if (await save()) act('openFilled', { id: item.id, mp, relist: true }); })] });
   slot.replaceWith(sites.node);
@@ -852,7 +876,7 @@ function editor(item, start, fix) {
   modal(fix ? fix.label || `Finish on ${fixing}` : item ? 'Edit item' : 'New item', form);
   drawPhotos(); drawAspects(); title.oninput();
   if (fix) { form.prepend(fix.jobs.map((j) => el('p', { class: 'error' }, `${name(j.mp)}: ${j.error}`)), el('p', { class: 'muted' }, `Fill in what’s missing below. Flow State then lists it on ${fixing} for you, out of sight.`)); for (const j of [...fix.jobs].reverse()) sites.show(j.mp); }
-  if (start?.unsure) unsure.append(toCheck(start.unsure) || el('p', { class: 'muted' }, 'Read it through before you list.'));
+  if (start?.unsure) unsure.append(toCheck(start.unsure, true) || el('p', { class: 'muted' }, 'Read it through before you list.'));
 }
 $('dialog').addEventListener('click', (e) => { if (e.target === $('dialog') && !$('dialog').querySelector('form')) closeModal(); });
 
@@ -915,7 +939,7 @@ function viewTodo() {
       j.type === 'delist' && button('I removed it', async () => { await act('markDelisted', { id: i.id, mp: j.mp }); act('cancelJob', { id: j.id }); }),
       button(j.pressed ? 'Look for it again' : 'Try again', async () => { await act('retryJob', { id: j.id }); act('runNow'); }), drop(j)], needs,
       el('div', { class: 'row', style: 'margin-bottom:10px' }, waiting.length > 0 && button(waiting.length > 1 ? `Go through all ${waiting.length}` : 'Start', () => finishFrom(waiting), 'primary'), el('span', { class: 'muted grow' }, waiting.length > 0 && 'One item at a time, with all of its marketplaces together.'), button('Clear all', () => clearQueue(by('needs you', 'failed'))))),
-    group('Waiting', by('waiting', 'running'), (j) => [el('span', { class: 'muted' }, j.status === 'running' ? 'Working on it' : j.runAt > Date.now() ? new Date(j.runAt).toLocaleString() : 'Next up'), j.status === 'waiting' && drop(j)]),
+    group('Waiting', by('waiting', 'running'), (j) => [el('span', { class: 'muted' }, j.status === 'running' ? (doing?.id === j.id ? doing.step : 'Working on it') : j.runAt > Date.now() ? new Date(j.runAt).toLocaleString() : 'Next up'), j.status === 'waiting' && drop(j)]),
     group('Done', by('done').reverse().slice(0, 50), (j) => el('span', { class: 'muted' }, ago(j.endedAt || j.runAt))),
   ].filter(Boolean);
   return [el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Listings'), el('p', { class: 'muted' }, 'Where your items are listed, and what’s queued')), button('Run now', () => act('runNow', {}, 'Working through the queue.')), button('List items', () => go('inventory'), 'primary')),
@@ -923,13 +947,37 @@ function viewTodo() {
     coverage(), drafts > 0 && el('div', { class: 'row', style: 'margin-top:12px' }, el('span', { class: 'muted' }, `${plural(drafts, 'item')} ${drafts === 1 ? 'isn’t' : 'aren’t'} listed anywhere yet.`), button('Show them', showDrafts)), !parts.length && el('h2', {}, 'Queue'), ...(parts.length ? parts.flat() : [el('div', { class: 'panel empty' }, 'Nothing queued. Select items in Inventory to list or remove them.')])];
 }
 
+// The same page on a phone or the web app, where your computer does the work.
+const ASKED = { waiting: ['wait', 'In line on your computer'], running: ['wait', 'Listing now'], done: ['good', 'Listed'], 'needs you': ['bad', 'Needs you'], failed: ['bad', 'Didn’t go up'] };
+function viewAsks() {
+  const shown = state.asks.filter((a) => !a.stop && a.status !== 'cancelled' && cat.findItem(state, a.itemId)), drafts = state.items.filter((i) => stage(i) === 'draft').length;
+  const line = (a) => {
+    const i = cat.findItem(state, a.itemId), later = a.status !== 'done' && a.runAt > Date.now(), up = i.markets.includes(a.mp);
+    const [tone, text] = later ? ['off', new Date(a.runAt).toLocaleString()] : up ? ASKED.done : ASKED[a.status] || ['wait', a.pc ? 'Getting photos ready' : 'Waiting for your computer'];
+    return el('div', { class: 'askline' }, el('div', { class: 'row' }, el('b', { class: 'grow' }, name(a.mp)), el('span', { class: `state ${tone}` }, text)), !up && a.error && el('p', { class: 'error' }, a.error),
+      !up && el('div', { class: 'row' }, ['needs you', 'failed'].includes(a.status) && [button('Fix it', () => editor(i), 'primary'), button('Try again', () => queueListing([{ ids: [i.id], mp: a.mp }], Date.now()))], a.status !== 'running' && button(cat.askOpen(a) ? 'Cancel' : 'Dismiss', () => act('askStop', { ids: [a.id] }), 'plain')));
+  };
+  const group = (title, list) => { const sets = [...Map.groupBy(list, (a) => a.itemId)]; return sets.length > 0 && [el('h2', {}, `${title} (${sets.length})`), ...sets.slice(0, 100).map(([id, all]) => { const i = cat.findItem(state, id); return el('div', { class: 'panel ask' }, el('span', { class: 'shot' }, i.d.photos[0] && photo(i.d.photos[0])), el('div', { class: 'grow' }, el('b', {}, i.title), all.map(line))); })]; };
+  const done = (a) => a.status === 'done' || cat.findItem(state, a.itemId).markets.includes(a.mp), bad = (a) => !done(a) && ['needs you', 'failed'].includes(a.status), open = shown.filter((a) => !done(a) && !bad(a));
+  const parts = [group('Needs you', shown.filter(bad)), group('On the way', open), group('Listed', shown.filter(done).reverse())].filter(Boolean).flat();
+  return [el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Listings'), el('p', { class: 'muted' }, 'What you sent to your computer to list')), button('Pick items to list', showDrafts, 'primary')),
+    el('button', { type: 'button', class: 'bigway', onclick: () => go('bulk') }, icon(ICONS.todo), el('span', { class: 'grow' }, el('b', {}, 'Bulk Listing'), el('span', { class: 'muted' }, 'Add photos of many items and let AI write all the listings')), icon('m9 6 6 6-6 6')),
+    open.some((a) => !a.pc) && el('p', { class: 'muted' }, 'Your computer picks these up within about a minute, while the browser with Flow State is open and signed in to the same account.'),
+    drafts > 0 && el('p', { class: 'muted' }, `${plural(drafts, 'item')} ${drafts === 1 ? 'isn’t' : 'aren’t'} listed anywhere yet.`),
+    ...(parts.length ? parts : [el('div', { class: 'panel empty' }, 'Nothing sent yet. Pick items from your inventory, or open one and press Post now.')])];
+}
+
 // ---------- Automations ----------
 
+const BOLT = 'M13 2 4 14h7l-1 8 9-12h-7Z', AUTO_ART = { ebay: 'm12 3 8 4.500v9L12 21l-8-4.500v-9ZM4 7.500l8 4.500 8-4.500M12 12v9', mercari: 'M5 8h14l1 13H4ZM8.500 11V7a3.500 3.500 0 0 1 7 0v4', depop: 'm8 4-5 3 2 4 2-1v10h10V10l2 1 2-4-5-3c-.600 1.500-2 2.500-4 2.500S8.600 5.500 8 4Z', poshmark: 'M12 7.500V9L3 15.500V18h18v-2.500L12 9M9.500 6A2.500 2.500 0 1 1 12 7.500' };
+let autoPane = 'rules', logPage = 0;
+const onOff = (...a) => { const c = check(...a), box = c.querySelector('input'); box.classList.add('switch'); box.setAttribute('role', 'switch'); return c; };
+const shopMark = (mp) => el('span', { class: `shopmark ${mp}` }, el('span', { class: 'mark', 'aria-hidden': 'true' }, mp === 'ebay' ? [...'ebay'].map((c) => el('i', {}, c)) : name(mp)[0]), el('b', { class: mp === 'ebay' ? 'hush' : '' }, name(mp)));
 const RULE = { share: 'Share my closet to followers', follow: 'Follow people who follow me', offer: 'Send offers to people who liked an item', relist: 'Relist older items' };
 // Which offers from buyers to take. Only the boxes the chosen rule uses are shown.
 function acceptRow(mp, v) {
-  const id = `${mp}.accept`, box = (k, before, after, props) => el('label', { class: 'check' }, before, el('input', { name: `${id}.${k}`, type: 'number', value: v[k] ?? '', style: 'width:76px', ...props }), el('span', {}, after));
-  const on = check(`${id}.on`, 'Accept good offers from buyers', v.on), by = select(`${id}.by`, [['price', 'By my price'], ['profit', 'By profit'], ['amount', 'By exact amount']], v.by);
+  const id = `${mp}.accept`, box = (k, before, after, props) => el('label', { class: 'check' }, before, el('input', { name: `${id}.${k}`, type: 'number', value: v[k] ?? '', ...props }), el('span', {}, after));
+  const on = onOff(`${id}.on`, 'Accept good offers from buyers', v.on), by = select(`${id}.by`, [['price', 'By my price'], ['profit', 'By profit'], ['amount', 'By exact amount']], v.by);
   const percent = box('percent', 'At least', '% of my price', { min: 5, max: 100 }), profit = box('profit', 'At least', '% profit on what I paid', { min: 0, max: 1000 }), amount = box('amount', '$', '', { min: 0.01, step: 0.01 }), note = el('p', { class: 'muted' });
   const show = () => {
     percent.hidden = by.value !== 'price'; profit.hidden = by.value !== 'profit'; amount.hidden = by.value === 'price';
@@ -938,9 +986,18 @@ function acceptRow(mp, v) {
     note.textContent = { price: 'On a $50 item, 75% takes offers of $37.50 or more.', profit: 'If you paid $20, 50% takes offers of $30 or more, before fees. Leave the $ box empty to skip items with no cost.', amount: 'The same amount counts for every item, so $20 also takes $20 on a $100 item.' }[by.value];
   };
   by.setAttribute('aria-label', 'Accept offers'); by.onchange = show; on.onchange = show; show();
-  return el('div', { style: 'margin-top:10px' }, el('div', { class: 'row' }, el('span', { class: 'grow' }, on), by, percent, profit, amount, box('cap', '', 'a day at most', { min: 1 })), note,
-    el('p', { class: 'muted' }, mp === 'depop' ? 'The buyer still has to pay after you accept.' : 'Accepting is a sale you have to honor.', ' Flow State looks every 5 minutes, and never accepts less than you paid. ', mp === 'ebay' ? ['It works through eBay’s official connection.', !keys.ebayRefresh && ' That isn’t connected yet.'] : [`It learns of offers from ${name(mp)}’s emails, so keep those switched on in ${name(mp)}.`, !state.mail.on && ' Gmail isn’t connected yet.']));
+  return el('div', { class: 'arule' }, el('div', { class: 'awhat' }, on, note,
+    el('p', { class: 'muted' }, mp === 'depop' ? 'The buyer still has to pay after you accept.' : 'Accepting is a sale you have to honor.', ' Flow State looks every 5 minutes, and never accepts less than you paid. ', mp === 'ebay' ? ['It works through eBay’s official connection.', !keys.ebayRefresh && ' That isn’t connected yet.'] : [`It learns of offers from ${name(mp)}’s emails, so keep those switched on in ${name(mp)}.`, !state.mail.on && ' Gmail isn’t connected yet.'])), el('div', { class: 'afields' }, by, percent, profit, amount, box('cap', '', 'a day at most', { min: 1 })));
 }
+// History, newest first, a page at a time.
+function autoLog() {
+  const pages = Math.max(1, Math.ceil(state.log.length / 20)); logPage = Math.min(logPage, pages - 1);
+  const turn = (by, label, d) => el('button', { type: 'button', disabled: by < 0 ? !logPage : logPage >= pages - 1, 'aria-label': label, onclick: () => { logPage += by; drawLog(); } }, icon(d));
+  return !state.log.length ? el('div', { class: 'panel empty' }, icon(BOLT), 'Nothing has run yet.') : [
+    el('div', { class: 'tablewrap autolog' }, el('table', {}, el('tbody', {}, state.log.slice(logPage * 20, (logPage + 1) * 20).map((l) => el('tr', {}, el('td', {}, MARKETS[l.mp] ? shopMark(l.mp) : l.mp || 'In person'), el('td', { class: l.bad ? 'error' : '' }, l.message), el('td', { class: 'muted' }, ago(l.at))))))),
+    pages > 1 && el('div', { class: 'row fpages' }, el('span', { class: 'muted grow' }, `Showing ${logPage * 20 + 1} to ${Math.min(state.log.length, (logPage + 1) * 20)} of ${state.log.length}`), turn(-1, 'Newer', 'm15 6-6 6 6 6'), el('span', { class: 'muted' }, `${logPage + 1} of ${pages}`), turn(1, 'Older', 'm9 6 6 6-6 6'))];
+}
+const drawLog = () => $('autolog')?.replaceChildren(...[autoLog()].flat().filter(Boolean));
 function viewAuto() {
   const s = state.settings;
   const f = el('form', { onsubmit: (e) => {
@@ -949,18 +1006,21 @@ function viewAuto() {
     for (const [mp, rs] of Object.entries(s.rules)) rules[mp] = Object.fromEntries(Object.entries(rs).map(([r, v]) => [r, Object.fromEntries(Object.keys(v).map((k) => [k, k === 'on' ? x[`${mp}.${r}.on`].checked : x[`${mp}.${r}.${k}`].value]))]));
     act('saveSettings', { settings: { rules, paused: x.paused.checked, browserOk: x.browserOk.checked, autoDelist: Object.fromEntries(MARKET_IDS.filter((m) => MARKETS[m].mode !== 'assist').map((m) => [m, x[`del.${m}`].checked])) } }, 'Automations saved.');
   } },
-  el('div', { class: 'panel' }, check('paused', 'Pause all automations', s.paused)),
-  el('div', { class: 'panel' }, el('h3', {}, 'Browser automation on Poshmark, Mercari and Depop'),
-    el('p', {}, 'These sites have no open seller connection, so Flow State presses the buttons in your signed-in browser. Poshmark’s guidelines don’t allow automated sharing or following, and the other sites restrict bots too. Your account could be limited or closed.'),
-    check('browserOk', 'I understand the risk. Allow browser automation.', s.browserOk)),
-  el('div', { class: 'panel' }, el('h3', {}, 'Remove sold items automatically'), el('p', { class: 'muted' }, 'Vinted and Facebook always need you: you’ll get a link to each listing.'),
-    el('div', { class: 'grid' }, MARKET_IDS.filter((m) => MARKETS[m].mode !== 'assist').map((m) => check(`del.${m}`, name(m), s.autoDelist[m])))),
-  Object.entries(s.rules).map(([mp, rs]) => el('div', { class: 'panel' }, el('h3', {}, name(mp)), Object.entries(rs).map(([r, v]) => r === 'accept' ? acceptRow(mp, v) : el('div', { class: 'row', style: 'margin-top:10px' },
-    el('span', { class: 'grow' }, check(`${mp}.${r}.on`, mp !== 'ebay' && r === 'relist' ? 'Queue older items for me to relist' : RULE[r], v.on)),
-    [['percent', '% off'], ['days', 'days old'], ['cap', 'a day at most']].filter(([k]) => k in v).map(([k, l]) => el('label', { class: 'check' }, el('input', { name: `${mp}.${r}.${k}`, type: 'number', value: v[k], style: 'width:76px' }), l)))))),
+  el('div', { class: 'panel aline' }, el('div', { class: 'awhat' }, onOff('paused', 'Pause all automations', s.paused), el('p', { class: 'muted' }, 'Temporarily stop all automated actions.'))),
+  el('div', { class: 'panel aline' }, icon('M5 5h14v11H5ZM2 19h20'), el('div', { class: 'grow' }, el('h3', {}, 'Browser automation on Poshmark, Mercari and Depop'),
+    el('p', { class: 'muted' }, 'These sites have no open seller connection, so Flow State presses the buttons in your signed-in browser. Poshmark’s guidelines don’t allow automated sharing or following, and the other sites restrict bots too. Your account could be limited or closed.')),
+    el('div', { class: 'awhat arisk' }, onOff('browserOk', 'I understand the risk', s.browserOk), el('p', { class: 'muted' }, 'Allow browser automation.'))),
+  el('div', { class: 'panel aline' }, icon('M3 12V4h8l10 10-8 8ZM7.500 8h.01'), el('div', { class: 'grow' }, el('h3', {}, 'Remove sold items automatically'), el('p', { class: 'muted' }, 'Vinted and Facebook always need you: you’ll get a link to each listing.')),
+    el('div', { class: 'ashops' }, MARKET_IDS.filter((m) => MARKETS[m].mode !== 'assist').map((m) => check(`del.${m}`, shopMark(m), s.autoDelist[m])))),
+  Object.entries(s.rules).map(([mp, rs]) => el('div', { class: 'panel ashop' }, el('div', { class: 'aface' }, el('h3', {}, shopMark(mp)), AUTO_ART[mp] && icon(AUTO_ART[mp])), el('div', { class: 'arules' }, Object.entries(rs).map(([r, v]) => r === 'accept' ? acceptRow(mp, v) : el('div', { class: 'arule' },
+    el('div', { class: 'awhat' }, onOff(`${mp}.${r}.on`, mp !== 'ebay' && r === 'relist' ? 'Queue older items for me to relist' : RULE[r], v.on)),
+    el('div', { class: 'afields' }, [['percent', '% off'], ['days', 'days old'], ['cap', 'a day at most']].filter(([k]) => k in v).map(([k, l]) => el('label', { class: 'check' }, el('input', { name: `${mp}.${r}.${k}`, type: 'number', value: v[k] }), el('span', {}, l))))))))),
   el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save automations')));
-  return [el('div', { class: 'top' }, el('h1', {}, 'Automations')), f, el('h2', {}, 'History'),
-    state.log.length ? el('div', { class: 'tablewrap' }, el('table', {}, el('tbody', {}, state.log.slice(0, 100).map((l) => el('tr', {}, el('td', {}, MARKETS[l.mp]?.name || l.mp || 'In person'), el('td', { class: l.bad ? 'error' : '' }, l.message), el('td', { class: 'muted' }, ago(l.at))))))) : el('div', { class: 'panel empty' }, 'Nothing has run yet.')];
+  // Both stay on the page, so looking at the history never loses a change you haven't saved.
+  const log = el('div', { id: 'autolog' }), tabs = el('div', { id: 'auto-tabs' });
+  const pick = (id) => { autoPane = id; f.hidden = id !== 'rules'; log.hidden = id === 'rules'; if (!log.hidden) log.replaceChildren(...[autoLog()].flat().filter(Boolean)); tabs.replaceChildren(segments('Automations', [['rules', [icon(BOLT), 'Automations']], ['history', [icon('M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z'), 'History']]], id, (x) => { logPage = 0; pick(x); tabs.querySelector('[aria-pressed=true]').focus(); })); };
+  pick(autoPane);
+  return [el('div', { id: 'auto', class: PHONE ? '' : 'glowpage' }, el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Automations'), el('p', { class: 'muted' }, 'Set it and let Flow State handle the repetitive tasks for you.'))), tabs, f, log)];
 }
 
 // ---------- Finances and Analytics ----------
@@ -1280,13 +1340,57 @@ function viewMoney() {
 // ---------- Assistant ----------
 
 let answer = null;
+const BOT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 78"><path class="b1" d="M32 14V7"/><circle class="b2" cx="32" cy="5" r="4"/><g class="arm"><rect class="b3" x="9" y="45" width="7" height="16" rx="3.500"/></g><g class="leg"><rect class="b3" x="21" y="60" width="8" height="16" rx="3"/></g><g class="leg other"><rect class="b3" x="35" y="60" width="8" height="16" rx="3"/></g><rect class="b4" x="17" y="42" width="30" height="22" rx="8"/><circle class="b2" cx="32" cy="53" r="3.500"/><rect class="b4" x="10" y="13" width="44" height="28" rx="11"/><rect class="b5" x="16" y="19" width="34" height="16" rx="8"/><g class="eyes"><circle class="b2" cx="28" cy="27" r="3"/><circle class="b2" cx="41" cy="27" r="3"/></g><g class="arm other"><rect class="b3" x="48" y="45" width="7" height="16" rx="3.500"/></g></svg>';
+// The little robot that lives at the bottom of the page. It walks in, looks around, says something and goes away for a while. It stops when you leave the page.
+function robotHome(lines) {
+  const says = el('span', { class: 'botsays', hidden: true }), bot = el('div', { class: 'bot' }, says, toSvg(BOT)), floor = el('div', { class: 'botfloor', 'aria-hidden': 'true' }, bot);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms)), some = (a, b) => a + Math.random() * (b - a);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches, onStage = () => at > 5 && at < 90 && !bot.classList.contains('gone');
+  let at = -12, line = 0, busy = false, trip = null, turn = 0; // busy: it is thinking or showing an answer, so it doesn't wander
+  const place = (x) => { at = x; bot.style.left = `${x}%`; };
+  const walk = async (to, called) => {
+    if (busy && !called) return;
+    const from = at; bot.classList.toggle('back', to < from); bot.classList.add('walk');
+    trip = bot.animate([{ left: `${from}%` }, { left: `${to}%` }], { duration: Math.abs(to - from) * (called ? 60 : 150), fill: 'forwards' });
+    if (await trip.finished.then(() => true, () => false)) { place(to); trip.cancel(); bot.classList.remove('walk'); }
+  };
+  const talk = async () => { if (busy) return; says.textContent = lines[line++ % lines.length]; says.hidden = false; await wait(3500); if (!busy) says.hidden = true; };
+  (async () => {
+    await wait(300);
+    if (still) { place(12); if (!busy) { says.textContent = lines[0]; says.hidden = false; } return; }
+    while (floor.isConnected) {
+      if (busy) { await wait(300); continue; }
+      if (!onStage()) { place(Math.random() < 0.5 ? -12 : 106); bot.classList.remove('gone'); }
+      await walk(some(20, 75)); await talk();
+      for (let n = Math.floor(some(1, 4)); n > 0 && floor.isConnected; n--) { await walk(some(10, 85)); await wait(some(800, 2500)); if (n === 2) await talk(); }
+      if (Math.random() < 0.5) await walk(at < 50 ? -12 : 106); else if (!busy) { bot.classList.add('gone'); await wait(500); }
+      for (let left = some(4000, 11000); left > 0 && !busy; left -= 300) await wait(300);
+    }
+  })();
+  // Stops where it is, or hurries in if it was away, and thinks until tell() is called.
+  const think = async () => {
+    const mine = ++turn; busy = true;
+    if (trip?.playState === 'running') { place((bot.offsetLeft / floor.clientWidth) * 100); trip.cancel(); }
+    bot.classList.remove('walk', 'tell'); bot.classList.add('think'); says.replaceChildren('Hmm', ...[0, 1, 2].map(() => el('i', {}, '.'))); says.hidden = false;
+    if (still) return;
+    if (!onStage()) { place(at < 50 ? -12 : 106); bot.classList.remove('gone'); await walk(at < 50 ? 15 : 78, true); }
+    if (mine === turn) bot.classList.remove('back');
+  };
+  const tell = async (words, good) => {
+    const mine = ++turn; bot.classList.remove('think'); bot.classList.toggle('tell', good); says.textContent = words; says.hidden = false;
+    await wait(9000); if (mine !== turn) return;
+    bot.classList.remove('tell'); says.hidden = true; busy = false;
+  };
+  return Object.assign(floor, { think, tell });
+}
 function viewAssistant() {
-  const q = el('textarea', { placeholder: 'Which items have been listed longest without a price drop?', 'aria-label': 'Your question', value: answer?.q || '' });
-  const out = el('div', {});
+  const { helper, name: mine } = state.settings.me, first = (mine || '').split(' ')[0], hi = first ? `Hi ${first}!` : 'Hi!', iAm = helper ? `I’m ${helper}.` : 'I’m your assistant.';
+  const q = el('textarea', { placeholder: 'Ask anything about your items', 'aria-label': 'Your question', value: answer?.q || '' });
+  const out = el('div', {}), robot = robotHome([`${hi} ${iAm}`, 'Ask me about your items.', 'Just stretching my legs.', 'I live here.']);
   const draw = () => {
     if (!answer) return;
     const boxes = answer.changes.map((c) => ({ c, box: el('input', { type: 'checkbox', checked: true }), item: cat.findItem(state, c.id) })).filter((x) => x.item);
-    out.replaceChildren(el('div', { class: 'panel' }, el('p', { class: 'said' }, answer.reply), boxes.length > 0 && [el('h2', {}, 'Suggested changes'), boxes.map(({ c, box, item }) => el('label', { class: 'check', style: 'display:flex;margin:8px 0' }, box, el('span', {}, el('b', {}, item.title), el('br'), `${c.field}: ${item.d[c.field] ?? item[c.field] ?? ''} → ${c.value}`))),
+    out.replaceChildren(el('div', { class: 'panel' }, el('div', { class: 'cardhead' }, icon('M4 5h16v11H9l-5 4Z'), el('h3', {}, `${helper || 'Your assistant'} says`)), el('p', { class: 'said' }, answer.reply), boxes.length > 0 && [el('h2', {}, 'Suggested changes'), boxes.map(({ c, box, item }) => el('label', { class: 'check', style: 'display:flex;margin:8px 0' }, box, el('span', {}, el('b', {}, item.title), el('br'), `${c.field}: ${item.d[c.field] ?? item[c.field] ?? ''} → ${c.value}`))),
       el('p', { class: 'muted' }, 'This changes Flow State only. Live listings are not edited.'),
       slow('Apply ticked changes', 'Applying…', async () => {
         for (const { c, box } of boxes) {
@@ -1299,13 +1403,31 @@ function viewAssistant() {
       }, 'primary')]));
   };
   draw();
-  return [el('div', { class: 'top' }, el('h1', {}, VIEWS.assistant[0])), el('p', { class: 'muted' }, `Ask about your inventory, or ask for changes and approve them here. Your item details are sent to ${AIS[chosenAi(keys).id].name} ${viaAi(chosenAi(keys))}.`), q,
-    el('div', { class: 'foot' }, slow('Ask', 'Thinking…', async () => {
+  // The last 10 questions with their answers. They stay on this device.
+  const past = el('div', { class: 'panel asked', hidden: true }), readAsked = async () => (await chrome.storage.local.get('asked')).asked || [];
+  const drawPast = (list) => {
+    past.hidden = !list.length;
+    past.replaceChildren(el('div', { class: 'cardhead' }, icon('M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z'), el('h3', { class: 'grow' }, 'Recent questions'), button('Clear', async () => { await chrome.storage.local.remove('asked'); drawPast([]); }, 'plain')),
+      ...list.map((x) => el('details', {}, el('summary', {}, el('span', { class: 'grow' }, x.q), el('small', { class: 'muted' }, ago(x.at))), el('p', { class: 'said' }, x.reply), x.changes.length > 0 && el('ul', { class: 'muted' }, x.changes.map((c) => el('li', {}, `Suggested: ${c}`))))));
+  };
+  const remember = async () => {
+    const changes = answer.changes.map((c) => `${cat.findItem(state, c.id)?.title || 'An item'}, ${c.field}: ${c.value}`), list = [{ at: Date.now(), q: answer.q, reply: answer.reply, changes }, ...await readAsked()].slice(0, 10);
+    await chrome.storage.local.set({ asked: list }); drawPast(list);
+  };
+  readAsked().then(drawPast);
+  const ideas = ['Which items have been listed longest without a price drop?', 'What sold best in the last 90 days?', 'Which items are missing a cost or a size?', 'Lower the price of my oldest items by 10%'];
+  return [el('div', { id: 'assistant', class: PHONE ? '' : 'glowpage' }, el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, VIEWS.assistant[0]), el('p', { class: 'muted' }, `${hi} ${iAm} Ask about your inventory, or ask for changes and approve them here.`))),
+    el('div', { class: 'panel' }, el('div', { class: 'cardhead' }, icon('M4 5h16v11H9l-5 4Z'), el('h3', {}, helper ? `Ask ${helper}` : 'Ask a question')), q,
+    el('div', { class: 'ideas' }, ideas.map((x) => el('button', { type: 'button', onclick: () => { q.value = x; q.focus(); } }, x))),
+    el('div', { class: 'foot' }, el('p', { class: 'muted grow' }, `Your item details are sent to ${AIS[chosenAi(keys).id].name} ${viaAi(chosenAi(keys))}.`), slow(helper ? `Ask ${helper}` : 'Ask', 'Thinking…', async () => {
       if (!q.value.trim()) throw new Error('Type a question first.');
       const { byMonth, ...summary } = cat.report(state, Date.now() - 90 * 86400000, Date.now() + 1);
-      answer = { q: q.value, ...await assist({ ai: chosenAi(await secrets.get()), name: state.settings.me.helper, question: q.value, items: state.items, summary }) };
-      draw();
-    }, 'primary')), out];
+      out.replaceChildren(); robot.think();
+      try {
+        answer = { q: q.value, ...await assist({ ai: chosenAi(await secrets.get()), name: state.settings.me.helper, question: q.value, items: state.items, summary }) };
+      } catch (e) { draw(); robot.tell('Sorry, that didn’t work.', false); throw e; }
+      draw(); await remember(); robot.tell(answer.changes.length ? 'Here’s what I’d change!' : 'Here’s what I found!', true); out.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }, 'primary'))), out, robot, past)];
 }
 
 // ---------- My account ----------
@@ -1485,7 +1607,7 @@ async function skipSignIn() {
 }
 async function endTest() {
   if (!confirm('End the test? Everything you added on this device while testing is deleted, and the sign-in page comes back.')) return;
-  await chrome.storage.local.remove(['state', 'secrets', 'aiLog']); delete localStorage.tester; location.reload();
+  await chrome.storage.local.remove(['state', 'secrets', 'aiLog', 'asked']); delete localStorage.tester; location.reload();
 }
 /** Opened from a reset link made in Developer > People. */
 async function resetForm(code) {
@@ -1878,7 +2000,7 @@ function settingParts() {
 
 const VIEWS = { home: ['Dashboard', viewHome], sales: ['Sales', viewSales], todo: ['Listings', viewTodo], bulk: ['Bulk Listing', bulk.view], inventory: ['Inventory', viewInventory], finder: ['Inventory Finder', viewFinder], money: ['Finances', viewMoney], subs: ['Subscriptions', subs.view], social: ['Social Media', social.view], insights: ['Analytics', viewInsights], auto: ['Automations', viewAuto], assistant: ['Assistant', viewAssistant], account: ['My Account', viewAccount], settings: ['Settings', viewSettings], developer: ['Developer', viewDeveloper] };
 
-if (WEB) for (const k of ['todo', 'bulk', 'social', 'auto']) delete VIEWS[k];
+if (WEB) { for (const k of ['social', 'auto']) delete VIEWS[k]; VIEWS.todo[1] = viewAsks; }
 if (PHONE) { VIEWS.write = ['Generate Listing', phone.write]; VIEWS.quick = ['Quick Listing', quick.view]; }
 
 const fastWatch = () => [state.nifty, state.mail].some((x) => x.on && x.status === 'ok');
@@ -1890,7 +2012,15 @@ function watchText() {
   if (s.paused) return 'Automations paused';
   return fast ? 'Watching sales every 30 seconds' : slowWatch() ? `Checking sales every ${s.interval} min` : 'Automatic checks off';
 }
-const needs = () => ({ sales: openCount(state), social: postsNeedingYou(state), todo: cat.itemsWaiting(state) });
+// What Flow State is listing or removing right now, on every page.
+let doing = null;
+const NOW = { list: 'Listing on', relist: 'Relisting on', delist: 'Removing from' };
+async function showDoing() {
+  doing = WEB ? null : (await chrome.storage.session.get('doing')).doing || null;
+  const box = $('doing'); box.hidden = !doing;
+  if (doing) box.replaceChildren(el('b', {}, `${NOW[doing.type]} ${name(doing.mp)}`), el('span', { class: 'what' }, doing.title), el('span', { role: 'status' }, `${doing.step}${doing.of > 1 ? `, ${doing.n} of ${doing.of}` : ''}`), el('progress', { max: doing.of, value: doing.n - 0.5, 'aria-label': 'Progress' }));
+}
+const needs = () => ({ sales: openCount(state), social: postsNeedingYou(state), todo: WEB ? new Set(state.asks.filter((a) => !a.stop && ['needs you', 'failed'].includes(a.status) && !cat.findItem(state, a.itemId)?.markets.includes(a.mp)).map((a) => a.itemId)).size : cat.itemsWaiting(state) });
 // Pages tucked under another one in the side menu. One drop-down is open at a time, and it follows the page you are on.
 const UNDER = { bulk: 'todo', subs: 'money' }; // opened from inside these pages, not from the menu
 // The red dot: a sale came in since you last opened Sales. Kept by id, because a sale can be found long after it happened.
@@ -1918,7 +2048,15 @@ function render() {
   if (first) return void $('view').replaceChildren(...viewSignUp());
   if (tab === 'sales' && !document.hidden) sawSales(); renderNav(); $('view').dataset.page = VIEWS[tab][0]; $('view').style.cssText = `--page:${JSON.stringify(VIEWS[tab][0])};--chars:${VIEWS[tab][0].length}`; $('view').replaceChildren(...VIEWS[tab][1]().flat().filter(Boolean)); if (tab === 'home') subs.popup();
 }
-function go(id) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } if (id === 'developer' && !canDevelop(keys)) id = 'settings'; tab = id; history.replaceState(null, '', `#${id}`); render(); scrollTo(0, 0); }
+// Each page you open is a step in the browser's history, so the mouse and browser Back and Forward buttons work.
+let started = false;
+function go(id, step = true) { if (id === 'ship') { saleTab = 'ship'; id = 'sales'; } if (id === 'developer' && !canDevelop(keys)) id = 'settings'; const same = tab === id && started; tab = id; if (step) history[same || !started ? 'replaceState' : 'pushState'](null, '', `#${id}`); started = true; render(); scrollTo(0, 0); }
+addEventListener('popstate', () => {
+  const id = location.hash.slice(1);
+  if (!Object.hasOwn(VIEWS, id) || !started) return;
+  if ($('dialog').open) { history.pushState(null, '', `#${tab}`); leaveModal(); return; } // Back closes a pop-up first
+  if (id !== tab) go(id, false);
+});
 
 async function refresh() {
   state = upgradePosts(cat.upgrade((await chrome.storage.local.get('state')).state));
@@ -1938,19 +2076,22 @@ async function changed() {
   if (newHere()) return; // keeps what is being typed
   if (document.hidden) { stale = true; renderNav(); return; }
   const typing = $('view').contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]), textarea, select');
+  if (tab === 'auto' && autoPane === 'history') drawLog();
   if (tab === 'social') { renderNav(); social.refresh(); return; } // the composer stays exactly as you left it
   if (tab === 'inventory' && typing) { renderNav(); refreshTable(); } else if (typing || (tab === 'finder' && document.querySelector('#finder select:focus')) || ['auto', 'settings', 'account', 'assistant', 'bulk'].includes(tab)) renderNav(); else render();
 }
 let soon = 0; // changes that come together are drawn together
-chrome.storage.onChanged.addListener((c) => { if (c.state || c.busy || c.niftyBusy || c.quiet) soon ||= setTimeout(() => { soon = 0; changed(); }, 150);
+chrome.storage.onChanged.addListener((c) => { if (c.doing) showDoing().then(() => tab === 'todo' && changed());
+  if (c.state || c.busy || c.niftyBusy || c.quiet) soon ||= setTimeout(() => { soon = 0; changed(); }, 150);
   if (c.updateReady && !WEB) $('update').hidden = false;
   if (c.syncInfo) { synced = c.syncInfo.newValue || {}; showSync(); }
   if (c.aiLog) { aiLog = c.aiLog.newValue || null; $('dev')?.replaceChildren(...developer()); } });
 
 if (!WEB) await catchUp().catch(() => {});
 watchPc();
+$('doing').onclick = () => go('todo');
 if (!WEB) $('update').onclick = () => { if (confirm('Update Flow State now? This page closes and opens again, so save what you are typing first.')) act('updateNow'); };
-await refresh();
+await refresh(); await showDoing();
 await startLog(state.finds); aiLog = await readLog();
 keys = await secrets.get();
 await bulk.load();

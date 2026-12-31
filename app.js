@@ -1304,13 +1304,35 @@ function viewMoney() {
 // ---------- Assistant ----------
 
 let answer = null;
+const BOT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 78"><path class="b1" d="M32 14V7"/><circle class="b2" cx="32" cy="5" r="4"/><g class="arm"><rect class="b3" x="9" y="45" width="7" height="16" rx="3.500"/></g><g class="arm other"><rect class="b3" x="48" y="45" width="7" height="16" rx="3.500"/></g><g class="leg"><rect class="b3" x="21" y="60" width="8" height="16" rx="3"/></g><g class="leg other"><rect class="b3" x="35" y="60" width="8" height="16" rx="3"/></g><rect class="b4" x="17" y="42" width="30" height="22" rx="8"/><circle class="b2" cx="32" cy="53" r="3.500"/><rect class="b4" x="10" y="13" width="44" height="28" rx="11"/><rect class="b5" x="16" y="19" width="34" height="16" rx="8"/><g class="eyes"><circle class="b2" cx="28" cy="27" r="3"/><circle class="b2" cx="41" cy="27" r="3"/></g></svg>';
+// The little robot that lives at the bottom of the page. It walks in, looks around, says something and goes away for a while. It stops when you leave the page.
+function robotHome(lines) {
+  const says = el('span', { class: 'botsays', hidden: true }), bot = el('div', { class: 'bot' }, says, document.importNode(new DOMParser().parseFromString(BOT, 'image/svg+xml').documentElement, true)), floor = el('div', { class: 'botfloor', 'aria-hidden': 'true' }, bot);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms)), some = (a, b) => a + Math.random() * (b - a);
+  let at = -12, line = 0;
+  const walk = async (to) => { bot.classList.toggle('back', to < at); bot.classList.add('walk'); await bot.animate([{ left: `${at}%` }, { left: `${to}%` }], { duration: Math.abs(to - at) * 150, fill: 'forwards' }).finished; at = to; bot.classList.remove('walk'); };
+  const talk = async () => { says.textContent = lines[line++ % lines.length]; says.hidden = false; await wait(3500); says.hidden = true; };
+  (async () => {
+    await wait(300);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { bot.style.left = '12%'; says.textContent = lines[0]; says.hidden = false; return; }
+    while (floor.isConnected) {
+      at = Math.random() < 0.5 ? -12 : 106; bot.classList.remove('gone');
+      await walk(some(20, 75)); await talk();
+      for (let n = Math.floor(some(1, 4)); n > 0 && floor.isConnected; n--) { await walk(some(10, 85)); await wait(some(800, 2500)); if (n === 2) await talk(); }
+      if (Math.random() < 0.5) await walk(at < 50 ? -12 : 106); else { bot.classList.add('gone'); await wait(500); }
+      await wait(some(4000, 11000));
+    }
+  })();
+  return floor;
+}
 function viewAssistant() {
-  const q = el('textarea', { placeholder: 'Which items have been listed longest without a price drop?', 'aria-label': 'Your question', value: answer?.q || '' });
+  const { helper, name: mine } = state.settings.me, first = (mine || '').split(' ')[0], hi = first ? `Hi ${first}!` : 'Hi!', iAm = helper ? `I’m ${helper}.` : 'I’m your assistant.';
+  const q = el('textarea', { placeholder: 'Ask anything about your items', 'aria-label': 'Your question', value: answer?.q || '' });
   const out = el('div', {});
   const draw = () => {
     if (!answer) return;
     const boxes = answer.changes.map((c) => ({ c, box: el('input', { type: 'checkbox', checked: true }), item: cat.findItem(state, c.id) })).filter((x) => x.item);
-    out.replaceChildren(el('div', { class: 'panel' }, el('p', { class: 'said' }, answer.reply), boxes.length > 0 && [el('h2', {}, 'Suggested changes'), boxes.map(({ c, box, item }) => el('label', { class: 'check', style: 'display:flex;margin:8px 0' }, box, el('span', {}, el('b', {}, item.title), el('br'), `${c.field}: ${item.d[c.field] ?? item[c.field] ?? ''} → ${c.value}`))),
+    out.replaceChildren(el('div', { class: 'panel' }, el('div', { class: 'cardhead' }, icon('M4 5h16v11H9l-5 4Z'), el('h3', {}, `${helper || 'Your assistant'} says`)), el('p', { class: 'said' }, answer.reply), boxes.length > 0 && [el('h2', {}, 'Suggested changes'), boxes.map(({ c, box, item }) => el('label', { class: 'check', style: 'display:flex;margin:8px 0' }, box, el('span', {}, el('b', {}, item.title), el('br'), `${c.field}: ${item.d[c.field] ?? item[c.field] ?? ''} → ${c.value}`))),
       el('p', { class: 'muted' }, 'This changes TinyHub only. Live listings are not edited.'),
       slow('Apply ticked changes', 'Applying…', async () => {
         for (const { c, box } of boxes) {
@@ -1323,13 +1345,16 @@ function viewAssistant() {
       }, 'primary')]));
   };
   draw();
-  return [el('div', { class: 'top' }, el('h1', {}, VIEWS.assistant[0])), el('p', { class: 'muted' }, `Ask about your inventory, or ask for changes and approve them here. Your item details are sent to ${AIS[chosenAi(keys).id].name} ${viaAi(chosenAi(keys))}.`), q,
-    el('div', { class: 'foot' }, slow('Ask', 'Thinking…', async () => {
+  const ideas = ['Which items have been listed longest without a price drop?', 'What sold best in the last 90 days?', 'Which items are missing a cost or a size?', 'Lower the price of my oldest items by 10%'];
+  return [el('div', { id: 'assistant', class: PHONE ? '' : 'glowpage' }, el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, VIEWS.assistant[0]), el('p', { class: 'muted' }, `${hi} ${iAm} Ask about your inventory, or ask for changes and approve them here.`))),
+    el('div', { class: 'panel' }, el('div', { class: 'cardhead' }, icon('M4 5h16v11H9l-5 4Z'), el('h3', {}, helper ? `Ask ${helper}` : 'Ask a question')), q,
+    el('div', { class: 'ideas' }, ideas.map((x) => el('button', { type: 'button', onclick: () => { q.value = x; q.focus(); } }, x))),
+    el('div', { class: 'foot' }, el('p', { class: 'muted grow' }, `Your item details are sent to ${AIS[chosenAi(keys).id].name} ${viaAi(chosenAi(keys))}.`), slow(helper ? `Ask ${helper}` : 'Ask', 'Thinking…', async () => {
       if (!q.value.trim()) throw new Error('Type a question first.');
       const { byMonth, ...summary } = cat.report(state, Date.now() - 90 * 86400000, Date.now() + 1);
       answer = { q: q.value, ...await assist({ ai: chosenAi(await secrets.get()), name: state.settings.me.helper, question: q.value, items: state.items, summary }) };
       draw();
-    }, 'primary')), out];
+    }, 'primary'))), out, robotHome([`${hi} ${iAm}`, 'Ask me about your items.', 'Just stretching my legs.', 'I live here.']))];
 }
 
 // ---------- My account ----------

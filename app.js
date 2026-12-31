@@ -814,7 +814,7 @@ function editor(item, start, fix) {
         const r = await writeListing({ ai: chosenAi(await secrets.get()), style: state.settings.writing, images: await Promise.all(photos.slice(0, state.settings.writing.photos).map((p) => toBase64(p))), hints: form.elements.hints.value });
         for (const k of ['title', 'description', 'brand', 'size', 'color', 'category', 'condition']) if (r[k]) form.elements[k].value = r[k];
         aspects = { ...aspects, ...r.aspects }; material.value = aspects.Material || ''; drawAspects(); title.oninput(); sites.suggest(r.sites); shared.refresh(); prices.show(r.worth);
-        unsure.replaceChildren(toCheck(r.unsure) || el('p', { class: 'muted' }, 'Read it through before you list.'));
+        unsure.replaceChildren(toCheck(r.unsure, true) || el('p', { class: 'muted' }, 'Read it through before you list.'));
       })), unsure,
     el('h2', {}, 'Details'),
     el('div', { class: 'grid' }, el('div', { class: 'wide' }, field('Title', title), count), el('div', { class: 'wide' }, field('Description', el('textarea', { name: 'description', value: d.description || '' }))),
@@ -866,7 +866,7 @@ function editor(item, start, fix) {
   modal(fix ? fix.label || `Finish on ${fixing}` : item ? 'Edit item' : 'New item', form);
   drawPhotos(); drawAspects(); title.oninput();
   if (fix) { form.prepend(fix.jobs.map((j) => el('p', { class: 'error' }, `${name(j.mp)}: ${j.error}`)), el('p', { class: 'muted' }, `Fill in what’s missing below. TinyHub then lists it on ${fixing} for you, out of sight.`)); for (const j of [...fix.jobs].reverse()) sites.show(j.mp); }
-  if (start?.unsure) unsure.append(toCheck(start.unsure) || el('p', { class: 'muted' }, 'Read it through before you list.'));
+  if (start?.unsure) unsure.append(toCheck(start.unsure, true) || el('p', { class: 'muted' }, 'Read it through before you list.'));
 }
 $('dialog').addEventListener('click', (e) => { if (e.target === $('dialog') && !$('dialog').querySelector('form')) closeModal(); });
 

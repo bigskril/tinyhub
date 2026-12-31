@@ -202,7 +202,7 @@ export function bulkPage({ act, toast, modal, closeModal, slow, getState, go, re
       r.writing ? el('span', { class: 'state wait', role: 'status' }, 'Writing') : r.error ? el('span', { class: 'state bad' }, 'Not written') : o ? el('span', { class: 'state good' }, 'Ready') : el('span', { class: 'state off' }, 'Waiting'),
       !r.writing && !running && (o || r.error) && button(o ? 'Write again' : 'Try again', async () => { await readAi(); if (!ai.key) return toast(noAi(ai), true); await write(r); foot(); }, 'plain'), !o && !r.writing && button('Write it myself', () => byHand(r), 'plain')),
     strip(r), r.error && el('p', { class: 'error' }, r.error),
-    o && [toCheck(o.unsure),
+    o && [toCheck(o.unsure, true),
       el('div', { class: 'grid' }, el('div', { class: 'wide' }, field('Title', title), count), el('div', { class: 'wide' }, field('Description', el('textarea', { value: o.description, oninput: (e) => { o.description = e.target.value; keep(); } }))),
         field('Price', cost), field('Brand', input(o, 'brand')), field('Size', input(o, 'size')), field('Color', input(o, 'color')), field('Material', input(o.aspects ||= {}, 'Material')), el('div', { class: 'wide' }, field('Category', input(o, 'category', { list: 'cats-depop', placeholder: 'Men > Tops > Hoodies' }), 'Pick one from the list and Depop and Poshmark both get theirs.')), field('Condition', conditions(o))), prices.node, sites.node]);
   }

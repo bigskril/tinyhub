@@ -3,6 +3,7 @@ import { MARKETS, MARKET_IDS } from './lib/markets.js';
 import { SHARED, SITES, siteCats, siteStart, siteNeeds, siteFields } from './lib/forms.js';
 import * as cat from './lib/catalog.js';
 import { send, el, button, link, usd } from './lib/ui.js';
+import { depopBrand, loadBrands } from './lib/brands.js';
 
 const known = new Map(); // what a site asks for in one category, as Nifty lists it
 const SEARCHED = ['poshmark', 'mercari', 'depop']; // sites whose category names Nifty can look up
@@ -56,7 +57,19 @@ export function siteForms({ state, draft, item, ebay, ebayOn, ticked, actions })
     const v = value(mp, f), list = options(mp, f), name = `${f.k} on ${MARKETS[mp].name}`;
     const set = (x) => { site(mp).f[f.k] = x; if (f.k === 'Shipping method') draw(mp); tell(mp); };
     if (f.kind === 'path') return category(mp, f, v, name);
+    if (mp === 'depop' && f.k === 'Brand') return brand(v, name, set);
     return entry({ f, d: draft().d, v, list, name, id: `site-${mp}-${f.k.replace(/\W/g, '')}`, set, again: () => { draw(mp); boxes[mp].body.querySelector(`[data-k="${f.k}"] select, [data-k="${f.k}"] button`)?.focus(); } });
+  }
+
+  // Depop only takes brands from its own list, so the box says what Depop will show and offers its closest names.
+  function brand(v, name, set) {
+    const hints = el('div', { class: 'chips' }), box = el('input', { 'aria-label': name, value: v, placeholder: 'Type to search Depop’s brands', oninput: () => { set(box.value); show(); } });
+    const show = () => {
+      const r = depopBrand(box.value), pick = (n) => { box.value = n; set(n); show(); };
+      hints.replaceChildren(...(!r ? [] : [el('span', { class: r.name ? 'good' : 'error' }, r.name ? `On Depop: ${r.name}` : 'Not on Depop, so it goes up as Other.'), ...r.near.map((n) => button(n, () => pick(n), 'chip'))]));
+    };
+    show(); loadBrands().then((ok) => { if (ok) { show(); tell('depop'); } });
+    return el('div', {}, box, hints);
   }
 
   function category(mp, f, v, name) {
@@ -101,8 +114,9 @@ export function siteForms({ state, draft, item, ebay, ebayOn, ticked, actions })
   function tell(mp) {
     const b = boxes[mp], x = draft(), photos = x.d.photos.length, most = SITES[mp]?.photos, on = b.tick.checked && !b.tick.disabled;
     const gaps = on ? cat.gaps(state(), x, mp) : [];
+    const known = on && mp === 'depop' && depopBrand(value(mp, SITES.depop.fields.find((f) => f.k === 'Brand'))), other = known && !known.name;
     b.note.className = gaps.length ? 'error' : on ? 'good' : 'muted';
-    b.note.textContent = mp === 'ebay' && !ebayOn() ? 'Connect eBay in Settings to post here' : gaps.length ? `Needs ${gaps.join(', ')}` : on ? `Ready${photos > most ? `. The first ${most} photos go up` : ''}` : '';
+    b.note.textContent = mp === 'ebay' && !ebayOn() ? 'Connect eBay in Settings to post here' : gaps.length ? `Needs ${gaps.join(', ')}` : on ? `Ready${photos > most ? `. The first ${most} photos go up` : ''}${other ? '. Brand goes up as Other' : ''}` : '';
   }
 
   const toggle = (mp, to) => {
@@ -124,6 +138,7 @@ export function siteForms({ state, draft, item, ebay, ebayOn, ticked, actions })
     return el('div', { class: 'panel site', onclick: press }, el('div', { class: 'row' }, el('span', { class: 'check' }, b.tick, el('b', {}, MARKETS[mp].name)), el('span', { class: `chip ${st}` }, STATUS[st]), el('div', { class: 'grow' }, b.note), item()?.links[mp] && link('Open', item().links[mp].url), actions(mp, st), b.more), b.body);
   }));
 
+  loadBrands().then((ok) => ok && tell('depop'));
   const refresh = () => { for (const mp of MARKET_IDS) { if (open.has(mp) && mp !== 'ebay' && !boxes[mp].body.contains(document.activeElement)) draw(mp); tell(mp); } };
   return {
     node, refresh, value: () => sites,

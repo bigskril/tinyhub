@@ -757,7 +757,8 @@ async function listOn(state, item, job) {
       if (said || !isPage(url, MARKETS[mp].newUrl)) break;
       if (bad && i > 9) break;
     }
-    const id = await findListed(state, item, mp, oldId).catch(() => null);
+    let id = await findListed(state, item, mp, oldId).catch(() => null);
+    for (let n = 0; n < 2 && !id && !said; n++) { await sleep(10000); id = await findListed(state, item, mp, oldId).catch(() => null); } // a new listing can take a moment to show up
     if (id || said) return { id, note: r.skipped.join(', ') };
     await yours(`List was pressed, but ${name} didn’t confirm it.${bad ? ` The page says: ${bad}` : ''} Check ${name} before trying again.`);
   } finally { if (!keep) await chrome.tabs.remove(tab.id).catch(() => {}); }

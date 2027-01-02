@@ -65,34 +65,12 @@ async function badge(state) {
 
 const note = (mp, message, bad) => change((s) => cat.log(s, mp, message, bad));
 
-// ---------- The helper window ----------
+// ---------- Pages Flow State works on ----------
 
-// Every page Flow State works on opens in one minimized window, never beside your own tabs.
-// It has to open at full size first: a window that starts out minimized gives its pages no size at all.
-const HELPER = chrome.runtime.getURL('helper.html');
-let making = null;
-async function helper() {
-  const { helpWin } = await chrome.storage.session.get('helpWin');
-  if (helpWin && await chrome.windows.get(helpWin).catch(() => null)) return helpWin;
-  return making ||= (async () => {
-    const all = await chrome.windows.getAll({ windowTypes: ['normal'] });
-    if (!all.length) throw new Error('Open a browser window so Flow State can work.');
-    const [left] = await chrome.tabs.query({ url: HELPER }); // the browser brought it back after a restart
-    let id = left?.windowId;
-    if (id) await chrome.windows.update(id, { state: 'minimized' }).catch(() => {}); // it comes back at full size
-    else try {
-      const front = all.find((w) => w.focused);
-      id = (await chrome.windows.create({ url: HELPER, width: 1280, height: 900, focused: false })).id;
-      await chrome.windows.update(id, { state: 'minimized' });
-      if (front) await chrome.windows.update(front.id, { focused: true });
-    } catch { return all[0].id; } // no second window possible: a background tab, as before
-    await chrome.storage.session.set({ helpWin: id });
-    return id;
-  })().finally(() => { making = null; });
-}
+// Every one opens as a small pinned tab behind the window you already have open. No window ever opens or comes to the front by itself.
 // Listing and removing share one small pinned tab in the window you already have open. It goes from shop to shop, and closes when the queue is done.
 async function front() {
-  const { helpWin } = await chrome.storage.session.get('helpWin'), all = (await chrome.windows.getAll({ windowTypes: ['normal'] })).filter((w) => w.id !== helpWin && !w.incognito);
+  const all = (await chrome.windows.getAll({ windowTypes: ['normal'] })).filter((w) => !w.incognito);
   if (!all.length) throw new Error('Open a browser window so Flow State can work.');
   return (all.find((w) => w.focused) || all[0]).id;
 }
@@ -118,40 +96,25 @@ async function closePinned() {
   if (pinTab) await chrome.tabs.remove(pinTab).catch(() => {});
   await chrome.storage.session.remove('pinTab');
 }
-// Always a background tab: making it the active one in a minimized window takes its size away.
 async function openQuiet(url) {
-  const windowId = await helper(), hidden = (await chrome.windows.get(windowId)).state === 'minimized';
-  const tab = await chrome.tabs.create({ url: 'about:blank', active: false, windowId });
+  const tab = await chrome.tabs.create({ url: 'about:blank', active: false, pinned: true, windowId: await front() });
+  const { mine = [] } = await chrome.storage.session.get('mine');
+  await chrome.storage.session.set({ mine: [...mine, tab.id].slice(-50) });
   await chrome.tabs.update(tab.id, { url, muted: true });
-  if (hidden && (await chrome.windows.get(windowId)).state !== 'minimized') await putAway(); // Opera can bring a window up when it gets a new tab
   return tab;
 }
+// Only when you ask to see the page.
 async function bringUp(tabId) {
   await chrome.tabs.update(tabId, { active: true, muted: false });
   await chrome.windows.update((await chrome.tabs.get(tabId)).windowId, { state: 'normal', focused: true });
 }
-// Tab numbers are reused after a restart, so a saved one only counts inside this session's helper window.
+// Tab numbers are reused after a restart, so a saved one only counts when it was opened in this session.
 async function ours(tabId) {
-  const { helpWin } = await chrome.storage.session.get('helpWin'), tab = tabId && await chrome.tabs.get(tabId).catch(() => null);
-  return !!tab && !!helpWin && tab.windowId === helpWin;
+  const { mine = [] } = await chrome.storage.session.get('mine');
+  return !!tabId && mine.includes(tabId) && !!await chrome.tabs.get(tabId).catch(() => null);
 }
 const shut = async (tabId) => { if (await ours(tabId)) await chrome.tabs.remove(tabId).catch(() => {}); };
-async function putAway() {
-  const { helpWin } = await chrome.storage.session.get('helpWin');
-  if (helpWin) await chrome.windows.update(helpWin, { state: 'minimized' }).catch(() => {});
-}
 
-// Closes the helper window once nothing in it is needed, so it never comes up by itself or returns when the browser starts.
-// The browser's own start page (GX Corner) doesn't count. The last window stays: closing it would close the browser.
-async function closeHelper() {
-  for (const { windowId } of await chrome.tabs.query({ url: HELPER })) {
-    const tabs = await chrome.tabs.query({ windowId });
-    if (!tabs.every((t) => t.url === HELPER || /^(chrome|opera|browser):/.test(t.url))) continue;
-    if ((await chrome.windows.getAll({ windowTypes: ['normal'] })).length > 1) await chrome.windows.remove(windowId).catch(() => {});
-  }
-}
-
-// ---------- Tabs ----------
 async function waitForLoad(tabId, first = 1000) {
   for (let i = 0; i < 260; i++) {
     await sleep(i ? 150 : first);
@@ -201,9 +164,10 @@ async function recordSold(mp, page) {
   const result = await change((s) => {
     const r = core.applySoldPage(s, mp, page);
     if (['ok', 'none'].includes(r.status)) ship.applyPage(s, mp, page);
-    for (const sale of r.created) {
-      const row = page.rows.find((x) => x.money && sale.orderUrl && x.hrefs.includes(sale.orderUrl));
-      if (row) Object.assign(sale, row.money);
+    for (const sale of s.sales) {
+      if (sale.mp !== mp || !sale.orderUrl || (sale.price != null && !sale.rough)) continue;
+      const row = page.rows.find((x) => x.money && x.hrefs.includes(sale.orderUrl));
+      if (row) { Object.assign(sale, row.money); delete sale.rough; }
     }
     cat.queueDelists(s, r.created);
     return r;
@@ -598,6 +562,7 @@ async function watchMail() {
     try {
       const seen = new Set(m.seen), since = Math.max(m.since || 0, Math.min(m.okAt || now, now) - 86400000);
       const ids = (await gmail.list(since)).filter((id) => !seen.has(id));
+      if (mail.noPrice(state).length) await findPrices();
       if (!ids.length) {
         if (m.status !== 'ok' || now - (m.okAt || 0) > 4 * 60000) await change((s) => Object.assign(s.mail, { status: 'ok', detail: '', okAt: now }));
         return;
@@ -633,6 +598,15 @@ async function tryPastMails() {
     }
     return mail.tryMails(state, await readMails([...ids], state.items));
   } finally { clearInterval(awake); }
+}
+
+// Older sales without a price: their emails are read once more, and only for the amounts.
+async function findPrices() {
+  const wants = mail.noPrice(await load());
+  if (!wants.length) return;
+  const ids = await gmail.list(Math.min(...wants.map((x) => x.foundAt)) - 86400000, 300, [...new Set(wants.map((x) => x.mp))].flatMap((mp) => mail.SENDERS[mp]), 0, 'subject:(sale OR sold)');
+  const mails = await readMails(ids, (await load()).items), done = new Set(wants.map((x) => x.id));
+  await change((s) => { mail.applyMoney(s, mails); for (const x of s.sales) if (done.has(x.id)) x.looked = true; });
 }
 
 // Looks again at older emails for the labels and QR codes of orders still to ship. Emails already read are otherwise skipped.
@@ -819,7 +793,8 @@ async function listOn(state, item, job, next) {
     if (r.todo.length) yours(`Filled in, except: ${r.todo.join(', ')}. What Flow State saw: ${r.seen.join('; ').replace(/\.$/, '')}.${r.todo.includes('brand') ? ` To fix the brand, press Finish on ${name} and change Brand under ${name}.` : ''}`);
     // Saved before pressing, so a crash can never lead to two listings of the same item.
     await setJob(job.id, { pressed: true });
-    await tell('Pressing List');
+    if (skipped === job.id) { await setJob(job.id, { pressed: false }); yours('Skipped.'); }
+    doing.sent = true; await tell('Pressing List');
     const p = await inPage(tab, pressList, LIST[mp]).catch(() => ({ ok: true })); // the page moving on means it was pressed
     if (!p.ok) { await setJob(job.id, { pressed: false }); yours(p.why); }
     await tell('Checking that it’s up');
@@ -842,7 +817,7 @@ async function listOn(state, item, job, next) {
 }
 
 // What the pinned tab is busy with, shown in Flow State while it works.
-let doing = null, did = 0, askedFor = false;
+let doing = null, did = 0, askedFor = false, skipped = ''; // skipped: the job you pressed Skip on while it ran
 const tell = (step) => chrome.storage.session.set({ doing: { ...doing, step } });
 
 // One job at a time, because they share the pinned tab.
@@ -857,11 +832,15 @@ async function workThrough(until, type) {
     const job = await change((s) => { const j = cat.nextJob(s, Date.now(), type); if (j) j.status = 'running'; return j && { ...j }; });
     if (!job) { did = 0; return; }
     const rest = state.jobs.filter((j) => j.id !== job.id && j.status === 'waiting' && j.runAt <= Date.now()), after = rest.length;
-    askedFor ||= !!job.ask;
+    askedFor ||= !!job.ask; skipped = '';
     doing = { id: job.id, mp: job.mp, type: job.type, title: cat.findItem(state, job.itemId)?.title || 'Item', n: ++did, of: did + after };
     await tell(job.type === 'delist' ? 'Removing it' : 'Opening the page');
     try { await doJob(job, cat.nextJob({ jobs: rest.filter((j) => j.type !== 'delist') })); await change((s) => cat.endJob(s, job.id)); }
     catch (e) {
+      if (skipped === job.id) {
+        await change((s) => cat.skipJob(s, job.id));
+        continue;
+      }
       const needsYou = e instanceof NeedsYou;
       // One notice per marketplace, so listing in bulk never fills the screen with them.
       if (needsYou && job.press && job.type !== 'delist') await chrome.notifications.create(`list-${job.mp}`, { type: 'basic', iconUrl: 'icons/128.png', title: `${MARKETS[job.mp].name} listing needs you`, message: `${cat.findItem(state, job.itemId)?.title || 'Item'}\n${e.message}`.slice(0, 300), priority: 2, requireInteraction: true }).catch(() => {});
@@ -1027,7 +1006,7 @@ async function sendOffers(state, mp, percent, left) {
 
 const PIECE = 4 * 1024 * 1024;
 
-async function postTo(post, id, front = false) {
+async function postTo(post, id) {
   const p = social.PLATFORMS[id], plan = social.planFor(post, id);
   const set = (patch) => change((s) => social.setTarget(s, post.id, id, patch));
   const wrong = social.problems(post);
@@ -1036,46 +1015,35 @@ async function postTo(post, id, front = false) {
   const parts = await Promise.all((photos ? post.photos.slice(0, p.photos) : [post.videoId]).map(getVideo));
   if (parts.some((b) => !b)) throw new Error(`The ${photos ? 'photos are' : 'video is'} no longer saved in Flow State. Make a new post.`);
 
+  await shut(post.targets[id].tab); // what an earlier try left open
   const tab = await openQuiet(url);
   await set({ tab: tab.id });
-  if (front) await bringUp(tab.id);
-  await waitForLoad(tab.id);
-  // Some sites hold back while a page is hidden. Before anything is pressed it is safe to start again in front of you.
-  const again = async (why) => {
-    if (front || /human check|sign in|no longer saved/i.test(why)) throw new Error(why);
-    await chrome.tabs.remove(tab.id).catch(() => {});
-    return postTo(post, id, true);
-  };
-  let failed = '';
-  const need = (r) => { if (r.problem) { failed = r.problem; throw new Error(r.problem); } return r; };
-  let filled;
-  try {
+  await waitForLoad(tab.id, 100);
+  const need = (r) => { if (r.problem) throw new Error(r.problem); return r; };
   need(await inPage(tab.id, findUpload, plan.before, kind, where));
   for (const [n, b] of parts.entries()) for (let at = 0; at < b.size; at += PIECE) need(await inPage(tab.id, addChunk, await base64(b.slice(at, at + PIECE)), !n && !at, n));
   const name = post.video?.name || 'video.mp4';
   const type = parts[0].type || (/\.mov$/i.test(name) ? 'video/quicktime' : /\.webm$/i.test(name) ? 'video/webm' : 'video/mp4');
-  filled = need(await inPage(tab.id, fillPost, { steps: plan.steps, kind, where, files: photos ? parts.map((b, n) => ({ name: `photo-${n + 1}.jpg`, type: 'image/jpeg' })) : [{ name, type }], press: post.press }));
-  } catch (e) { if (failed) return again(failed); throw e; }
-  const { todo, seen } = filled;
-  if (todo.length) return again(`Filled in, but set these yourself on the ${p.name} page, then post it: ${todo.join(', ')}. What Flow State saw: ${seen.join('; ')}.`);
+  const { todo, seen } = need(await inPage(tab.id, fillPost, { steps: plan.steps, kind, where, drop: plan.drop, files: photos ? parts.map((b, n) => ({ name: `photo-${n + 1}.jpg`, type: 'image/jpeg' })) : [{ name, type }], press: post.press }));
+  if (todo.length) throw new Error(`Filled in, but set these yourself on the ${p.name} page, then post it: ${todo.join(', ')}. What Flow State saw: ${seen.join('; ')}.`);
   if (!post.press) throw new Error(`Filled in. Check it on the ${p.name} page and post it.`);
 
   // Saved before pressing, so a crash can never lead to the same post going out twice.
   await set({ pressed: true });
+  if (skipping === `${post.id}|${id}`) { await set({ pressed: false }); throw new Error('Skipped.'); }
   const r = await inPage(tab.id, pressPost, { post: plan.post, uploaded: plan.uploaded, success: plan.success });
-  if (!r.ok) { await set({ pressed: false }); return again(`${r.why} Finish it on the ${p.name} page.`); }
-  for (let i = 0; i < 60; i++) {
-    await sleep(2000);
+  if (!r.ok) { await set({ pressed: false }); throw new Error(`${r.why} Finish it on the ${p.name} page.`); }
+  for (const at = Date.now(); Date.now() - at < 120000;) {
+    await sleep(300);
     const now = await chrome.tabs.get(tab.id).catch(() => null);
     if (!now) break;
     const yes = (plan.successUrl && now.url?.includes(plan.successUrl)) || (await inPage(tab.id, saysPosted, plan.success, r.before).catch(() => ({}))).yes;
-    if (yes) { await sleep(15000); await chrome.tabs.remove(tab.id).catch(() => {}); if (front) await putAway(); return; }
-    if (i === 20 && !front) await bringUp(tab.id).catch(() => {}); // still going: let the site finish in view
+    if (yes) { sleep(photos ? 3000 : 15000).then(() => shut(tab.id)); return; } // the site may still be finishing, but the next post can start
   }
   throw new Error(`Post was pressed, but ${p.name} didn’t confirm it. Check your profile before trying again.`);
 }
 
-let posting = false;
+let posting = false, skipping = ''; // the post you pressed Skip on while it ran
 async function runPosts() {
   if (posting) return;
   posting = true;
@@ -1086,13 +1054,18 @@ async function runPosts() {
       const next = await change((s) => { const n = social.takeNext(s); return n && { ...n, post: structuredClone(social.findPost(s, n.postId)) }; });
       if (!next) break;
       const { post, id } = next, name = social.PLATFORMS[id].name;
+      skipping = '';
       let error = '';
       try { await postTo(post, id); } catch (e) { error = /No tab with id/.test(e.message) ? 'The tab was closed before this finished.' : e.message; }
-      await change((s) => {
-        social.setTarget(s, post.id, id, error ? { status: 'needs you', error } : { status: 'posted', error: '' });
-        cat.log(s, name, error || 'Posted', false);
+      const dropped = skipping === `${post.id}|${id}`; skipping = '';
+      const waits = await change((s) => {
+        const later = error && social.putBack(s, post.id, id, dropped || (post.press && !/human check|sign in|no longer saved/i.test(error)));
+        if (!later) social.setTarget(s, post.id, id, error ? { status: 'needs you', error: dropped ? 'Skipped twice. Press Try again when you are ready.' : error } : { status: 'posted', error: '' });
+        cat.log(s, name, later ? `${error} Trying once more after the others.` : error || 'Posted', false);
+        return later;
       });
-      if (error) await chrome.notifications.create(`post-${post.id}-${id}`, { type: 'basic', iconUrl: 'icons/128.png', title: `${name} post needs you`, message: error, priority: 2, requireInteraction: true });
+      if (waits) await shut((await load()).posts.find((p) => p.id === post.id)?.targets[id]?.tab);
+      if (error && !waits && !dropped) await chrome.notifications.create(`post-${post.id}-${id}`, { type: 'basic', iconUrl: 'icons/128.png', title: `${name} post needs you`, message: error, priority: 2, requireInteraction: true });
       await tidyVideos();
     }
   } finally { clearInterval(awake); posting = false; }
@@ -1265,11 +1238,10 @@ async function watchPosts() {
 let asks = 0; // requests from the app page still being worked on
 async function canReload() {
   if (asks || working || posting || syncing || detailing || copying || watching || mailing || readingPost || reading.size) return false;
-  const { fills = {}, helpWin } = await chrome.storage.session.get(['fills', 'helpWin']);
+  const { fills = {}, mine = [] } = await chrome.storage.session.get(['fills', 'mine']);
   if (Object.keys(fills).length) return false;
-  return !helpWin || (await chrome.tabs.query({ windowId: helpWin })).every((t) => t.url === HELPER);
+  return !(await Promise.all(mine.map(ours))).some(Boolean); // a filled page may be waiting for you
 }
-const tidyHelper = async () => { if (!asks && !working && !posting && !readingPost && !making) await closeHelper(); };
 async function reloadNow(version, reopen) {
   await queue; // let the last save finish
   await chrome.storage.local.set({ update: { version, reopen } });
@@ -1325,7 +1297,6 @@ async function startUp() {
   await chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
   await closeLeftoverTab();
   await closeHelper().catch(() => {});
-  if ((await chrome.tabs.query({ url: HELPER })).length) await helper().catch(() => {}); // the browser brought the window back: out of sight again
   // A job cut off by a restart may have half-finished. Removing is safe to repeat; listing is for you to check.
   await change((s) => {
     for (const j of s.jobs) if (j.status === 'running') {
@@ -1345,7 +1316,7 @@ async function reopen() {
   if (update?.reopen) { await chrome.storage.local.set({ update: { ...update, reopen: false } }); await openApp(); }
 }
 chrome.runtime.onStartup.addListener(startUp);
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'between') return Promise.all([watch(), watchMail(), tidyHelper()]); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {}).then(tidyHelper).catch(() => {}).then(selfUpdate).catch(() => {})); });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'post') return runPosts(); if (a.name === 'between') return Promise.all([watch(), watchMail()]); if (a.name === 'tick') return Promise.all([runPosts(), watchSubs().catch(() => {}), syncDevices(), watch(), watchMail(), tick()]).finally(() => watchPosts().catch(() => {}).then(selfUpdate).catch(() => {})); });
 
 async function openApp() {
   const [tab] = await chrome.tabs.query({ url: `${APP}*` });
@@ -1367,7 +1338,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   }
   const mp = tab.url && marketFromUrl(tab.url);
   if (!mp) return;
-  const { fills = {}, workTab, pinTab, helpWin } = await chrome.storage.session.get(['fills', 'workTab', 'pinTab', 'helpWin']);
+  const { fills = {}, workTab, pinTab } = await chrome.storage.session.get(['fills', 'workTab', 'pinTab']);
   if (tabId === workTab || tabId === pinTab) return;
 
   const fill = fills[tabId];
@@ -1380,10 +1351,10 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
       if (fill.oldId) cat.addJob(s, 'delist', mp, fill.itemId, Date.now(), { linkId: fill.oldId });
       for (const j of s.jobs) if (j.itemId === fill.itemId && j.mp === mp && j.type !== 'delist' && j.status === 'needs you') Object.assign(j, { status: 'done', error: '' });
     });
-    if (tab.windowId === helpWin) { await sleep(2500); await chrome.tabs.remove(tabId).catch(() => {}); await putAway(); await openApp(); return; } // done here, back to Flow State
+    if (await ours(tabId)) { await sleep(2500); await shut(tabId); await openApp(); return; } // done here, back to Flow State
   }
 
-  if (info.status !== 'complete' || reading.has(tabId) || tab.windowId === helpWin) return;
+  if (info.status !== 'complete' || reading.has(tabId) || await ours(tabId)) return;
   const { settings } = await load();
   const sold = isPage(tab.url, settings.markets[mp].soldUrl), list = isPage(tab.url, settings.markets[mp].listUrl);
   if (!sold && !list) return;
@@ -1494,6 +1465,7 @@ const EDITS = {
   },
   markListed: (s, m) => { cat.markListed(s, m.id, m.mp); for (const j of s.jobs) if (j.itemId === m.id && j.mp === m.mp && j.type !== 'delist' && ['waiting', 'needs you', 'failed'].includes(j.status)) { shut(j.tab); Object.assign(j, { status: 'done', error: '', endedAt: Date.now() }); } },
   markDelisted: (s, m) => cat.markDelisted(s, m.id, m.mp),
+  addSold: (s, m) => cat.addSold(s, m.saleId, m.cost),
   confirmSale: (s, m) => { core.confirmSale(s, m.saleId, m.itemId); cat.queueDelists(s, s.sales.filter((x) => x.id === m.saleId)); },
   toggleRemoved: (s, m) => {
     const sale = s.sales.find((x) => x.id === m.saleId);
@@ -1511,7 +1483,7 @@ const EDITS = {
     const j = old || cat.addJob(s, m.job, mp, id, runAt);
     if (j.status !== 'running') Object.assign(j, { status: 'waiting', tries: 0, error: '', runAt, press: !!m.press });
   } },
-  retryJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j) shut(j.tab); if (j) Object.assign(j, { status: 'waiting', tries: 0, runAt: Date.now(), error: '', ...(m.again && { pressed: false }), ...(m.press && { press: true }) }); },
+  retryJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j) shut(j.tab); if (j) Object.assign(j, { status: 'waiting', tries: 0, runAt: Date.now(), error: '', later: 0, again: false, ...(m.again && { pressed: false }), ...(m.press && { press: true }) }); },
   cancelJob: (s, m) => { const j = s.jobs.find((x) => x.id === m.id); if (j && j.status !== 'running') { shut(j.tab); j.status = 'cancelled'; } },
   cancelJobs: (s, m) => { for (const j of s.jobs) if (m.ids.includes(j.id) && ['needs you', 'failed'].includes(j.status)) { shut(j.tab); j.status = 'cancelled'; } },
   askList: (s, m) => cat.askList(s, m.ids, m.markets, m.runAt),
@@ -1643,6 +1615,25 @@ const TASKS = {
     if (!url) throw new Error('This post has no link yet.');
     const { stats } = await readPost(url);
     await change((s) => social.editPosted(s, m.id, m.target, { stats }));
+  },
+  // Skip: to the back of the line, and tried once more when the others are done. Once Post or List was pressed it can't be skipped.
+  skipPost: async (m) => {
+    const tab = await change((s) => {
+      const t = social.findPost(s, m.id)?.targets[m.target];
+      if (t?.status === 'waiting') { t.later = Date.now(); return 0; }
+      if (t?.status !== 'running' || t.pressed) throw new Error('It is already being posted, so it can’t be skipped.');
+      skipping = `${m.id}|${m.target}`; return t.tab;
+    });
+    await shut(tab);
+  },
+  skipJob: async (m) => {
+    const running = await change((s) => {
+      const j = s.jobs.find((x) => x.id === m.id);
+      if (j?.status === 'waiting') { j.later = Date.now(); return false; }
+      if (j?.status !== 'running' || j.pressed || !cat.canSkip(j)) throw new Error('This one is almost done, so it can’t be skipped.');
+      skipped = j.id; return true;
+    });
+    if (running) await closePinned();
   },
   settlePost: (m) => editTarget(m.id, (s) => { const x = social.findPost(s, m.id)?.targets[m.target]; if (x?.status !== 'needs you') return; shut(x.tab); social.setTarget(s, m.id, m.target, { status: m.posted ? 'posted' : 'skipped', error: '' }); }),
   deletePost: async (m) => {

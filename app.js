@@ -260,12 +260,19 @@ function pickItem(items, sold) {
   return el('div', {}, el('div', { class: 'row' }, input, button('This one sold', () => (id ? sold(id) : toast('Pick an item from the list.', true)), 'primary')), list);
 }
 
+/** What you paid, asked where it is missing. Items made in Flow State already have it. */
+function askCost(save) {
+  const cost = el('input', { name: 'cost', type: 'number', min: 0, step: 0.01, required: true, placeholder: '0.00', style: 'width:110px' });
+  return el('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); save(Number(cost.value)); } }, el('label', { class: 'row grow' }, el('span', { class: 'grow' }, 'What did you pay for it?'), cost), el('button', { class: 'primary' }, 'Save'));
+}
+
 function saleBody(s, item) {
   const box = el('div', { class: 'body' });
   const foot = el('div', { class: 'foot' });
   const no = button('Not a sale', () => act('dismissSale', { saleId: s.id }), 'plain');
   if (s.state === 'review') {
-    box.append(el('p', { class: 'muted' }, `Not certain: ${s.why}. ${s.pageText ? `The ${s.mail ? 'email' : 'page'} says: ${s.pageText}` : s.orderNo ? `Receipt number ${s.orderNo}.${state.nifty.on ? ' Flow State looks this up in Nifty and fills in the item by itself.' : ''}` : 'Open the order to see which item it was.'}`));
+    box.append(el('p', { class: 'muted' }, `Not certain: ${s.why}. ${s.pageText ? `The ${s.mail ? 'email' : 'page'} says: ${s.pageText}` : s.orderNo ? `Receipt number ${s.orderNo}.${state.nifty.on ? ' Flow State looks this up in Nifty and fills in the item by itself.' : ''}` : s.named ? '' : 'Open the order to see which item it was.'}`));
+    if (s.named) box.append(el('p', {}, el('b', {}, 'Not in your inventory?'), ' Type what you paid and it is added there as sold.'), askCost((cost) => act('addSold', { saleId: s.id, cost }, 'Added as sold.')), el('p', { class: 'muted' }, 'If it is one of these under another name, pick it, so your other listings of it come down:'));
     if (!s.candidates.length) {
       const options = state.items.filter((i) => i.status === 'active' || (i.soldOn === s.mp && Date.now() - i.soldAt < 14 * 86400000)).sort((a, b) => b.markets.includes(s.mp) - a.markets.includes(s.mp) || a.title.localeCompare(b.title));
       box.append(pickItem(options, (id) => act('confirmSale', { saleId: s.id, itemId: id })));
@@ -277,6 +284,7 @@ function saleBody(s, item) {
     foot.append(...[s.orderUrl && link('Open order', s.orderUrl), no].filter(Boolean)); box.append(foot); return box;
   }
   if (s.kind === 'double') box.append(el('p', { class: 'error' }, `Sold twice: on ${name(s.firstSoldOn)}, then on ${name(s.mp)}. You may need to cancel one order.`));
+  if (item && item.d.cost == null) box.append(askCost((cost) => act('saveItem', { item: { id: item.id, d: { cost } } }, 'Saved.')));
   if (s.left > 0) box.append(el('p', { class: 'muted' }, `${s.left} left, so your other listings can stay up.`));
   for (const mp of s.remaining || []) {
     const job = state.jobs.find((j) => j.saleId === s.id && j.mp === mp);
@@ -295,11 +303,14 @@ function saleBody(s, item) {
   return box;
 }
 function moneyForm(s) {
+  const item = cat.findItem(state, s.itemId);
   const f = el('form', { onsubmit: async (e) => {
     e.preventDefault();
-    if (await act('saveSaleMoney', { saleId: s.id, money: Object.fromEntries(new FormData(f)) }, 'Saved.')) closeModal();
-  } }, el('div', { class: 'grid' }, [['price', 'Sold for'], ['fee', 'Marketplace fees'], ['shipping', 'Postage you paid']].map(([k, l]) =>
-    field(l, el('input', { name: k, type: 'number', min: 0, step: 0.01, value: s[k] ?? '' })))),
+    const { cost, ...money } = Object.fromEntries(new FormData(f));
+    if (cost && Number(cost) !== item?.d.cost && !await act('saveItem', { item: { id: item.id, d: { cost: Number(cost) } } })) return;
+    if (await act('saveSaleMoney', { saleId: s.id, money }, 'Saved.')) closeModal();
+  } }, el('div', { class: 'grid' }, [['price', 'Sold for'], ['fee', 'Marketplace fees'], ['shipping', 'Postage you paid'], ...(item ? [['cost', 'What you paid for the item']] : [])].map(([k, l]) =>
+    field(l, el('input', { name: k, type: 'number', min: 0, step: 0.01, value: (k === 'cost' ? item.d.cost : s[k]) ?? '' })))),
   el('div', { class: 'foot' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', closeModal)));
   modal('Sale amounts', el('p', { class: 'muted' }, s.title), f);
 }
@@ -436,7 +447,7 @@ function viewShip() {
     way.length > 0 && [el('h2', {}, `Shipped (${way.length})`), el('div', { class: 'sales parcels' }, way.map((s) => parcel(s, true)))],
     (WEB || state.mail.on) && noLabel(state).length > 0 && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, `${plural(noLabel(state).length, 'order')} without a label yet. eBay, Poshmark and Depop send them by email, and new ones come in by themselves.`),
       slow('Find labels', 'Reading emails…', () => withGmail('Shipping labels come from your shops’ emails, so this device needs to read them.', 'ship', async () => { const n = await send('findLabels'); await refresh(); render(); toast(n ? `Found ${plural(n, 'label')}.` : 'No labels in your emails for these orders.'); }))),
-    !WEB && (untracked(state).length > 0 || undelivered(state).length > 0) && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, 'See where every parcel is now. Check tracking reads the order and carrier pages in a minimized window, and moves each parcel to where the carrier says it is.'),
+    !WEB && (untracked(state).length > 0 || undelivered(state).length > 0) && el('div', { class: 'row', style: 'margin-top:14px' }, el('span', { class: 'muted grow' }, 'See where every parcel is now. Check tracking reads the order and carrier pages in a small pinned tab, and moves each parcel to where the carrier says it is.'),
       slow('Check tracking', 'Checking parcels…', async () => { const { found, moved, left, why } = await send('findTracking'); await refresh(); render(); toast(`${moved ? `${plural(moved, 'parcel')} moved along. ` : ''}${found ? `Found ${plural(found, 'tracking number')}.` : moved ? '' : 'Nothing new.'}${why ? ` ${why}` : left ? ` ${plural(left, 'order')} ${left === 1 ? 'doesn’t' : 'don’t'} show one yet.` : ''}`, !!why && !found && !moved); })),
     el('p', { class: 'muted' }, 'Updated with every sales check, and from marketplace emails when Gmail is connected. Opening Track updates that parcel too. If a site doesn’t say an order was shipped, choose Already shipped. Sales in person don’t show here.'),
   ].flat();
@@ -448,6 +459,7 @@ function viewSales() {
   const done = state.sales.filter((s) => s.state === 'done');
   const shown = done.slice(0, showAll ? 100 : 8);
   const today = cat.report(state, new Date().setHours(0, 0, 0, 0), Date.now() + 1);
+  const unpaid = state.items.filter((i) => i.status === 'sold' && i.d.cost == null).length;
   return [
     el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Sales'), el('p', { class: 'muted' }, 'Manage recently sold items')),
       checkSales()),
@@ -456,6 +468,7 @@ function viewSales() {
     ...(saleTab === 'ship' ? viewShip() : [
     tiles([['Sold today', today.sales], ['Revenue today', usd(today.revenue)], ['Pending', open.length]]),
     today.unpriced > 0 && el('p', { class: 'muted' }, `${today.unpriced} of today’s sales ${today.unpriced > 1 ? 'have' : 'has'} no price yet. Open a sale to add it.`),
+    unpaid > 0 && el('div', { class: 'panel row' }, el('span', { class: 'grow' }, `${plural(unpaid, 'sold item')} ${unpaid === 1 ? 'needs' : 'need'} what you paid, so your profit is right.`), button('Add costs', () => costDialog('sold'))),
     el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Recently sold'), WEB ? null : !state.settings.paused && (slowWatch() || fastWatch()) ? el('span', { class: 'state good', title: watchText() }, 'Live sync') : [el('span', { class: 'state off' }, 'Sync off'), button('Turn on', () => openSetting('checks'))]),
     open.length + done.length ? el('div', { class: 'sales' }, [...open, ...shown].map(saleRow), done.length > 8 && button(showAll ? 'Show fewer' : `Show ${Math.min(done.length, 100) - 8} more`, () => { showAll = !showAll; render(); }, 'more')) : el('div', { class: 'panel empty' }, 'No sales yet. New ones appear here.'),
     ...(WEB ? [] : tucked('shopchecks', 'Marketplace checks', el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Marketplace checks'), Object.values(state.checks).some((c) => c.seen) && button('Show check details', checkDetails, 'plain'), slow('Test quiet checks', 'Testing each shop…', async () => { if (confirm('This reads your sold page on each shop with this browser’s own sign-in, once. Shops may not allow automated reading, so it carries some risk for your accounts. It can take a few minutes. Start?')) await quietTest(); })),
@@ -930,7 +943,7 @@ function viewTodo() {
     button('Dismiss', () => (risky ? clearQueue(list) : act('cancelJobs', { ids })))),
     i && list.length > 1 && el('details', { open: openRows.has(i.id) || odd, ontoggle: (e) => openRows[e.target.open ? 'add' : 'delete'](i.id) }, el('summary', { class: 'muted' }, 'One marketplace at a time'), lines)];
   };
-  const parts = [
+  const waits = by('waiting').length, parts = [
     group('Needs you', by('needs you', 'failed'), (j, i) => [
       j.type !== 'delist' && j.mp !== 'ebay' && !j.pressed && [button(`Finish on ${name(j.mp)}`, () => editor(i, null, { jobs: [j] })), button(`Open ${name(j.mp)}`, () => act('finishJob', { id: j.id }), 'plain')],
       j.type !== 'delist' && j.pressed && [link('Open my listings', state.settings.markets[j.mp].listUrl), button('It isn’t there: list it again', async () => { if (confirm(`Have you checked ${name(j.mp)}? If it is up after all, this lists it twice.`)) { await act('retryJob', { id: j.id, again: true }); act('runNow'); } })],
@@ -939,7 +952,7 @@ function viewTodo() {
       j.type === 'delist' && button('I removed it', async () => { await act('markDelisted', { id: i.id, mp: j.mp }); act('cancelJob', { id: j.id }); }),
       button(j.pressed ? 'Look for it again' : 'Try again', async () => { await act('retryJob', { id: j.id }); act('runNow'); }), drop(j)], needs,
       el('div', { class: 'row', style: 'margin-bottom:10px' }, waiting.length > 0 && button(waiting.length > 1 ? `Go through all ${waiting.length}` : 'Start', () => finishFrom(waiting), 'primary'), el('span', { class: 'muted grow' }, waiting.length > 0 && 'One item at a time, with all of its marketplaces together.'), button('Clear all', () => clearQueue(by('needs you', 'failed'))))),
-    group('Waiting', by('waiting', 'running'), (j) => [el('span', { class: 'muted' }, j.status === 'running' ? (doing?.id === j.id ? doing.step : 'Working on it') : j.runAt > Date.now() ? new Date(j.runAt).toLocaleString() : 'Next up'), j.status === 'waiting' && drop(j)]),
+    group('Waiting', by('waiting', 'running'), (j) => [el('span', { class: 'muted' }, j.status === 'running' ? (doing?.id === j.id ? doing.step : 'Working on it') : j.runAt > Date.now() ? new Date(j.runAt).toLocaleString() : 'Next up'), (j.status === 'waiting' ? waits > 1 : doing?.id === j.id && !doing.sent) && cat.canSkip(j) && skipIt('skipJob', { id: j.id }), j.status === 'waiting' && drop(j)]),
     group('Done', by('done').reverse().slice(0, 50), (j) => el('span', { class: 'muted' }, ago(j.endedAt || j.runAt))),
   ].filter(Boolean);
   return [el('div', { class: 'top' }, el('div', { class: 'heading' }, el('h1', {}, 'Listings'), el('p', { class: 'muted' }, 'Where your items are listed, and what’s queued')), button('Run now', () => act('runNow', {}, 'Working through the queue.')), button('List items', () => go('inventory'), 'primary')),
@@ -2018,8 +2031,10 @@ const NOW = { list: 'Listing on', relist: 'Relisting on', delist: 'Removing from
 async function showDoing() {
   doing = WEB ? null : (await chrome.storage.session.get('doing')).doing || null;
   const box = $('doing'); box.hidden = !doing;
-  if (doing) box.replaceChildren(el('b', {}, `${NOW[doing.type]} ${name(doing.mp)}`), el('span', { class: 'what' }, doing.title), el('span', { role: 'status' }, `${doing.step}${doing.of > 1 ? `, ${doing.n} of ${doing.of}` : ''}`), el('progress', { max: doing.of, value: doing.n - 0.5, 'aria-label': 'Progress' }));
+  if (doing) box.replaceChildren(el('button', { type: 'button', class: 'plain', onclick: () => go('todo') }, el('b', {}, `${NOW[doing.type]} ${name(doing.mp)}`), el('span', { class: 'what' }, doing.title), el('span', { role: 'status' }, `${doing.step}${doing.of > 1 ? `, ${doing.n} of ${doing.of}` : ''}`), el('progress', { max: doing.of, value: doing.n - 0.5, 'aria-label': 'Progress' })), cat.canSkip(doing) && !doing.sent && skipIt('skipJob', { id: doing.id }));
 }
+/** Stuck? It goes to the back of the line and is tried once more when the others are done. */
+const skipIt = (task, what) => button('Skip', () => act(task, what, 'Skipped. It is tried again after the others.'), 'plain');
 const needs = () => ({ sales: openCount(state), social: postsNeedingYou(state), todo: WEB ? new Set(state.asks.filter((a) => !a.stop && ['needs you', 'failed'].includes(a.status) && !cat.findItem(state, a.itemId)?.markets.includes(a.mp)).map((a) => a.itemId)).size : cat.itemsWaiting(state) });
 // Pages tucked under another one in the side menu. One drop-down is open at a time, and it follows the page you are on.
 const UNDER = { bulk: 'todo', subs: 'money' }; // opened from inside these pages, not from the menu
@@ -2089,7 +2104,6 @@ chrome.storage.onChanged.addListener((c) => { if (c.doing) showDoing().then(() =
 
 if (!WEB) await catchUp().catch(() => {});
 watchPc();
-$('doing').onclick = () => go('todo');
 if (!WEB) $('update').onclick = () => { if (confirm('Update Flow State now? This page closes and opens again, so save what you are typing first.')) act('updateNow'); };
 await refresh(); await showDoing();
 await startLog(state.finds); aiLog = await readLog();

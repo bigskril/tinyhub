@@ -317,6 +317,23 @@ async function googlePerson({ code, code_verifier }, env, origin) {
   return p.aud === env.GOOGLE_ID && /^(https:\/\/)?accounts\.google\.com$/.test(p.iss) && p.exp * 1000 > Date.now() && p.sub && p.email_verified && email ? { sub: String(p.sub), email, name: p.name } : null;
 }
 
+/** Passes on one Depop shipping label, because a web page may not read files from another site. Only Depop's own addresses, only a PDF, and nothing is kept or noted. */
+const LABEL_MOST = 5e6;
+async function passLabel(request) {
+  let at = (await request.json().catch(() => null))?.url;
+  for (let hop = 0; hop < 4; hop++) {
+    let u; try { u = new URL(at); } catch { break; }
+    if (u.protocol !== 'https:' || u.port || u.username || !(u.hostname === 'depop.com' || u.hostname.endsWith('.depop.com'))) break;
+    const res = await fetch(u.href, { redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) { at = new URL(res.headers.get('location') || '', u).href; continue; }
+    if (!res.ok || Number(res.headers.get('content-length')) > LABEL_MOST) break;
+    const pdf = new Uint8Array(await res.arrayBuffer());
+    if (pdf.length > LABEL_MOST || String.fromCharCode(...pdf.slice(0, 5)) !== '%PDF-') break;
+    return new Response(pdf, { headers: { ...CORS, 'content-type': 'application/pdf', 'cache-control': 'no-store' } });
+  }
+  return no('That label could not be fetched.', 404);
+}
+
 /** tinyhub.us opens the app. www and http go to the one secure address, and browsers remember to use it. */
 async function website(url, env) {
   if (url.origin !== 'https://tinyhub.us') return Response.redirect('https://tinyhub.us/', 301);
@@ -627,7 +644,7 @@ async function answer(request, env) {
   const signing = ['/login', '/login/new', '/login/google'].includes(pathname), synced = /^\/(rows$|photos$|photo\/)/.test(pathname), watching = /^\/watch(\/(phone|mail|shop))?$/.test(pathname);
   if (pathname === '/login' && request.method === 'GET') return reply({ google: google ? env.GOOGLE_ID : '' });
   if (signing && request.method !== 'POST') return no('Not found.', 404);
-  const mine = { '/pair': 'POST', '/sync': 'POST', '/profile': 'PUT', '/key': 'POST', '/password': 'PUT' }[pathname] === request.method;
+  const mine = { '/pair': 'POST', '/sync': 'POST', '/profile': 'PUT', '/key': 'POST', '/password': 'PUT', '/label': 'POST' }[pathname] === request.method;
   if (signing && !request.headers.get('authorization')) return login(request, env, url, month, day, null);
   if (!mine && !signing && !synced && !watching && !['/me', '/google', '/google/token', '/live'].includes(pathname) && (!ai || request.method !== 'POST')) return no('Not found.', 404);
 
@@ -641,7 +658,7 @@ async function answer(request, env) {
   if (signing) return login(request, env, url, month, day, who);
   if (synced) return space(request, env, url, id);
   if (watching) return watchRoutes(request, env, pathname, id);
-  if (mine) return { '/pair': leavePair, '/sync': openSpace, '/profile': profile, '/key': syncKey, '/password': newPass }[pathname](request, env, id, code);
+  if (mine) return { '/pair': leavePair, '/sync': openSpace, '/profile': profile, '/key': syncKey, '/password': newPass, '/label': passLabel }[pathname](request, env, id, code);
   if (pathname.startsWith('/google')) {
     if (!google) return no('Google sign-in isn’t set up on the server yet.', 501);
     return pathname === '/google' ? reply({ id: env.GOOGLE_ID }) : googleToken(request, env, url.origin);
